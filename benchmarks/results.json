@@ -1,0 +1,211 @@
+{
+  "generatedAt": "2026-12-23T11:57:10.852Z",
+  "environment": {
+    "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
+    "cores": 16,
+    "ramGb": 62,
+    "os": "linux 7.3.10-1-omarchy",
+    "node": "v26.14.0",
+    "gitSha": "94ae11f",
+    "versions": {
+      "vite-native": "0.1.0",
+      "vite": "8.4.5",
+      "rolldown": "1.5.1",
+      "react-native": "0.89.0",
+      "expo": "59.0.6",
+      "@expo/metro": "58.1.1",
+      "babel-preset-expo": "59.0.5",
+      "hermesc": "Hermes JavaScript compiler."
+    }
+  },
+  "tiers": [
+    {
+      "tier": "starter",
+      "userModuleCount": 15,
+      "viteNative": {
+        "release": {
+          "cold": {
+            "jsBundleMs": 1780,
+            "hermescMs": 1195,
+            "totalMs": 2975
+          },
+          "warm": {
+            "jsBundle": {
+              "p50Ms": 451,
+              "p95Ms": 492,
+              "minMs": 419,
+              "maxMs": 675,
+              "runsMs": [675, 419, 432, 492, 451]
+            },
+            "hermescMs": 1195,
+            "totalP50Ms": 1646
+          },
+          "sizes": {
+            "jsBytes": 675288,
+            "hbcBytes": 1033700,
+            "hbcGzipBytes": 449205,
+            "moduleCount": 515
+          }
+        },
+        "dev": {
+          "coldBundleMs": 3783,
+          "warmBundleMs": 1179,
+          "leafHmr": {
+            "p50Ms": 4,
+            "p95Ms": 4,
+            "minMs": 3,
+            "maxMs": 5,
+            "runsMs": [5, 4, 4, 3, 3]
+          },
+          "utilHmr": {
+            "p50Ms": 2,
+            "p95Ms": 2,
+            "minMs": 2,
+            "maxMs": 3,
+            "runsMs": [3, 2, 2, 2, 2]
+          },
+          "devBundleModules": 607
+        },
+        "transformStats": {
+          "totalModules": 515,
+          "flowFiles": 467,
+          "blockScopingFiles": 4,
+          "asyncGenFiles": 0,
+          "staticBlockFiles": 0,
+          "rnImportRewrites": 11,
+          "babelPercent": 91.5
+        }
+      },
+      "metro": {
+        "release": {
+          "cold": {
+            "jsBundleMs": 5296,
+            "hermescMs": 1828,
+            "totalMs": 7124
+          },
+          "warm": {
+            "jsBundle": {
+              "p50Ms": 714,
+              "p95Ms": 890,
+              "minMs": 689,
+              "maxMs": 893,
+              "runsMs": [893, 689, 890, 692, 714]
+            },
+            "hermescMs": 1828,
+            "totalP50Ms": 2542
+          },
+          "sizes": {
+            "jsBytes": 879676,
+            "hbcBytes": 1048048,
+            "hbcGzipBytes": 468118
+          }
+        },
+        "dev": {
+          "coldBundleMs": 3378,
+          "warmBundleMs": 907,
+          "leafHmr": {
+            "p50Ms": 188,
+            "p95Ms": 191,
+            "minMs": 161,
+            "maxMs": 426,
+            "runsMs": [426, 174, 188, 161, 191]
+          }
+        }
+      }
+    },
+    {
+      "tier": "medium",
+      "userModuleCount": 404,
+      "viteNative": {
+        "release": {
+          "cold": {
+            "jsBundleMs": 1727,
+            "hermescMs": 1785,
+            "totalMs": 3512
+          },
+          "warm": {
+            "jsBundle": {
+              "p50Ms": 570,
+              "p95Ms": 583,
+              "minMs": 543,
+              "maxMs": 608,
+              "runsMs": [551, 543, 583, 608, 570]
+            },
+            "hermescMs": 1785,
+            "totalP50Ms": 2355
+          },
+          "sizes": {
+            "jsBytes": 764292,
+            "hbcBytes": 1222524,
+            "hbcGzipBytes": 472301,
+            "moduleCount": 897
+          }
+        },
+        "dev": {
+          "coldBundleMs": 3338,
+          "warmBundleMs": 1449,
+          "leafHmr": {
+            "p50Ms": 7,
+            "p95Ms": 7,
+            "minMs": 6,
+            "maxMs": 8,
+            "runsMs": [7, 6, 8, 7, 7]
+          },
+          "utilHmr": {
+            "p50Ms": 4,
+            "p95Ms": 4,
+            "minMs": 3,
+            "maxMs": 4,
+            "runsMs": [4, 4, 3, 4, 3]
+          },
+          "devBundleModules": 1005
+        },
+        "transformStats": {
+          "totalModules": 897,
+          "flowFiles": 467,
+          "blockScopingFiles": 4,
+          "asyncGenFiles": 0,
+          "staticBlockFiles": 0,
+          "rnImportRewrites": 255,
+          "babelPercent": 52.5
+        }
+      },
+      "metro": {
+        "release": {
+          "cold": {
+            "jsBundleMs": 4274,
+            "hermescMs": 1534,
+            "totalMs": 5808
+          },
+          "warm": {
+            "jsBundle": {
+              "p50Ms": 994,
+              "p95Ms": 1067,
+              "minMs": 755,
+              "maxMs": 1093,
+              "runsMs": [755, 1067, 994, 1093, 955]
+            },
+            "hermescMs": 1534,
+            "totalP50Ms": 2528
+          },
+          "sizes": {
+            "jsBytes": 1049553,
+            "hbcBytes": 1266916,
+            "hbcGzipBytes": 493216
+          }
+        },
+        "dev": {
+          "coldBundleMs": 3668,
+          "warmBundleMs": 965,
+          "leafHmr": {
+            "p50Ms": 187,
+            "p95Ms": 206,
+            "minMs": 173,
+            "maxMs": 400,
+            "runsMs": [400, 173, 206, 173, 187]
+          }
+        }
+      }
+    }
+  ]
+}

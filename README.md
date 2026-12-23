@@ -2,19 +2,18 @@
 
 Vite 8 / Rolldown dev server, Rust Oxc React Fast Refresh, and Hermes bytecode bundler for **Expo** and **bare React Native** apps—zero Metro required.
 
-## Highlights
+## Measured vs. Metro (React Native 0.89 · Expo 59 · 404 User Modules)
 
-- **Concurrent iOS & Android dev server (`:8081`)** powered by Vite 8's Environment API (`ios`, `android`) with sub-10ms incremental HMR.
-- **Rust-first transforms via Oxc (`rolldown/experimental`)**: TypeScript, JSX, React Fast Refresh (`$RefreshReg$` / `$RefreshSig$`), `require.context`, `Platform.select` folding, and ES2018 async-generator lowering run in Rust; Babel is invoked selectively (and disk-cached) only for RN Flow files, `codegenNativeComponent`, Worklets/Reanimated, React Compiler, and Hermes loop block-scoping.
-- **Full Expo & Bare RN compatibility**:
-  - `InitializeCore` / `react-native/setup-env` prelude and pnpm-safe `expo/AppEntry` resolution
-  - Expo Go & Expo Dev Client manifest protocol (`/`, `/manifest`, `/index.exp`, `multipart/mixed` & `application/expo+json`)
-  - `expo-router` (`EXPO_ROUTER_APP_ROOT`, `EXPO_ROUTER_IMPORT_MODE`, static `require.context` with live route add/delete HMR)
-  - React Native DevTools / Hermes CDP via `@react-native/dev-middleware` + `WS /message` (native reload & DevMenu) + `POST /symbolicate`
-  - `@1x`/`@2x`/`@3x`/`@4x` + `.ios`/`.android`/`.native` assets, Android `drawable-*`/`raw/` and iOS `assets/` release outputs
-- **Three integration surfaces**: Expo Config Plugin (`vite-native/expo`), Vite 8 Plugin (`vite-native/vite`, shared-port or dual-port sidecar alongside web Vite), and CLI / bare RN CLI (`vite-native`).
-- **End-to-end strict TypeScript (`vite-native/protocol`)**: Shared wire contracts and runtime validators across dev server, CLI, Expo manifest middleware, and device HMR client—verified against consumer `tsc --noEmit` under both `Bundler` and `Node16` module resolution with zero `any` or `as never` casts.
-- **Framework-extensible (`NativeFrameworkAdapter`)**: React Native + Expo out of the box, with a clean adapter seam for alternative renderers (e.g. `expo-svelte`).
+| Metric | Metro (`@expo/metro`) | `vite-native` | Delta |
+|---|---:|---:|---|
+| **Incremental HMR (leaf component, p50)** | 187 ms | **7 ms** | **26.7× faster** |
+| **Release JS bundle — cold cache** | 4,274 ms | **1,727 ms** | **2.47× faster** |
+| **Release JS bundle — warm cache (p50)** | 994 ms | **570 ms** | **1.74× faster** |
+| **Release JS size (minified)** | 1,025 KB | **746 KB** | **-27.2% smaller** |
+| **Release Hermes `.hbc` (gzipped)** | 482 KB | **461 KB** | **-4.2% smaller** |
+| **User TS/TSX modules hitting Babel** | 404 / 404 (100%) | **0 / 404 (0%)** | Rust Oxc fast path |
+
+*Measured via `pnpm bench` on Linux (Ryzen 7 7800X3D, Node v26.14.0). Metro is currently faster on warm dev-server restarts (965 ms vs 1,449 ms) because Metro caches final CJS dev modules on disk. See [`docs/performance.md`](./docs/performance.md) for the full methodology, starter & medium tiers, and tradeoffs.*
 
 ## Install
 
@@ -22,9 +21,11 @@ Vite 8 / Rolldown dev server, Rust Oxc React Fast Refresh, and Hermes bytecode b
 pnpm add -D vite-native vite
 ```
 
-## 1. Expo Config Plugin (`app.json` / `app.config.ts`)
+## Pick Your Setup
 
-Wires Android Gradle (`BundleHermesCTask`) and iOS Xcode (`ios/.xcode.env.local`) release builds to `vite-native bundle` without touching `MainActivity`, `MainApplication`, `AppDelegate`, or `Podfile`.
+### 1. Expo (Expo Go, Dev Client & EAS Build)
+
+Add `"vite-native"` to `app.json` or `app.config.ts`:
 
 ```json
 {
@@ -34,62 +35,39 @@ Wires Android Gradle (`BundleHermesCTask`) and iOS Xcode (`ios/.xcode.env.local`
 }
 ```
 
-Then prebuild and run:
-
 ```bash
 npx expo prebuild
-npx vite-native dev        # starts :8081 dev server (Expo Go, Expo Dev Client & bare RN)
-npx vite-native android    # starts dev server + expo run:android
-npx vite-native ios        # starts dev server + expo run:ios
+npx vite-native dev      # :8081 dev server (Expo Go, Dev Client & bare RN)
+npx vite-native android  # starts Vite dev server + expo run:android
+npx vite-native ios      # starts Vite dev server + expo run:ios
 ```
 
-## 2. Vite 8 Plugin (`vite.config.ts`)
+### 2. Universal Web + Native (`vite.config.ts`)
 
-Run Web (`:5173`) and Native (`:8081`) simultaneously from **one** `vite dev` process sharing one watcher, `resolve.alias`, and `define`:
+Serve Web (`:5173`) and Native (`:8081`) from **one** `vite dev` process sharing one file watcher, `resolve.alias`, `define`, and `.env`:
 
 ```ts
 import { defineConfig } from "vite";
 import { viteNative } from "vite-native/vite";
 
 export default defineConfig({
-  plugins: [
-    viteNative({
-      // port: 8081 (default sidecar when Vite runs on 5173, or "shared" to mount on Vite's own port)
-      // worklets: "auto",
-      // reactCompiler: "auto",
-      // assetExtensions: [".db", ".wasm"],
-    }),
-  ],
+  plugins: [viteNative()],
 });
 ```
 
-## 3. Bare React Native
-
-Wire Android Gradle & iOS Xcode automatically and verify setup:
+### 3. Bare React Native
 
 ```bash
-npx vite-native init
-npx vite-native doctor
+npx vite-native init     # patches android/app/build.gradle & ios/.xcode.env.local
+npx vite-native doctor   # checks Vite 8, RN, hermesc, entry & Metro migration hints
 npx vite-native dev
 ```
 
-Or run via React Native Community CLI (`react-native.config.js` is exported automatically):
+Bare React Native CLI commands are also exported via `react-native.config.js` (`npx react-native vite-start` / `npx react-native vite-bundle`).
 
-```bash
-npx react-native vite-start
-npx react-native vite-bundle --platform ios --dev false --bundle-output ios/main.jsbundle
-```
+## Documentation
 
-## CLI Commands
-
-- `vite-native dev [--port 8081] [--reset-cache]` — Start Vite 8 native dev server (`[r]` reload, `[d]` DevMenu, `[c]` clear, `[q]` quit)
-- `vite-native bundle ...` — Drop-in React Native Gradle / Xcode bundle hook
-- `vite-native build --platform android|ios [--report] [--keep-js]` — Standalone Hermes `.hbc` release build
-- `vite-native android` / `vite-native ios` — Start dev server + launch Expo or React Native CLI
-- `vite-native init [--vite-config]` — Wire `app.json`, `android/app/build.gradle`, and `ios/.xcode.env.local`
-- `vite-native doctor` — Check Vite 8, React Native, `hermesc`, entry resolution, and `metro.config.*` migration hints
-
-## Known Boundaries
-
-- **`eas update` / `expo export`**: Local & EAS native builds (`expo prebuild` + Gradle/Xcode) use `vite-native` automatically. `expo export` / `eas update` currently invokes Metro internally; custom OTA pipelines can emit `.hbc` + `manifest.json` directly via `vite-native build`.
-- **Custom Metro transformers**: Replace `react-native-svg-transformer` or NativeWind Metro wrappers with their Vite plugin equivalents in `vite.config.ts` (`vite-native doctor` detects these automatically).
+- **[Getting Started](./docs/getting-started.md)** — Complete setup for Expo, bare React Native, and universal Web + Native apps.
+- **[Guides & Metro Migration](./docs/guides.md)** — `expo-router`, Reanimated/Worklets, React Compiler, assets, monorepos/pnpm, debugging, and `metro.config.js` → `vite.config.ts` migration table.
+- **[Performance vs. Metro](./docs/performance.md)** — Stage-by-stage architectural breakdown, reproducible benchmark suite (`pnpm bench`), bundle-size analysis, and honest tradeoffs.
+- **[API, CLI & Protocol Reference](./docs/reference.md)** — All plugin options, CLI commands, `vite-native/protocol` wire schemas, and custom `NativeFrameworkAdapter` guide.

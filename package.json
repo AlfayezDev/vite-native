@@ -71,6 +71,7 @@
     "src/react-native/hmr-client.ts",
     "dist/node",
     "dist/types",
+    "docs",
     "app.plugin.js",
     "react-native.config.js",
     "README.md",
@@ -81,6 +82,7 @@
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
     "test": "bun test --timeout 60000",
+    "bench": "node benchmarks/run.ts",
     "check": "pnpm lint && pnpm typecheck && pnpm build && pnpm test"
   },
   "dependencies": {
