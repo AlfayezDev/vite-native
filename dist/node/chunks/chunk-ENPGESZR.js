@@ -2210,13 +2210,14 @@ ${info.message}`);
           );
         }
       } catch (error) {
-        const { message, filename, line } = describeCompileError(error);
+        const { message, filename, line, column } = describeCompileError(error);
         console.error(`  [vite-native:${platform}] bundle error:
 ${message}`);
         res.statusCode = 500;
         res.setHeader("Content-Type", "application/json; charset=utf-8");
         const errors = [{ description: message, filename, lineNumber: line }];
-        res.end(JSON.stringify({ type: "TransformError", message, errors }));
+        const location = { filename: filename ?? "unknown file", lineNumber: line ?? 0, column: column ?? 0 };
+        res.end(JSON.stringify({ type: "TransformError", message, errors, ...location }));
       }
       return;
     }

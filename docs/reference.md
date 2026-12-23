@@ -78,7 +78,7 @@ plugins: [["vite-native", { enabled: true, packageName: "vite-native" }]]
 | `vite-native init` | Wire `app.json`, `android/app/build.gradle`, and `ios/.xcode.env.local` | `--vite-config` |
 | `vite-native doctor` | Verify Vite 8, React Native, `hermesc`, entry resolution, native wiring & `metro.config.*` hints | — |
 
-**Using a port other than 8081:** React Native apps have port 8081 compiled in. `vite-native ios --port <port>` builds the port into the debug app. An app built without it keeps loading from 8081, even when `vite-native dev` runs on another port.
+**Using a port other than 8081:** React Native apps have port 8081 compiled in. `vite-native ios --port <port>` and `vite-native android --port <port>` build the port into the debug app. An app built without it keeps loading from 8081, even when `vite-native dev` runs on another port.
 
 ---
 

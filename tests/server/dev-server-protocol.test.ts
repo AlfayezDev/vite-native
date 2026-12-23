@@ -266,7 +266,10 @@ export function Greeting() {
       const bundleUrl = `${srv.url}/index.bundle?platform=android`;
       const brokenBundle = await fetch(bundleUrl);
       expect(brokenBundle.status).toBe(500);
-      expect(((await brokenBundle.json()) as { errors: { lineNumber: number }[] }).errors[0]?.lineNumber).toBe(6);
+      const body = (await brokenBundle.json()) as Record<string, unknown> & { errors: { lineNumber: number }[] };
+      expect(body.errors[0]?.lineNumber).toBe(6);
+      // Without all three, Android shows the raw JSON.
+      expect([body.filename, body.lineNumber, typeof body.column]).toEqual([greetingId, 6, "number"]);
       await new Promise((r) => setTimeout(r, 150));
       writeFileSync(greetingId, valid);
       expect((await nextMsg()).type).toBe("update");
