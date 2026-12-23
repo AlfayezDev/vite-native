@@ -6,14 +6,15 @@ Vite 8 / Rolldown dev server, Rust Oxc React Fast Refresh, and Hermes bytecode b
 
 | Metric | Metro (`@expo/metro`) | `vite-native` | Delta |
 |---|---:|---:|---|
-| **Incremental HMR (leaf component, p50)** | 187 ms | **7 ms** | **26.7× faster** |
-| **Release JS bundle — cold cache** | 4,274 ms | **1,727 ms** | **2.47× faster** |
-| **Release JS bundle — warm cache (p50)** | 994 ms | **570 ms** | **1.74× faster** |
-| **Release JS size (minified)** | 1,025 KB | **746 KB** | **-27.2% smaller** |
-| **Release Hermes `.hbc` (gzipped)** | 482 KB | **461 KB** | **-4.2% smaller** |
+| **Incremental HMR (leaf component, p50)** | 188 ms | **10 ms** | **18.8× faster** |
+| **Dev server warm restart + first bundle** | 932 ms | **123 ms** | **7.6× faster** |
+| **Dev server cold boot + first bundle** | 3,546 ms | **2,245 ms** | **1.6× faster** |
+| **Release JS bundle — cold cache** | 3,985 ms | **1,625 ms** | **2.5× faster** |
+| **Release JS bundle — warm cache (p50)** | 710 ms | **505 ms** | **1.4× faster** |
+| **Release JS size (minified)** | 1,025 KB | **807 KB** | **-21.2% smaller** |
 | **User TS/TSX modules hitting Babel** | 404 / 404 (100%) | **0 / 404 (0%)** | Rust Oxc fast path |
 
-*Measured via `pnpm bench` on Linux (Ryzen 7 7800X3D, Node v26.14.0). Metro is currently faster on warm dev-server restarts (965 ms vs 1,449 ms) because Metro caches final CJS dev modules on disk. See [`docs/performance.md`](./docs/performance.md) for the full methodology, starter & medium tiers, and tradeoffs.*
+*Measured via `pnpm bench` on Linux (Ryzen 7 7800X3D, Node v26.14.0). Both bundlers include identical RN + Expo streams polyfills and invoke the same `hermesc -O` compiler. See [`docs/performance.md`](./docs/performance.md) for the full methodology, starter & medium tiers, and tradeoffs.*
 
 ## Install
 

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import vm from "node:vm";
 import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
 import { runBundleCli } from "../../src/cli/bundle.ts";
 import { buildNativeBundle } from "../../src/core/hermes.ts";
@@ -158,6 +159,78 @@ describe("Release: Rolldown + real hermesc bytecode, bundle CLI & custom adapter
       });
       const js = readFileSync(res.bundlePath, "utf8");
       expect(js).toContain("COMPILED:MAGIC_CUSTOM_TOKEN");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("release IIFE binds module-scoped require for UMD wrappers (e.g. moment/locale/*) and Metro process globals", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vn-release-umd-"));
+    try {
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "umd-test", private: true }));
+      symlinkWorkspacePackages(dir, ["vite"]);
+      writeFileSync(
+        join(dir, "moment-stub.js"),
+        `const locales = {};
+module.exports = {
+  defineLocale(name, cfg) { locales[name] = cfg; return cfg; },
+  locales,
+};
+`,
+      );
+      // Exact UMD pattern used by moment/locale/*.js
+      writeFileSync(
+        join(dir, "locale-ar.js"),
+        `;(function (global, factory) {
+  typeof exports === 'object' && typeof module !== 'undefined' && typeof require === 'function'
+    ? factory(require('./moment-stub'))
+    : typeof define === 'function' && define.amd
+      ? define(['./moment-stub'], factory)
+      : factory(global.moment);
+})(this, function (moment) {
+  'use strict';
+  return moment.defineLocale('ar', { ok: true });
+});
+`,
+      );
+      writeFileSync(
+        join(dir, "entry.js"),
+        `import moment from "./moment-stub";
+import "./locale-ar";
+globalThis.__RESULT = {
+  arOk: moment.locales.ar?.ok === true,
+  nodeEnv: process.env.NODE_ENV,
+  devFlag: __DEV__,
+  leakedGlobalRequire: typeof globalThis.require,
+};
+`,
+      );
+
+      for (const minify of [false, true]) {
+        const res = await buildNativeBundle({
+          root: dir,
+          platform: "android",
+          dev: false,
+          minify,
+          bytecode: false,
+          treeShakeReactNativeImports: false,
+          loadViteConfig: false,
+          adapter: {
+            name: "umd-test",
+            virtualEntry: () => `import "./entry.js";\n`,
+          },
+        });
+        const js = readFileSync(res.bundlePath, "utf8");
+        const sandbox: Record<string, unknown> = {};
+        sandbox.globalThis = sandbox;
+        vm.runInNewContext(js, sandbox);
+        expect(sandbox.__RESULT).toEqual({
+          arOk: true,
+          nodeEnv: "production",
+          devFlag: false,
+          leakedGlobalRequire: "undefined",
+        });
+      }
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

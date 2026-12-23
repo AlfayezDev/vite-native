@@ -40,6 +40,7 @@ export type RolldownBundle = {
         codeSplitting?: boolean;
         sourcemap?: boolean;
         minify?: boolean;
+        banner?: string;
         intro?: string;
     }): Promise<{
         readonly output: readonly RolldownOutputItem[];

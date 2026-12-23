@@ -31,6 +31,7 @@ export type PlatformBundleSetup = {
     plugins: Plugin[];
     environments: Record<string, EnvironmentOptions>;
     define: Record<string, string>;
+    alias: Record<string, string>;
 };
 export declare function createNativeEnvironmentSetup(input: Omit<ViteNativeOptions, "platform" | "dev">, platforms: readonly NativePlatform[], userConfig: {
     alias: Record<string, string>;

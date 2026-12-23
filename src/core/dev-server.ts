@@ -174,6 +174,7 @@ export type PlatformBundleSetup = {
   plugins: Plugin[];
   environments: Record<string, EnvironmentOptions>;
   define: Record<string, string>;
+  alias: Record<string, string>;
 };
 
 export function createNativeEnvironmentSetup(
@@ -216,7 +217,15 @@ export function createNativeEnvironmentSetup(
     };
   }
 
-  return { optsByPlatform, ctxByPlatform, pluginsByPlatform, plugins, environments, define: userConfig.define };
+  return {
+    optsByPlatform,
+    ctxByPlatform,
+    pluginsByPlatform,
+    plugins,
+    environments,
+    define: userConfig.define,
+    alias: userConfig.alias,
+  };
 }
 
 export type AttachedNativeProtocol = {
@@ -289,7 +298,7 @@ export function attachNativeDevProtocol(
       if (!env || !opts || !ctx) {
         throw new Error(`vite-native: platform "${platform}" is not enabled on this dev server`);
       }
-      bundler = new NativeDevBundler(opts, env, ctx, setup.define);
+      bundler = new NativeDevBundler(opts, env, ctx, setup.define, setup.alias);
       bundlers.set(platform, bundler);
     }
     return bundler;
@@ -599,6 +608,7 @@ export function attachNativeDevProtocol(
       viteServer.watcher.off("change", onChange);
       viteServer.watcher.off("add", onAdd);
       viteServer.watcher.off("unlink", onUnlink);
+      for (const bundler of bundlers.values()) bundler.flushCache();
       hmrWss.close();
       messageWss.close();
       for (const endpoint of Object.values(devMiddlewareEndpoints)) endpoint.close();

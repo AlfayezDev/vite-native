@@ -17,7 +17,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-IOVD4PA6.js";
+} from "./chunk-G6V7WCQP.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -26,16 +26,369 @@ import {
 
 // src/core/dev-server.ts
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync as readFileSync2 } from "node:fs";
+import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
 import { createRequire } from "node:module";
-import { extname as extname2, join, resolve as resolve2 } from "node:path";
+import { extname as extname2, join as join2, resolve as resolve2 } from "node:path";
 
 // src/core/dev-bundle.ts
-import { readFileSync } from "node:fs";
-import { extname, relative, resolve } from "node:path";
+import { readFileSync as readFileSync2, statSync as statSync2 } from "node:fs";
+import { basename, dirname as dirname2, extname, relative, resolve } from "node:path";
 import remapping from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
-import { transformSync as esbuildTransformSync } from "esbuild";
+import { transform as esbuildTransform } from "esbuild";
+
+// src/core/dev-cache.ts
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
+import { deserialize, serialize } from "node:v8";
+var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v3";
+var CONFIG_FILES = [
+  "package.json",
+  "tsconfig.json",
+  "vite.config.ts",
+  "vite.config.mts",
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.cjs",
+  "babel.config.js",
+  "babel.config.cjs",
+  "babel.config.mjs",
+  ".babelrc",
+  "app.json",
+  "app.config.ts",
+  "app.config.js",
+  "app.config.mjs",
+  "app.config.cjs"
+];
+var LOCK_FILES = ["pnpm-lock.yaml", "bun.lock", "bun.lockb", "package-lock.json", "yarn.lock"];
+function hashContent(content) {
+  return createHash("sha256").update(content).digest("hex").slice(0, 24);
+}
+function computeDevCacheFingerprint(params) {
+  const { options, define, alias, pluginNames } = params;
+  const h = createHash("sha256");
+  const runtimeTag = "bun" in process.versions ? `bun-${process.versions.bun}` : `node-${process.versions.v8}`;
+  h.update(DEV_CACHE_SCHEMA_VERSION);
+  h.update(runtimeTag);
+  const workletsKey = typeof options.worklets === "object" && options.worklets !== null ? {
+    enabled: options.worklets.enabled ?? null,
+    all: options.worklets.all ?? null,
+    include: options.worklets.include?.map((r) => r.toString()) ?? null
+  } : options.worklets;
+  h.update(
+    JSON.stringify({
+      platform: options.platform,
+      dev: options.dev,
+      entryFile: options.entryFile ?? null,
+      assetExtensions: options.assetExtensions,
+      fastRefresh: options.fastRefresh,
+      worklets: workletsKey,
+      reactCompiler: options.reactCompiler,
+      babel: options.babel ? {
+        plugins: options.babel.plugins ?? null,
+        include: options.babel.include?.map((r) => r.toString()) ?? null,
+        exclude: options.babel.exclude?.map((r) => r.toString()) ?? null
+      } : null,
+      routerRoot: options.routerRoot ?? null,
+      routerImportMode: options.routerImportMode,
+      css: options.css,
+      stubbedPackages: options.stubbedPackages,
+      stubbedFiles: options.stubbedFiles,
+      stubbedDirectories: options.stubbedDirectories,
+      singletons: options.singletons,
+      adapter: options.adapter.name,
+      define: Object.entries(define).sort(([a], [b]) => a.localeCompare(b)),
+      alias: Object.entries(alias).sort(([a], [b]) => a.localeCompare(b)),
+      plugins: pluginNames
+    })
+  );
+  for (const rel of CONFIG_FILES) {
+    const abs = join(options.root, rel);
+    if (!existsSync(abs)) continue;
+    try {
+      h.update(`\0cfg:${rel}:`);
+      h.update(readFileSync(abs));
+    } catch {
+    }
+  }
+  for (const rel of LOCK_FILES) {
+    const abs = join(options.root, rel);
+    if (!existsSync(abs)) continue;
+    try {
+      const st = statSync(abs);
+      h.update(`\0lock:${rel}:${st.mtimeMs}:${st.size}`);
+    } catch {
+    }
+  }
+  return h.digest("hex").slice(0, 16);
+}
+function isDevDiskCacheEnabled() {
+  return process.env.VITE_NATIVE_NO_CACHE !== "1";
+}
+var DevModuleDiskCache = class {
+  enabled;
+  cacheDir;
+  cachePath;
+  mapsPath;
+  fingerprint;
+  platform;
+  entries = /* @__PURE__ */ new Map();
+  dirMtimes = /* @__PURE__ */ new Map();
+  validDirs = /* @__PURE__ */ new Set();
+  maps = /* @__PURE__ */ new Map();
+  mapsLoaded = false;
+  dirty = false;
+  mapsDirty = false;
+  writeInFlight = false;
+  flushGen = 0;
+  pendingWrite = null;
+  stats = { hits: 0, misses: 0 };
+  constructor(params) {
+    this.enabled = isDevDiskCacheEnabled();
+    this.platform = params.options.platform;
+    this.cacheDir = params.options.cacheDir;
+    this.fingerprint = computeDevCacheFingerprint(params);
+    this.cachePath = join(this.cacheDir, `dev-cjs-${this.platform}-${this.fingerprint}.v8`);
+    this.mapsPath = join(this.cacheDir, `dev-cjs-${this.platform}-${this.fingerprint}.maps.v8`);
+    if (this.enabled && !params.options.resetCache) {
+      this.load();
+    } else {
+      this.mapsLoaded = true;
+    }
+  }
+  get hitCount() {
+    return this.stats.hits;
+  }
+  get missCount() {
+    return this.stats.misses;
+  }
+  load() {
+    if (!existsSync(this.cachePath)) {
+      this.mapsLoaded = true;
+      return;
+    }
+    try {
+      const parsed = deserialize(readFileSync(this.cachePath));
+      if (parsed.version === DEV_CACHE_SCHEMA_VERSION && parsed.fingerprint === this.fingerprint && parsed.entries instanceof Map) {
+        this.entries = parsed.entries;
+        if (parsed.dirMtimes instanceof Map) {
+          for (const [dir, savedMtime] of parsed.dirMtimes) {
+            try {
+              const cur = statSync(dir).mtimeMs;
+              if (cur === savedMtime) {
+                this.dirMtimes.set(dir, savedMtime);
+                this.validDirs.add(dir);
+              } else {
+                this.dirMtimes.set(dir, cur);
+                this.dirty = true;
+              }
+            } catch {
+              this.dirty = true;
+            }
+          }
+        }
+      } else {
+        this.mapsLoaded = true;
+      }
+    } catch {
+      this.entries.clear();
+      this.dirMtimes.clear();
+      this.validDirs.clear();
+      this.mapsLoaded = true;
+    }
+  }
+  isDirUnchanged(dir) {
+    return this.validDirs.has(dir);
+  }
+  recordDir(dir) {
+    if (!this.enabled || this.dirMtimes.has(dir)) return;
+    try {
+      const mtime = statSync(dir).mtimeMs;
+      this.dirMtimes.set(dir, mtime);
+      this.validDirs.add(dir);
+      this.dirty = true;
+    } catch {
+    }
+  }
+  invalidateDirs() {
+    this.validDirs.clear();
+    this.dirMtimes.clear();
+    this.dirty = true;
+  }
+  ensureMapsLoaded() {
+    if (this.mapsLoaded) return;
+    this.mapsLoaded = true;
+    if (!existsSync(this.mapsPath)) return;
+    try {
+      const parsed = deserialize(readFileSync(this.mapsPath));
+      if (parsed.version === DEV_CACHE_SCHEMA_VERSION && parsed.fingerprint === this.fingerprint && parsed.maps instanceof Map) {
+        for (const [id, map] of parsed.maps) {
+          if (!this.maps.has(id)) this.maps.set(id, map);
+        }
+      }
+    } catch {
+    }
+  }
+  /** Lazily loads source maps sidecar only when `/index.bundle.map` or `/symbolicate` needs them. */
+  getRawMap(id) {
+    if (!this.enabled) return null;
+    const mem = this.maps.get(id);
+    if (mem) return mem;
+    if (!this.mapsLoaded) {
+      this.ensureMapsLoaded();
+      return this.maps.get(id) ?? null;
+    }
+    return null;
+  }
+  /** Fast stat-based lookup: zero `readFileSync` when `(mtimeMs, size)` match. */
+  getByStat(id, mtimeMs, size) {
+    if (!this.enabled) return void 0;
+    const entry = this.entries.get(id);
+    if (entry && entry.mtimeMs === mtimeMs && entry.size === size) {
+      this.stats.hits++;
+      return entry;
+    }
+    return void 0;
+  }
+  /** Content-hash fallback when mtime drifted (e.g. git checkout) or a custom `load` hook ran. */
+  getByHash(id, hash, mtimeMs, size) {
+    if (!this.enabled) return void 0;
+    const entry = this.entries.get(id);
+    if (entry && entry.hash === hash) {
+      if (entry.mtimeMs !== mtimeMs || entry.size !== size) {
+        entry.mtimeMs = mtimeMs;
+        entry.size = size;
+        this.dirty = true;
+      }
+      this.stats.hits++;
+      return entry;
+    }
+    this.stats.misses++;
+    return void 0;
+  }
+  set(id, entry, rawMap) {
+    if (!this.enabled) return;
+    this.entries.set(id, entry);
+    this.dirty = true;
+    if (rawMap) {
+      this.maps.set(id, rawMap);
+      this.mapsDirty = true;
+    } else if (this.maps.delete(id)) {
+      this.mapsDirty = true;
+    }
+  }
+  delete(id) {
+    if (this.entries.delete(id)) {
+      this.dirty = true;
+    }
+    if (this.maps.delete(id)) {
+      this.mapsDirty = true;
+    }
+  }
+  serializeEntries() {
+    const payload = {
+      version: DEV_CACHE_SCHEMA_VERSION,
+      fingerprint: this.fingerprint,
+      entries: this.entries,
+      dirMtimes: this.dirMtimes
+    };
+    return serialize(payload);
+  }
+  serializeMaps() {
+    this.ensureMapsLoaded();
+    const payload = {
+      version: DEV_CACHE_SCHEMA_VERSION,
+      fingerprint: this.fingerprint,
+      maps: this.maps
+    };
+    return serialize(payload);
+  }
+  pruneStaleFiles() {
+    try {
+      const prefix = `dev-cjs-${this.platform}-`;
+      const keepEntries = `dev-cjs-${this.platform}-${this.fingerprint}.v8`;
+      const keepMaps = `dev-cjs-${this.platform}-${this.fingerprint}.maps.v8`;
+      for (const name of readdirSync(this.cacheDir)) {
+        if (name.startsWith(prefix) && (name.endsWith(".v8") || name.endsWith(".json") || name.endsWith(".tmp")) && name !== keepEntries && name !== keepMaps) {
+          rmSync(join(this.cacheDir, name), { force: true });
+        }
+      }
+    } catch {
+    }
+  }
+  /** Non-blocking atomic persist after a bundle completes. */
+  scheduleFlush() {
+    if (!this.enabled || !this.dirty && !this.mapsDirty) return;
+    const writeEntries = this.dirty;
+    const writeMaps = this.mapsDirty;
+    const gen = ++this.flushGen;
+    this.dirty = false;
+    this.mapsDirty = false;
+    this.writeInFlight = true;
+    const entriesBuf = writeEntries ? this.serializeEntries() : null;
+    const mapsBuf = writeMaps ? this.serializeMaps() : null;
+    const stamp = `${process.pid}.${gen}`;
+    const run = async () => {
+      if (gen !== this.flushGen) return;
+      try {
+        mkdirSync(dirname(this.cachePath), { recursive: true });
+        if (entriesBuf) {
+          const tmp = `${this.cachePath}.${stamp}.tmp`;
+          await writeFile(tmp, entriesBuf);
+          if (gen !== this.flushGen) {
+            rmSync(tmp, { force: true });
+            return;
+          }
+          renameSync(tmp, this.cachePath);
+        }
+        if (mapsBuf) {
+          const tmp = `${this.mapsPath}.${stamp}.tmp`;
+          await writeFile(tmp, mapsBuf);
+          if (gen !== this.flushGen) {
+            rmSync(tmp, { force: true });
+            return;
+          }
+          renameSync(tmp, this.mapsPath);
+        }
+        this.pruneStaleFiles();
+      } catch {
+      } finally {
+        if (gen === this.flushGen) this.writeInFlight = false;
+      }
+    };
+    const next = (this.pendingWrite ?? Promise.resolve()).then(run);
+    this.pendingWrite = next;
+  }
+  /** Synchronous atomic persist used on server shutdown so no cache update is lost. */
+  flushSync() {
+    if (!this.enabled || !this.dirty && !this.mapsDirty && !this.writeInFlight) return;
+    const writeEntries = this.dirty || this.writeInFlight;
+    const writeMaps = this.mapsDirty || this.writeInFlight;
+    this.flushGen++;
+    this.dirty = false;
+    this.mapsDirty = false;
+    try {
+      mkdirSync(dirname(this.cachePath), { recursive: true });
+      if (writeEntries) {
+        const tmp = `${this.cachePath}.${process.pid}.sync.tmp`;
+        writeFileSync(tmp, this.serializeEntries());
+        renameSync(tmp, this.cachePath);
+      }
+      if (writeMaps) {
+        const tmp = `${this.mapsPath}.${process.pid}.sync.tmp`;
+        writeFileSync(tmp, this.serializeMaps());
+        renameSync(tmp, this.mapsPath);
+      }
+      this.pruneStaleFiles();
+      this.writeInFlight = false;
+    } catch {
+    }
+  }
+};
+
+// src/core/dev-bundle.ts
 var VIRTUAL_OPTIONAL_PREFIX = "\0vite-native:optional:";
 var REGEX_PREV_KEYWORDS = /* @__PURE__ */ new Set([
   "return",
@@ -234,9 +587,13 @@ function findTryGuardedRequires(code, filename, projectRoot) {
   return guarded;
 }
 function devRuntimePrelude(dev, entryId, useReactFastRefresh) {
+  const nodeEnv = dev ? "development" : "production";
   return `var __BUNDLE_START_TIME__ = globalThis.nativePerformanceNow ? globalThis.nativePerformanceNow() : Date.now();
 var __DEV__ = ${dev ? "true" : "false"};
 var global = globalThis;
+var process = globalThis.process || (globalThis.process = {});
+process.env = process.env || {};
+process.env.NODE_ENV = process.env.NODE_ENV || "${nodeEnv}";
 (function () {
   var registry = Object.create(null);
   var cache = Object.create(null);
@@ -535,16 +892,27 @@ function countLines(text) {
 function patchEsbuildCopyPropsForHermes(code) {
   return patchCopyPropsForHermes(code, "esbuild");
 }
+var BUILTIN_VIRTUAL_LOAD_PLUGINS = /* @__PURE__ */ new Set(["vite-native:resolve", "vite-native:react-native-adapter"]);
+var TRY_BLOCK_RE = /\btry\s*\{/;
+var VIRTUAL_CONTEXT_SPEC_PREFIX = "virtual:vite-native/context/";
+function isNodeModulePath(id) {
+  return id.includes("/node_modules/") || id.includes("\\node_modules\\");
+}
 var NativeDevBundler = class {
   options;
+  diskCache;
   env;
   resolveCtx;
   modules = /* @__PURE__ */ new Map();
   importers = /* @__PURE__ */ new Map();
   lastBundle = null;
+  lastEntryId = null;
+  bundleDirty = true;
+  inFlightBuild = null;
   define;
+  hasCustomFileLoadPlugins;
   patchSeq = 0;
-  constructor(options, env, resolveCtx, extraDefine = {}) {
+  constructor(options, env, resolveCtx, extraDefine = {}, alias = {}) {
     this.options = options;
     this.env = env;
     this.resolveCtx = resolveCtx;
@@ -552,9 +920,24 @@ var NativeDevBundler = class {
       ...buildNativeDefines(options, extraDefine),
       "import.meta.hot": "module.hot"
     };
+    const customPlugins = env.config.plugins.filter(
+      (p) => !p.name.startsWith("vite:") && !p.name.startsWith("builtin:")
+    );
+    this.hasCustomFileLoadPlugins = customPlugins.some(
+      (p) => Boolean(p.load) && !BUILTIN_VIRTUAL_LOAD_PLUGINS.has(p.name)
+    );
+    this.diskCache = new DevModuleDiskCache({
+      options,
+      define: this.define,
+      alias,
+      pluginNames: customPlugins.map((p) => p.name).sort()
+    });
   }
   get assets() {
     return this.resolveCtx.assets;
+  }
+  flushCache() {
+    this.diskCache.flushSync();
   }
   async resolveDep(spec, importer, optional = false) {
     const resolved = await this.env.pluginContainer.resolveId(spec, importer);
@@ -634,6 +1017,69 @@ var NativeDevBundler = class {
     const composed = maps.length === 0 ? null : maps.length === 1 ? maps[0] ?? null : remapping(maps.slice().reverse(), () => null);
     return { code, map: composed };
   }
+  verifiedTargets = /* @__PURE__ */ new Set();
+  isCachedTargetValid(importer, spec, target) {
+    if (target.startsWith("\0")) return false;
+    if (!isNodeModulePath(target)) {
+      const targetDir = dirname2(target);
+      if (!this.diskCache.isDirUnchanged(targetDir)) return false;
+      if (basename(target).startsWith("index.") && !this.diskCache.isDirUnchanged(dirname2(targetDir))) return false;
+      if (spec.startsWith(".") && !this.diskCache.isDirUnchanged(dirname2(importer))) return false;
+    }
+    if (this.verifiedTargets.has(target)) return true;
+    try {
+      statSync2(target);
+      this.verifiedTargets.add(target);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+  recordResolvedDirs(importer, target) {
+    if (!isNodeModulePath(target)) {
+      const targetDir = dirname2(target);
+      this.diskCache.recordDir(targetDir);
+      if (basename(target).startsWith("index.")) this.diskCache.recordDir(dirname2(targetDir));
+    }
+    if (!isNodeModulePath(importer)) {
+      this.diskCache.recordDir(dirname2(importer));
+    }
+  }
+  async resolveDepsFromCache(id, cached) {
+    const deps = {};
+    if (cached.specs.length === 0) return deps;
+    const optSet = cached.optionalSpecs.length > 0 ? new Set(cached.optionalSpecs) : null;
+    const resolved = /* @__PURE__ */ new Map();
+    const toResolve = [];
+    for (const spec of cached.specs) {
+      const target = cached.resolvedDeps?.[spec];
+      if (target && this.isCachedTargetValid(id, spec, target)) {
+        resolved.set(spec, target);
+      } else {
+        toResolve.push(spec);
+      }
+    }
+    if (toResolve.length > 0) {
+      const resolvedList = await Promise.all(
+        toResolve.map(async (spec) => [spec, await this.resolveDep(spec, id, optSet?.has(spec) ?? false)])
+      );
+      for (const [spec, target] of resolvedList) {
+        resolved.set(spec, target);
+        if (!target.startsWith("\0")) {
+          if (!cached.resolvedDeps) cached.resolvedDeps = {};
+          if (cached.resolvedDeps[spec] !== target) {
+            cached.resolvedDeps[spec] = target;
+            this.recordResolvedDirs(id, target);
+          }
+        }
+      }
+    }
+    for (const spec of cached.specs) {
+      const target = resolved.get(spec);
+      if (target) deps[spec] = target;
+    }
+    return deps;
+  }
   async compileModule(id) {
     if (id === VIRTUAL_EMPTY) {
       return { id, code: "module.exports = {};", deps: {}, map: null, rawMap: null, lineCount: 1 };
@@ -650,20 +1096,62 @@ var NativeDevBundler = class {
       };
     }
     if (id.endsWith(".json") && !id.startsWith("\0")) {
-      const json = readFileSync(id, "utf8");
+      const json = readFileSync2(id, "utf8");
       const code = `module.exports = ${json.trim()};`;
       return { id, code, deps: {}, map: null, rawMap: null, lineCount: countLines(code) };
     }
-    const rawCode = await this.runPluginLoad(id) ?? readFileSync(id, "utf8");
+    const isVirtual = id.startsWith("\0");
+    const isNodeModule = !isVirtual && isNodeModulePath(id);
+    let st = null;
+    if (!isVirtual && this.diskCache.enabled) {
+      try {
+        const s = statSync2(id);
+        st = { mtimeMs: s.mtimeMs, size: s.size };
+      } catch {
+        st = null;
+      }
+      if (st && !this.hasCustomFileLoadPlugins) {
+        const cached = this.diskCache.getByStat(id, st.mtimeMs, st.size);
+        if (cached) {
+          const deps2 = await this.resolveDepsFromCache(id, cached);
+          return {
+            id,
+            code: cached.code,
+            deps: deps2,
+            map: null,
+            rawMap: null,
+            lineCount: cached.lineCount
+          };
+        }
+      }
+    }
+    const rawCode = await this.runPluginLoad(id) ?? readFileSync2(id, "utf8");
+    let rawHash = "";
+    if (!isVirtual && this.diskCache.enabled) {
+      rawHash = hashContent(rawCode);
+      const cached = this.diskCache.getByHash(id, rawHash, st?.mtimeMs ?? 0, st?.size ?? rawCode.length);
+      if (cached) {
+        const deps2 = await this.resolveDepsFromCache(id, cached);
+        return {
+          id,
+          code: cached.code,
+          deps: deps2,
+          map: null,
+          rawMap: null,
+          lineCount: cached.lineCount
+        };
+      }
+    }
     const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
-    const loader = id.startsWith("\0") ? id.endsWith(".ts") ? "ts" : "js" : esbuildLoaderFor(id);
-    const cjs = esbuildTransformSync(transformedCode, {
+    const loader = isVirtual ? id.endsWith(".ts") ? "ts" : "js" : esbuildLoaderFor(id);
+    const cjs = await esbuildTransform(transformedCode, {
       loader,
       format: "cjs",
       target: "es2022",
       jsx: "automatic",
       jsxDev: this.options.dev,
       sourcemap: "external",
+      sourcesContent: !isNodeModule,
       sourcefile: id,
       define: this.define,
       keepNames: true
@@ -675,22 +1163,66 @@ var NativeDevBundler = class {
     } else if (cjs.map) {
       rawMap = JSON.parse(cjs.map);
     }
-    const composedMap = rawMap ? new TraceMap(rawMap) : null;
     const specs = extractStaticRequires(cjsCode);
-    const optionalSpecs = specs.length > 0 && cjsCode.includes("try") ? findTryGuardedRequires(cjsCode, id, this.options.root) : null;
+    const optionalSpecs = specs.length > 0 && TRY_BLOCK_RE.test(cjsCode) ? findTryGuardedRequires(cjsCode, id, this.options.root) : null;
     const deps = {};
     const resolvedList = await Promise.all(
       specs.map(async (spec) => [spec, await this.resolveDep(spec, id, optionalSpecs?.has(spec) ?? false)])
     );
     for (const [spec, target] of resolvedList) deps[spec] = target;
+    const lineCount = countLines(cjsCode);
+    if (!isVirtual && this.diskCache.enabled && st && !specs.some((spec) => spec.startsWith(VIRTUAL_CONTEXT_SPEC_PREFIX))) {
+      let resolvedDeps;
+      if (specs.length > 0) {
+        const cachedDeps = {};
+        let hasAny = false;
+        for (const [spec, target] of resolvedList) {
+          if (!target.startsWith("\0")) {
+            cachedDeps[spec] = target;
+            this.verifiedTargets.add(target);
+            this.recordResolvedDirs(id, target);
+            hasAny = true;
+          }
+        }
+        if (hasAny) resolvedDeps = cachedDeps;
+      }
+      this.diskCache.set(
+        id,
+        {
+          mtimeMs: st.mtimeMs,
+          size: st.size,
+          hash: rawHash || hashContent(rawCode),
+          code: cjsCode,
+          lineCount,
+          specs,
+          optionalSpecs: optionalSpecs ? [...optionalSpecs] : [],
+          ...resolvedDeps ? { resolvedDeps } : {}
+        },
+        rawMap
+      );
+    }
     return {
       id,
       code: cjsCode,
       deps,
-      map: composedMap,
+      map: null,
       rawMap,
-      lineCount: countLines(cjsCode)
+      lineCount
     };
+  }
+  getRawMap(mod) {
+    if (mod.rawMap) return mod.rawMap;
+    if (mod.id.startsWith("\0")) return null;
+    const loaded = this.diskCache.getRawMap(mod.id);
+    if (loaded) mod.rawMap = loaded;
+    return loaded;
+  }
+  getTraceMap(mod) {
+    if (mod.map) return mod.map;
+    const raw = this.getRawMap(mod);
+    if (!raw) return null;
+    mod.map = new TraceMap(raw);
+    return mod.map;
   }
   recordEdges(mod) {
     for (const target of Object.values(mod.deps)) {
@@ -720,13 +1252,15 @@ var NativeDevBundler = class {
           const cached = this.modules.get(id);
           if (cached) return { mod: cached, fresh: false };
           const mod = await this.compileModule(id);
-          this.modules.set(id, mod);
-          this.recordEdges(mod);
           return { mod, fresh: true };
         })
       );
       for (const { mod, fresh } of compiledWave) {
-        if (fresh) newlyCompiled.push(mod);
+        if (fresh) {
+          this.modules.set(mod.id, mod);
+          this.recordEdges(mod);
+          newlyCompiled.push(mod);
+        }
         for (const depId of Object.values(mod.deps)) {
           if (!visited.has(depId)) queue.push(depId);
         }
@@ -737,43 +1271,82 @@ var NativeDevBundler = class {
   async buildBundle(entryOverride) {
     const t0 = performance.now();
     const entryId = entryOverride ? resolve(this.options.root, entryOverride) : VIRTUAL_ENTRY;
-    await this.ensureGraph([entryId]);
-    const useFastRefresh = this.options.adapter.useReactFastRefresh?.(this.options) ?? false;
-    const prelude = devRuntimePrelude(this.options.dev, entryId, useFastRefresh);
-    const parts = [prelude];
-    const lineTable = [];
-    const sections = [];
-    let currentLine = countLines(prelude);
-    for (const mod of this.modules.values()) {
-      const header = `__vn_define(${JSON.stringify(mod.id)}, function(require, exports, module, __filename, __dirname, $RefreshReg$, $RefreshSig$) {
+    if (!this.bundleDirty && this.lastBundle && this.lastEntryId === entryId) {
+      const cached = this.lastBundle;
+      return {
+        code: cached.code,
+        get map() {
+          return cached.map;
+        },
+        moduleCount: cached.moduleCount,
+        buildMs: performance.now() - t0,
+        lineTable: cached.lineTable
+      };
+    }
+    if (this.inFlightBuild && this.lastEntryId === entryId) {
+      return this.inFlightBuild;
+    }
+    const buildPromise = (async () => {
+      await this.ensureGraph([entryId]);
+      const useFastRefresh = this.options.adapter.useReactFastRefresh?.(this.options) ?? false;
+      const prelude = devRuntimePrelude(this.options.dev, entryId, useFastRefresh);
+      const parts = [prelude];
+      const lineTable = [];
+      let currentLine = countLines(prelude);
+      for (const mod of this.modules.values()) {
+        const header = `__vn_define(${JSON.stringify(mod.id)}, function(require, exports, module, __filename, __dirname, $RefreshReg$, $RefreshSig$) {
 `;
-      const footer = `
+        const footer = `
 }, ${JSON.stringify(mod.deps)});
 `;
-      const startLine = currentLine + 1;
-      const endLine = startLine + mod.lineCount - 1;
-      lineTable.push({ id: mod.id, startLine, endLine });
-      if (mod.rawMap) {
-        sections.push({ offset: { line: startLine - 1, column: 0 }, map: mod.rawMap });
+        const startLine = currentLine + 1;
+        const endLine = startLine + mod.lineCount - 1;
+        lineTable.push({ id: mod.id, startLine, endLine });
+        parts.push(header, mod.code, footer);
+        currentLine += mod.lineCount + 2;
       }
-      parts.push(header, mod.code, footer);
-      currentLine += mod.lineCount + 2;
+      parts.push(`__vn_require(${JSON.stringify(entryId)});
+`);
+      parts.push(`//# sourceMappingURL=/index.bundle.map?platform=${this.options.platform}
+`);
+      const code = parts.join("");
+      let serializedMap = null;
+      const getRawMapForId = (id) => {
+        const mod = this.modules.get(id);
+        return mod ? this.getRawMap(mod) : null;
+      };
+      const out = {
+        code,
+        get map() {
+          if (serializedMap === null) {
+            const sections = [];
+            for (const span of lineTable) {
+              const rawMap = getRawMapForId(span.id);
+              if (rawMap) {
+                sections.push({ offset: { line: span.startLine - 1, column: 0 }, map: rawMap });
+              }
+            }
+            serializedMap = JSON.stringify({ version: 3, file: "index.bundle", sections });
+          }
+          return serializedMap;
+        },
+        moduleCount: this.modules.size,
+        buildMs: performance.now() - t0,
+        lineTable
+      };
+      this.lastBundle = out;
+      this.lastEntryId = entryId;
+      this.bundleDirty = false;
+      this.diskCache.scheduleFlush();
+      return out;
+    })();
+    this.lastEntryId = entryId;
+    this.inFlightBuild = buildPromise;
+    try {
+      return await buildPromise;
+    } finally {
+      if (this.inFlightBuild === buildPromise) this.inFlightBuild = null;
     }
-    parts.push(`__vn_require(${JSON.stringify(entryId)});
-`);
-    parts.push(`//# sourceMappingURL=/index.bundle.map?platform=${this.options.platform}
-`);
-    const code = parts.join("");
-    const map = JSON.stringify({ version: 3, file: "index.bundle", sections });
-    const out = {
-      code,
-      map,
-      moduleCount: this.modules.size,
-      buildMs: performance.now() - t0,
-      lineTable
-    };
-    this.lastBundle = out;
-    return out;
   }
   async handleFileEvent(event, changedFile) {
     const t0 = performance.now();
@@ -782,6 +1355,9 @@ var NativeDevBundler = class {
     if (event === "change" && this.modules.has(abs)) targets.add(abs);
     if (event === "add" || event === "unlink") {
       this.resolveCtx.invalidateCaches();
+      this.verifiedTargets.clear();
+      this.diskCache.invalidateDirs();
+      if (event === "unlink") this.diskCache.delete(abs);
       if (this.modules.has(abs)) targets.add(abs);
     }
     this.options.adapter.onFileEvent?.(event, abs, this.options, {
@@ -792,6 +1368,7 @@ var NativeDevBundler = class {
       moduleIds: () => this.modules.keys()
     });
     if (targets.size === 0) return null;
+    this.bundleDirty = true;
     const patches = [];
     for (const id of targets) {
       const fresh = await this.compileModule(id);
@@ -801,6 +1378,7 @@ var NativeDevBundler = class {
     }
     const newDeps = await this.ensureGraph(patches.flatMap((m) => Object.values(m.deps)));
     for (const dep of newDeps) patches.push(dep);
+    this.diskCache.scheduleFlush();
     const inverseDeps = {};
     const visited = /* @__PURE__ */ new Set();
     const walk = [...targets];
@@ -839,8 +1417,9 @@ var NativeDevBundler = class {
         };
       }
       const directMod = this.modules.get(file);
-      if (directMod?.map) {
-        const orig = originalPositionFor(directMod.map, { line: Math.max(1, line - 1), column: Math.max(0, col) });
+      const directMap = directMod ? this.getTraceMap(directMod) : null;
+      if (directMap) {
+        const orig = originalPositionFor(directMap, { line: Math.max(1, line - 1), column: Math.max(0, col) });
         if (orig.line !== null) {
           const mappedFile = orig.source ?? file;
           return {
@@ -862,9 +1441,10 @@ var NativeDevBundler = class {
         else if (line > span.endLine) lo = mid + 1;
         else {
           const mod = this.modules.get(span.id);
+          const modMap = mod ? this.getTraceMap(mod) : null;
           const localLine = line - span.startLine + 1;
-          if (mod?.map) {
-            const orig = originalPositionFor(mod.map, { line: localLine, column: Math.max(0, col) });
+          if (modMap) {
+            const orig = originalPositionFor(modMap, { line: localLine, column: Math.max(0, col) });
             if (orig.line !== null) {
               const mappedFile = orig.source ?? span.id;
               return {
@@ -932,7 +1512,7 @@ function requireChain(root) {
       return void 0;
     }
   };
-  const appReq = createRequire(join(root, "package.json"));
+  const appReq = createRequire(join2(root, "package.json"));
   roots.push(appReq);
   const expoReq = addAnchor(appReq, "expo/package.json");
   if (expoReq) {
@@ -977,7 +1557,7 @@ async function readBody(req) {
 }
 function openFileInEditor(file, lineNumber) {
   const editor = process.env.REACT_EDITOR || process.env.VISUAL || process.env.EDITOR;
-  if (!editor || !existsSync(file)) return;
+  if (!editor || !existsSync2(file)) return;
   const target = lineNumber ? `${file}:${lineNumber}` : file;
   const args = /code|cursor|windsurf/i.test(editor) ? ["-g", target] : [target];
   try {
@@ -1020,7 +1600,15 @@ function createNativeEnvironmentSetup(input, platforms, userConfig) {
       }
     };
   }
-  return { optsByPlatform, ctxByPlatform, pluginsByPlatform, plugins, environments, define: userConfig.define };
+  return {
+    optsByPlatform,
+    ctxByPlatform,
+    pluginsByPlatform,
+    plugins,
+    environments,
+    define: userConfig.define,
+    alias: userConfig.alias
+  };
 }
 function attachNativeDevProtocol(viteServer, setup, options) {
   const { root, port, platforms } = options;
@@ -1061,7 +1649,7 @@ function attachNativeDevProtocol(viteServer, setup, options) {
       if (!env || !opts || !ctx) {
         throw new Error(`vite-native: platform "${platform}" is not enabled on this dev server`);
       }
-      bundler = new NativeDevBundler(opts, env, ctx, setup.define);
+      bundler = new NativeDevBundler(opts, env, ctx, setup.define, setup.alias);
       bundlers.set(platform, bundler);
     }
     return bundler;
@@ -1267,15 +1855,15 @@ ${err.message}`);
         const wantedScale = scaleMatch ? Number(scaleMatch[1]) : 1;
         const firstScale = discovered.scales[0];
         fileToServe = discovered.filesByScale.get(wantedScale) ?? (firstScale !== void 0 ? discovered.filesByScale.get(firstScale) : void 0);
-      } else if (existsSync(candidate)) {
+      } else if (existsSync2(candidate)) {
         fileToServe = candidate;
       }
-      if (fileToServe && existsSync(fileToServe)) {
+      if (fileToServe && existsSync2(fileToServe)) {
         const ext = extname2(fileToServe).toLowerCase();
         res.statusCode = 200;
         res.setHeader("Content-Type", MIME_BY_EXT[ext] ?? "application/octet-stream");
         res.setHeader("Cache-Control", "no-cache");
-        res.end(readFileSync2(fileToServe));
+        res.end(readFileSync3(fileToServe));
         return;
       }
       res.statusCode = 404;
@@ -1326,6 +1914,7 @@ ${err.message}`);
       viteServer.watcher.off("change", onChange);
       viteServer.watcher.off("add", onAdd);
       viteServer.watcher.off("unlink", onUnlink);
+      for (const bundler of bundlers.values()) bundler.flushCache();
       hmrWss.close();
       messageWss.close();
       for (const endpoint of Object.values(devMiddlewareEndpoints)) endpoint.close();

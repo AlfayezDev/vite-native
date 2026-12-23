@@ -135,9 +135,6 @@ function generateReactNativeVirtualEntry(options) {
   if (tryResolveOptional(options.root, "expo/virtual/streams.js")) {
     lines.push(`require("expo/virtual/streams.js");`);
   }
-  if (tryResolveOptional(options.root, "expo/build/winter")) {
-    lines.push(`require("expo/build/winter");`);
-  }
   if (entry.kind === "expo-app-entry") {
     lines.push(
       `const registerRootComponent = require("expo/src/launch/registerRootComponent").default || require("expo/src/launch/registerRootComponent");`,

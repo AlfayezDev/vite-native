@@ -1,12 +1,12 @@
 {
-  "generatedAt": "2026-12-23T11:57:10.852Z",
+  "generatedAt": "2026-12-23T14:47:38.591Z",
   "environment": {
     "cpu": "AMD Ryzen 7 7800X3D 8-Core Processor",
     "cores": 16,
     "ramGb": 62,
     "os": "linux 7.3.10-1-omarchy",
     "node": "v26.14.0",
-    "gitSha": "94ae11f",
+    "gitSha": "99e789a",
     "versions": {
       "vite-native": "0.1.0",
       "vite": "8.4.5",
@@ -25,74 +25,74 @@
       "viteNative": {
         "release": {
           "cold": {
-            "jsBundleMs": 1780,
-            "hermescMs": 1195,
-            "totalMs": 2975
+            "jsBundleMs": 1495,
+            "hermescMs": 2084,
+            "totalMs": 3579
           },
           "warm": {
             "jsBundle": {
-              "p50Ms": 451,
-              "p95Ms": 492,
-              "minMs": 419,
-              "maxMs": 675,
-              "runsMs": [675, 419, 432, 492, 451]
+              "p50Ms": 450,
+              "p95Ms": 470,
+              "minMs": 436,
+              "maxMs": 591,
+              "runsMs": [441, 470, 450, 436, 591]
             },
-            "hermescMs": 1195,
-            "totalP50Ms": 1646
+            "hermescMs": 2084,
+            "totalP50Ms": 2534
           },
           "sizes": {
-            "jsBytes": 675288,
-            "hbcBytes": 1033700,
-            "hbcGzipBytes": 449205,
-            "moduleCount": 515
+            "jsBytes": 737803,
+            "hbcBytes": 1132256,
+            "hbcGzipBytes": 494870,
+            "moduleCount": 516
           }
         },
         "dev": {
-          "coldBundleMs": 3783,
-          "warmBundleMs": 1179,
+          "coldBundleMs": 2026,
+          "warmBundleMs": 74,
           "leafHmr": {
-            "p50Ms": 4,
-            "p95Ms": 4,
-            "minMs": 3,
-            "maxMs": 5,
-            "runsMs": [5, 4, 4, 3, 3]
+            "p50Ms": 9,
+            "p95Ms": 10,
+            "minMs": 5,
+            "maxMs": 11,
+            "runsMs": [11, 9, 10, 5, 6]
           },
           "utilHmr": {
-            "p50Ms": 2,
-            "p95Ms": 2,
-            "minMs": 2,
-            "maxMs": 3,
-            "runsMs": [3, 2, 2, 2, 2]
+            "p50Ms": 6,
+            "p95Ms": 7,
+            "minMs": 5,
+            "maxMs": 8,
+            "runsMs": [5, 7, 6, 8, 5]
           },
-          "devBundleModules": 607
+          "devBundleModules": 608
         },
         "transformStats": {
-          "totalModules": 515,
+          "totalModules": 516,
           "flowFiles": 467,
           "blockScopingFiles": 4,
           "asyncGenFiles": 0,
           "staticBlockFiles": 0,
           "rnImportRewrites": 11,
-          "babelPercent": 91.5
+          "babelPercent": 91.3
         }
       },
       "metro": {
         "release": {
           "cold": {
-            "jsBundleMs": 5296,
-            "hermescMs": 1828,
-            "totalMs": 7124
+            "jsBundleMs": 4659,
+            "hermescMs": 1598,
+            "totalMs": 6257
           },
           "warm": {
             "jsBundle": {
-              "p50Ms": 714,
-              "p95Ms": 890,
-              "minMs": 689,
-              "maxMs": 893,
-              "runsMs": [893, 689, 890, 692, 714]
+              "p50Ms": 632,
+              "p95Ms": 662,
+              "minMs": 628,
+              "maxMs": 676,
+              "runsMs": [632, 676, 662, 628, 629]
             },
-            "hermescMs": 1828,
-            "totalP50Ms": 2542
+            "hermescMs": 1598,
+            "totalP50Ms": 2230
           },
           "sizes": {
             "jsBytes": 879676,
@@ -101,14 +101,14 @@
           }
         },
         "dev": {
-          "coldBundleMs": 3378,
-          "warmBundleMs": 907,
+          "coldBundleMs": 3056,
+          "warmBundleMs": 873,
           "leafHmr": {
-            "p50Ms": 188,
-            "p95Ms": 191,
-            "minMs": 161,
-            "maxMs": 426,
-            "runsMs": [426, 174, 188, 161, 191]
+            "p50Ms": 183,
+            "p95Ms": 188,
+            "minMs": 160,
+            "maxMs": 382,
+            "runsMs": [382, 183, 188, 162, 160]
           }
         }
       }
@@ -119,74 +119,74 @@
       "viteNative": {
         "release": {
           "cold": {
-            "jsBundleMs": 1727,
-            "hermescMs": 1785,
-            "totalMs": 3512
+            "jsBundleMs": 1625,
+            "hermescMs": 1430,
+            "totalMs": 3055
           },
           "warm": {
             "jsBundle": {
-              "p50Ms": 570,
-              "p95Ms": 583,
-              "minMs": 543,
-              "maxMs": 608,
-              "runsMs": [551, 543, 583, 608, 570]
+              "p50Ms": 505,
+              "p95Ms": 508,
+              "minMs": 489,
+              "maxMs": 508,
+              "runsMs": [489, 492, 505, 508, 508]
             },
-            "hermescMs": 1785,
-            "totalP50Ms": 2355
+            "hermescMs": 1430,
+            "totalP50Ms": 1935
           },
           "sizes": {
-            "jsBytes": 764292,
-            "hbcBytes": 1222524,
-            "hbcGzipBytes": 472301,
-            "moduleCount": 897
+            "jsBytes": 826852,
+            "hbcBytes": 1325224,
+            "hbcGzipBytes": 518342,
+            "moduleCount": 898
           }
         },
         "dev": {
-          "coldBundleMs": 3338,
-          "warmBundleMs": 1449,
+          "coldBundleMs": 2245,
+          "warmBundleMs": 123,
           "leafHmr": {
-            "p50Ms": 7,
-            "p95Ms": 7,
-            "minMs": 6,
-            "maxMs": 8,
-            "runsMs": [7, 6, 8, 7, 7]
+            "p50Ms": 10,
+            "p95Ms": 12,
+            "minMs": 9,
+            "maxMs": 13,
+            "runsMs": [12, 13, 10, 10, 9]
           },
           "utilHmr": {
-            "p50Ms": 4,
-            "p95Ms": 4,
-            "minMs": 3,
-            "maxMs": 4,
-            "runsMs": [4, 4, 3, 4, 3]
+            "p50Ms": 8,
+            "p95Ms": 12,
+            "minMs": 7,
+            "maxMs": 12,
+            "runsMs": [12, 12, 7, 7, 8]
           },
-          "devBundleModules": 1005
+          "devBundleModules": 1006
         },
         "transformStats": {
-          "totalModules": 897,
+          "totalModules": 898,
           "flowFiles": 467,
           "blockScopingFiles": 4,
           "asyncGenFiles": 0,
           "staticBlockFiles": 0,
           "rnImportRewrites": 255,
-          "babelPercent": 52.5
+          "babelPercent": 52.4
         }
       },
       "metro": {
         "release": {
           "cold": {
-            "jsBundleMs": 4274,
-            "hermescMs": 1534,
-            "totalMs": 5808
+            "jsBundleMs": 3985,
+            "hermescMs": 1118,
+            "totalMs": 5103
           },
           "warm": {
             "jsBundle": {
-              "p50Ms": 994,
-              "p95Ms": 1067,
-              "minMs": 755,
-              "maxMs": 1093,
-              "runsMs": [755, 1067, 994, 1093, 955]
+              "p50Ms": 710,
+              "p95Ms": 716,
+              "minMs": 669,
+              "maxMs": 835,
+              "runsMs": [675, 669, 716, 835, 710]
             },
-            "hermescMs": 1534,
-            "totalP50Ms": 2528
+            "hermescMs": 1118,
+            "totalP50Ms": 1828
           },
           "sizes": {
             "jsBytes": 1049553,
@@ -195,14 +195,14 @@
           }
         },
         "dev": {
-          "coldBundleMs": 3668,
-          "warmBundleMs": 965,
+          "coldBundleMs": 3546,
+          "warmBundleMs": 932,
           "leafHmr": {
-            "p50Ms": 187,
-            "p95Ms": 206,
-            "minMs": 173,
-            "maxMs": 400,
-            "runsMs": [400, 173, 206, 173, 187]
+            "p50Ms": 188,
+            "p95Ms": 202,
+            "minMs": 178,
+            "maxMs": 424,
+            "runsMs": [424, 178, 202, 181, 188]
           }
         }
       }
