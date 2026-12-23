@@ -5,6 +5,7 @@ import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite";
 import type { NativePlatform, ViteNativeOptions } from "../core/adapter.ts";
 import {
   type AttachedNativeProtocol,
+  assertPortFree,
   attachNativeDevProtocol,
   createNativeEnvironmentSetup,
   type PlatformBundleSetup,
@@ -177,7 +178,7 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
       configuredVitePort = config.server?.port ?? configuredVitePort;
     },
 
-    configureServer(server) {
+    async configureServer(server) {
       const activeSetup = ensureSetup();
       const desiredPort = options.port ?? 8081;
       const useSharedServer = desiredPort === "shared" || desiredPort === configuredVitePort;
@@ -203,6 +204,7 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
       }
 
       const nativePort = desiredPort;
+      await assertPortFree(nativePort);
       const nativeHost = options.host ?? "0.0.0.0";
       const sidecarServer = createHttpServer((req, res) => {
         void protocol!.handleRequest(req, res, () => {

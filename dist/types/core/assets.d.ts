@@ -5,9 +5,12 @@ export type DiscoveredAsset = {
     name: string;
     type: string;
     httpServerLocation: string;
+    /** Ascending, and parallel to `files`; holds 1 twice when both `icon.png` and `icon@1x.png` exist (as in Metro). */
     scales: number[];
-    filesByScale: Map<number, string>;
+    files: string[];
     hash: string;
+    /** MD5 per file. `expo-asset` finds the images of an OTA update by these. */
+    fileHashes: string[];
     width?: number;
     height?: number;
 };

@@ -48,7 +48,7 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
       expect(androidAsset.scales).toEqual([2]);
       expect(androidAsset.width).toBe(1);
       expect(androidAsset.height).toBe(1);
-      expect(androidAsset.filesByScale.get(2)).toBe(join(assetsDir, "logo@2x.android.png"));
+      expect(androidAsset.files).toContain(join(assetsDir, "logo@2x.android.png"));
       expect(androidResourceIdentifier(androidAsset)).toBe("assets_logo");
       expect(assetModuleSource(androidAsset)).toContain("AssetRegistry.registerAsset");
 

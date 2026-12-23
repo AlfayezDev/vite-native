@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
@@ -213,8 +213,63 @@ export function Greeting() {
       expect(update.type).toBe("update");
       if (update.type === "update") {
         expect(update.changedIds).toContain(greetingId);
-        expect(update.modules.some((m) => m.id === greetingId && m.code.includes("GREETING_V2_HMR"))).toBe(true);
+        const patch = update.modules.find((m) => m.id === greetingId)!;
+        expect(patch.code).toContain("GREETING_V2_HMR");
+
+        // Frames in edited code map to the source, from the frame alone: RN sends no `?platform=`.
+        const before = patch.code.slice(0, patch.code.indexOf("GREETING_V2_HMR"));
+        const line = before.split("\n").length + 1;
+        const column = before.length - (before.lastIndexOf("\n") + 1);
+        const file = `${srv.url}${patch.url}`;
+        const editedRes = await fetch(`${srv.url}/symbolicate`, {
+          method: "POST",
+          body: JSON.stringify({ stack: [{ file, lineNumber: line, column, methodName: "Greeting" }] }),
+        });
+        const [frame] = ((await editedRes.json()) as SymbolicateResponse).stack;
+        expect([frame?.file, frame?.lineNumber, frame?.methodName]).toEqual([greetingId, 4, "Greeting"]);
+
+        const patchMap = (await (await fetch(file.replace("?", ".map?"))).json()) as Parameters<typeof AnyMap>[0];
+        expect(originalPositionFor(new AnyMap(patchMap), { line, column }).line).toBe(4);
+
+        deviceLogs.length = 0;
+        const trace = `Error: x\n    at Greeting (${file}:${line}:${column + 1})\n    at apply (native)`;
+        ws.send(JSON.stringify({ type: "log", level: "error", data: [trace] }));
+        await new Promise((r) => setTimeout(r, 80));
+        expect(deviceLogs[0]?.args[0]).toMatch(/^Error: x\n {4}at Greeting \(src\/Greeting\.tsx:4:\d+\)$/);
       }
+
+      await new Promise((r) => setTimeout(r, 150));
+      const valid = readFileSync(greetingId, "utf8");
+      writeFileSync(greetingId, valid.replace("{MARKER}", "{MARKER"));
+      const broken = await nextMsg();
+      expect(broken.type).toBe("error");
+      if (broken.type === "error") {
+        // The format React Native's LogBox recognizes as a syntax error (`parseLogBoxLog.js`).
+        const logBoxFormat = /^(?:SyntaxError: |ReferenceError: )(.*): (.*) \((\d+):(\d+)\)\n\n([\s\S]+)/;
+        const [, brokenFile, , brokenLine, , frame] = logBoxFormat.exec(broken.message) ?? [];
+        expect([brokenFile, brokenLine]).toEqual([greetingId, "6"]);
+        expect(frame).toContain("> 6 |   return <span>");
+      }
+      // A reload must report the error, not serve the last version that compiled.
+      const bundleUrl = `${srv.url}/index.bundle?platform=android`;
+      const brokenBundle = await fetch(bundleUrl);
+      expect(brokenBundle.status).toBe(500);
+      expect(((await brokenBundle.json()) as { errors: { lineNumber: number }[] }).errors[0]?.lineNumber).toBe(6);
+      await new Promise((r) => setTimeout(r, 150));
+      writeFileSync(greetingId, valid);
+      expect((await nextMsg()).type).toBe("update");
+      expect((await fetch(bundleUrl)).status).toBe(200);
+
+      // Deleting an imported file is an error in its importer, and creating it again recovers.
+      const tagId = join(root, "src/platform-tag.android.ts");
+      const tagSource = readFileSync(tagId, "utf8");
+      rmSync(tagId);
+      const missing = await nextMsg();
+      expect(missing.type === "error" && missing.message).toContain("platform-tag");
+      writeFileSync(tagId, tagSource.replace("ANDROID_ONLY_MARKER", "ANDROID_MARKER_2"));
+      const restored = await nextMsg();
+      expect(restored.type === "update" && restored.changedIds).toContain(greetingId);
+      expect(restored.type === "update" && restored.changedIds).toContain(tagId);
 
       await new Promise((r) => setTimeout(r, 150));
       writeFileSync(
@@ -247,6 +302,12 @@ export function Greeting() {
 
       msgWs.close();
       ws.close();
+
+      const taken = await startNativeDevServer({ root, port: srv.port, loadViteConfig: false }).then(
+        () => "started",
+        (error: Error) => error.message,
+      );
+      expect(taken).toContain(`port ${srv.port} is already in use`);
     } finally {
       await srv.close();
       rmSync(root, { recursive: true, force: true });

@@ -1,15 +1,16 @@
 import {
+  assertPortFree,
   attachNativeDevProtocol,
   createNativeEnvironmentSetup
-} from "./chunk-DOAO7LPS.js";
+} from "./chunk-6TOSMRDS.js";
 import {
   buildNativeBundle
-} from "./chunk-THBWP7UW.js";
+} from "./chunk-NZ3IIYEH.js";
 import {
   isWebOnlyNativeAlias,
   toTransformResult,
   validatePort
-} from "./chunk-3ZLUYQ3J.js";
+} from "./chunk-JDGLEUWT.js";
 
 // src/plugins/vite.ts
 import { createServer as createHttpServer } from "node:http";
@@ -129,7 +130,7 @@ function viteNative(options = {}) {
       root = config.root;
       configuredVitePort = config.server?.port ?? configuredVitePort;
     },
-    configureServer(server) {
+    async configureServer(server) {
       const activeSetup = ensureSetup();
       const desiredPort = options.port ?? 8081;
       const useSharedServer = desiredPort === "shared" || desiredPort === configuredVitePort;
@@ -153,6 +154,7 @@ function viteNative(options = {}) {
         return;
       }
       const nativePort = desiredPort;
+      await assertPortFree(nativePort);
       const nativeHost = options.host ?? "0.0.0.0";
       const sidecarServer = createHttpServer((req, res) => {
         void protocol.handleRequest(req, res, () => {

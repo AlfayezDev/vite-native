@@ -2,7 +2,8 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import type { Server as HttpServer, IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
-import { extname, join, resolve } from "node:path";
+import { connect } from "node:net";
+import { extname, join, relative, resolve } from "node:path";
 import type { Duplex } from "node:stream";
 import type { EnvironmentOptions, Plugin, ViteDevServer } from "vite";
 import { resolveMainModuleName } from "../react-native/entry.ts";
@@ -19,7 +20,8 @@ import {
 } from "../types/protocol.ts";
 import type { NativePlatform, ResolvedNativeOptions, ViteNativeOptions } from "./adapter.ts";
 import { discoverAsset } from "./assets.ts";
-import { NativeDevBundler } from "./dev-bundle.ts";
+import { HMR_PATH, NativeDevBundler } from "./dev-bundle.ts";
+import { describeCompileError } from "./dev-errors.ts";
 import {
   loadUserViteNativeConfig,
   loadVite,
@@ -367,16 +369,9 @@ export function attachNativeDevProtocol(
             `  [vite-native:${platform}] hmr ${patch.modules.length} module${patch.modules.length === 1 ? "" : "s"} (${Math.round(patch.elapsedMs)}ms)`,
           );
         } catch (error) {
-          const err = error as Error & { loc?: { file?: string; line?: number; column?: number }; frame?: string };
-          console.error(`  [vite-native:${platform}] compile error:\n${err.message}`);
-          broadcastHmr(platform, {
-            type: "error",
-            message: err.message,
-            filename: err.loc?.file,
-            line: err.loc?.line,
-            column: err.loc?.column,
-            frame: err.frame,
-          });
+          const info = describeCompileError(error);
+          console.error(`  [vite-native:${platform}] compile error:\n${info.message}`);
+          broadcastHmr(platform, { type: "error", ...info });
         }
       }
     });
@@ -388,9 +383,35 @@ export function attachNativeDevProtocol(
   viteServer.watcher.on("add", onAdd);
   viteServer.watcher.on("unlink", onUnlink);
 
+  /** Points Hermes stack lines at source files and drops framework frames, unless there is nothing else. */
+  const symbolicateLog = (platform: NativePlatform, text: string): string => {
+    const bundler = bundlers.get(platform);
+    if (!bundler || !text.includes("\n    at ")) return text;
+    const lines = text.split("\n").map((line) => {
+      const [, methodName, file, lineNumber, column] =
+        /^ {4}at (.*?) \((?:(.*):(\d+):(\d+)|native)\)\s*$/.exec(line) ?? [];
+      if (methodName === undefined) return { line, internal: false, frame: false };
+      if (!file) return { line, internal: true, frame: true };
+      const [frame] = bundler.symbolicate([
+        { file, methodName, lineNumber: Number(lineNumber), column: Number(column) - 1 },
+      ]);
+      const source = frame?.file?.startsWith(root) ? relative(root, frame.file) : frame?.file;
+      return {
+        line: `    at ${methodName} (${source}:${frame?.lineNumber}:${(frame?.column ?? 0) + 1})`,
+        internal: frame?.collapse ?? false,
+        frame: true,
+      };
+    });
+    const hasOwnFrames = lines.some((l) => l.frame && !l.internal);
+    return lines
+      .filter((l) => !(hasOwnFrames && l.internal))
+      .map((l) => l.line)
+      .join("\n");
+  };
+
   const handleUpgrade = (req: IncomingMessage, socket: Duplex, head: Buffer): boolean => {
     const parsed = new URL(req.url ?? "/", `http://localhost:${port}`);
-    if (parsed.pathname === "/__vite_native_hmr") {
+    if (parsed.pathname === HMR_PATH) {
       const platform: NativePlatform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
       hmrWss.handleUpgrade(req, socket, head, (ws) => {
         hmrClients.get(platform)?.add(ws);
@@ -400,11 +421,15 @@ export function attachNativeDevProtocol(
           const text = typeof raw === "string" ? raw : Buffer.isBuffer(raw) ? raw.toString("utf8") : "";
           const msg = parseHmrClientMessage(text);
           if (!msg) return;
+          // React Native logs an error and its stack as two arguments with the same text.
+          const data = msg.data
+            .filter((arg, i, all) => !(arg.includes("\n    at ") && all.indexOf(arg) < i))
+            .map((arg) => symbolicateLog(platform, arg));
           if (options.onDeviceLog) {
-            options.onDeviceLog(platform, msg.level, msg.data);
+            options.onDeviceLog(platform, msg.level, data);
           } else {
             const tag = msg.level.toUpperCase().slice(0, 3);
-            console.log(` ${tag}  [${platform}] ${msg.data.join(" ")}`);
+            console.log(` ${tag}  [${platform}] ${data.join(" ")}`);
           }
         });
         ws.on("close", () => {
@@ -514,14 +539,12 @@ export function attachNativeDevProtocol(
         res.end(JSON.stringify({ error: "Invalid /symbolicate payload" }));
         return;
       }
+      // React Native does not say which platform is asking, but the bundle URL in its frames does.
+      const requested =
+        parsed.searchParams.get("platform") ??
+        body.stack.map((f) => /[?&]platform=(android|ios)\b/.exec(f.file ?? "")?.[1]).find(Boolean);
       const platform: NativePlatform =
-        parsed.searchParams.get("platform") === "ios"
-          ? "ios"
-          : bundlers.has("android")
-            ? "android"
-            : bundlers.has("ios")
-              ? "ios"
-              : "android";
+        requested === "ios" || !(requested || bundlers.has("android")) ? "ios" : "android";
       const bundler = bundlers.get(platform);
       const response: SymbolicateResponse = {
         stack: bundler
@@ -558,10 +581,8 @@ export function attachNativeDevProtocol(
       if (discovered) {
         const scaleMatch = /@(\d+(?:\.\d+)?)x(?:\.(?:android|ios|native))?\.[^.]+$/.exec(candidate);
         const wantedScale = scaleMatch ? Number(scaleMatch[1]) : 1;
-        const firstScale = discovered.scales[0];
-        fileToServe =
-          discovered.filesByScale.get(wantedScale) ??
-          (firstScale !== undefined ? discovered.filesByScale.get(firstScale) : undefined);
+        const index = discovered.scales.findIndex((scale) => scale >= wantedScale);
+        fileToServe = discovered.files.at(index);
       } else if (existsSync(candidate)) {
         fileToServe = candidate;
       }
@@ -583,6 +604,13 @@ export function attachNativeDevProtocol(
       const platform: NativePlatform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
       try {
         const bundler = getBundler(platform);
+        if (pathname.startsWith(HMR_PATH)) {
+          const map = bundler.getPatchMap(pathname.slice(0, -".map".length));
+          res.statusCode = map ? 200 : 404;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(map ?? "{}");
+          return;
+        }
         const result = await bundler.buildBundle();
         res.statusCode = 200;
         res.setHeader("X-React-Native-Project-Root", root);
@@ -597,11 +625,12 @@ export function attachNativeDevProtocol(
           );
         }
       } catch (error) {
-        const err = error as Error;
-        console.error(`  [vite-native:${platform}] bundle error:\n${err.message}`);
+        const { message, filename, line } = describeCompileError(error);
+        console.error(`  [vite-native:${platform}] bundle error:\n${message}`);
         res.statusCode = 500;
         res.setHeader("Content-Type", "application/json; charset=utf-8");
-        res.end(JSON.stringify({ type: "TransformError", message: err.message }));
+        const errors = [{ description: message, filename, lineNumber: line }];
+        res.end(JSON.stringify({ type: "TransformError", message, errors }));
       }
       return;
     }
@@ -636,9 +665,30 @@ export function attachNativeDevProtocol(
  * Starts a standalone Vite 8 dev server speaking React Native & Expo's `:8081` HTTP + WebSocket protocol
  * for both `android` and `ios` concurrently.
  */
+/** A wildcard listener can start next to one bound to a loopback address, and each then gets part of the requests. */
+export async function assertPortFree(port: number): Promise<void> {
+  if (port === 0) return;
+  const probes = ["127.0.0.1", "::1"].map(
+    (host) =>
+      new Promise<boolean>((done) => {
+        const socket = connect({ port, host });
+        socket.once("connect", () => {
+          socket.destroy();
+          done(true);
+        });
+        socket.once("error", () => done(false));
+      }),
+  );
+  if ((await Promise.all(probes)).includes(true)) {
+    const message = `vite-native: port ${port} is already in use. Stop the other server or choose another port.`;
+    throw Object.assign(new Error(message), { code: "EADDRINUSE" });
+  }
+}
+
 export async function startNativeDevServer(input: NativeDevServerOptions = {}): Promise<NativeDevServerHandle> {
   const root = resolve(input.root ?? process.cwd());
   const port = validatePort(input.port ?? 8081, "startNativeDevServer({ port })");
+  await assertPortFree(port);
   const host = input.host ?? true;
   const platforms = input.platforms ?? (["android", "ios"] as const);
 

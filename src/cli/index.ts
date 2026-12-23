@@ -37,6 +37,23 @@ function detectLanIp(): string | undefined {
   return undefined;
 }
 
+async function startServer(rawArgs: readonly string[]) {
+  const rawPort = flagValue(rawArgs, "--port") ?? flagValue(rawArgs, "-p");
+  try {
+    return await startNativeDevServer({
+      root,
+      port: rawPort ? validatePort(Number(rawPort), "--port") : 8081,
+      host: true,
+      entryFile: flagValue(rawArgs, "--entry-file"),
+      resetCache: rawArgs.includes("--reset-cache"),
+    });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
+    console.error((error as Error).message);
+    return await exitAfterFlush(1);
+  }
+}
+
 function runNativeLauncher(projectRoot: string, platform: "android" | "ios", extraArgs: readonly string[]) {
   const isExpo = hasInstalledPackage(projectRoot, "expo");
   const cliArgs = isExpo
@@ -45,7 +62,8 @@ function runNativeLauncher(projectRoot: string, platform: "android" | "ios", ext
   return spawn("npx", cliArgs, { cwd: projectRoot, stdio: "inherit" });
 }
 
-if (command === "help" || command === "--help" || command === "-h") {
+const wantsHelp = args.includes("--help") || args.includes("-h");
+if (["help", "--help", "-h"].includes(command) || (wantsHelp && command !== "bundle" && command !== "export")) {
   console.log(`Usage: vite-native <command> [options]
 
   dev        Start the Vite 8 native dev server (:8081) for iOS, Android, Expo Dev Client & Expo Go
@@ -100,15 +118,7 @@ if (command === "android" || command === "ios") {
   const noBundlerFlag = hasInstalledPackage(root, "expo") ? "--no-bundler" : "--no-packager";
   let viteServer: { close(): Promise<void> } | undefined;
   if (!passthrough.includes("--no-bundler") && !passthrough.includes("--no-packager")) {
-    const rawPort = flagValue(args, "--port") ?? flagValue(args, "-p");
-    const port = rawPort ? validatePort(Number(rawPort), "--port") : 8081;
-    const srv = await startNativeDevServer({
-      root,
-      port,
-      host: true,
-      entryFile: flagValue(args, "--entry-file"),
-      resetCache: args.includes("--reset-cache"),
-    });
+    const srv = await startServer(args);
     viteServer = srv;
     console.log(`vite-native: Vite 8 native dev server listening on ${srv.url}`);
     passthrough.push(noBundlerFlag);
@@ -133,15 +143,7 @@ if (command === "android" || command === "ios") {
     if (code !== 0) void viteServer?.close();
   });
 } else if (command === "dev" || command === "start") {
-  const rawPort = flagValue(args, "--port") ?? flagValue(args, "-p");
-  const port = rawPort ? validatePort(Number(rawPort), "--port") : 8081;
-  const srv = await startNativeDevServer({
-    root,
-    port,
-    host: true,
-    entryFile: flagValue(args, "--entry-file"),
-    resetCache: args.includes("--reset-cache"),
-  });
+  const srv = await startServer(args);
   const lanIp = detectLanIp();
   const isExpo = hasInstalledPackage(root, "expo");
   console.log(`\n  vite-native (Vite 8 · Rolldown + Hermes)\n`);

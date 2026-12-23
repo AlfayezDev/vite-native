@@ -236,6 +236,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
     platform: "neutral",
     treeshake: true,
     shimMissingExports: true,
+    checks: { bundlerTimings: false },
     moduleTypes: { ".js": "jsx" },
     transform: {
       target: "es2022",
@@ -269,8 +270,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
         warning.code === "MODULE_LEVEL_DIRECTIVE"
       )
         return;
-      if (warning.code === "SHIMMED_EXPORT" && warning.message?.includes("expo-modules-core/build/ts-declarations/"))
-        return;
+      if (warning.code === "SHIMMED_EXPORT" && warning.message?.includes("node_modules/")) return;
       defaultHandler(warning);
     },
   });

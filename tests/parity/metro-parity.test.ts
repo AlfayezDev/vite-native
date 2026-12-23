@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import {
   existsSync,
   mkdirSync,
@@ -21,6 +22,7 @@ import { exportNativeUpdate } from "../../src/cli/export.ts";
 import { buildNativeBundle } from "../../src/core/hermes.ts";
 import { viteNative } from "../../src/plugins/vite.ts";
 import { foldPlatformSelect } from "../../src/react-native/babel-compat.ts";
+import { parseHmrServerMessage } from "../../src/types/protocol.ts";
 import { HERMES_MAGIC, PNG_2X2, repoRoot, symlinkWorkspacePackages } from "../support/fixtures.ts";
 
 function walkRelFiles(dir: string, base = dir): string[] {
@@ -32,6 +34,38 @@ function walkRelFiles(dir: string, base = dir): string[] {
     else out.push(relative(base, abs).replaceAll("\\", "/"));
   }
   return out.sort();
+}
+
+function readTree(dir: string): Record<string, string> {
+  return Object.fromEntries(
+    walkRelFiles(dir).map((rel) => [
+      rel,
+      createHash("md5")
+        .update(readFileSync(join(dir, rel)))
+        .digest("hex"),
+    ]),
+  );
+}
+
+/** The records passed to `AssetRegistry.registerAsset` in a bundle, which `expo-asset` and `expo-updates` read at runtime. */
+function readAssetRecords(bundlePath: string): Record<string, unknown> {
+  const records: Record<string, unknown> = {};
+  for (const [literal] of readFileSync(bundlePath, "utf8").matchAll(/\{[^{}]*httpServerLocation[^{}]*\}/g)) {
+    try {
+      const record = vm.runInNewContext(`(${literal})`) as { httpServerLocation: string; name?: string; type?: string };
+      if (record.name) records[`${record.httpServerLocation}/${record.name}.${record.type}`] = { ...record };
+    } catch {
+      /* not an asset record */
+    }
+  }
+  return JSON.parse(JSON.stringify(records)) as Record<string, unknown>;
+}
+
+/** `both` has a plain and an `@1x` file, `mixed` a platform file beside plain ones. */
+function writeTrickyAssets(root: string): string {
+  const files = ["both.png", "both@1x.png", "both@2x.png", "mixed@2x.ios.png", "mixed@2x.android.png", "mixed@3x.png"];
+  for (const file of files) writeFileSync(join(root, "assets", file), Buffer.concat([PNG_2X2, Buffer.from(file)]));
+  return `\nexport const tricky = [require("./assets/both.png"), require("./assets/mixed.png")];\n`;
 }
 
 describe("Metro Parity: differential assets, iOS xcassets, scope-safe Platform folding, Debug IDs, OTA export & Web+Native isolation", () => {
@@ -47,13 +81,13 @@ describe("Metro Parity: differential assets, iOS xcassets, scope-safe Platform f
         join(fx.root, "App.tsx"),
         `${readFileSync(join(fx.root, "App.tsx"), "utf8")}
 export const extraAssets = [require("./assets/custom.ttf"), require("./assets/badge.png")];
-`,
+${writeTrickyAssets(fx.root)}`,
       );
 
       const expoBin = createRequire(join(repoRoot, "package.json")).resolve("expo/bin/cli");
       const metroAssets = join(fx.root, "out-metro-android-assets");
       const metroRes = spawnSync(
-        process.execPath,
+        "node",
         [
           expoBin,
           "export:embed",
@@ -77,7 +111,7 @@ export const extraAssets = [require("./assets/custom.ttf"), require("./assets/ba
       }
 
       const vnAssets = join(fx.root, "out-vn-android-assets");
-      await buildNativeBundle({
+      const built = await buildNativeBundle({
         root: fx.root,
         platform: "android",
         dev: false,
@@ -93,6 +127,11 @@ export const extraAssets = [require("./assets/custom.ttf"), require("./assets/ba
       expect(vnFiles).toEqual(metroFiles);
       expect(vnFiles).toContain("raw/keep.xml");
       expect(vnFiles.some((f) => f.endsWith(".ttf") && f.startsWith("raw/"))).toBe(true);
+
+      const { "raw/keep.xml": _metroKeep, ...metroTree } = readTree(metroAssets);
+      const { "raw/keep.xml": _vnKeep, ...vnTree } = readTree(vnAssets);
+      expect(vnTree).toEqual(metroTree);
+      expect(readAssetRecords(built.bundlePath)).toEqual(readAssetRecords(join(fx.root, "metro-android.js")));
 
       const parseKeepSet = (xml: string): string[] => {
         const match = /tools:keep="([^"]*)"/.exec(xml);
@@ -114,7 +153,7 @@ export const extraAssets = [require("./assets/custom.ttf"), require("./assets/ba
         join(fx.root, "App.tsx"),
         `${readFileSync(join(fx.root, "App.tsx"), "utf8")}
 export const fontAsset = require("./assets/custom.ttf");
-`,
+${writeTrickyAssets(fx.root)}`,
       );
 
       const expoBin = createRequire(join(repoRoot, "package.json")).resolve("expo/bin/cli");
@@ -123,7 +162,7 @@ export const fontAsset = require("./assets/custom.ttf");
       mkdirSync(join(metroCatalogRoot, "RNAssets.xcassets"), { recursive: true });
 
       const metroRes = spawnSync(
-        process.execPath,
+        "node",
         [
           expoBin,
           "export:embed",
@@ -152,7 +191,7 @@ export const fontAsset = require("./assets/custom.ttf");
       const vnCatalogRoot = join(fx.root, "out-vn-ios-catalog");
       mkdirSync(join(vnCatalogRoot, "RNAssets.xcassets"), { recursive: true });
 
-      await buildNativeBundle({
+      const built = await buildNativeBundle({
         root: fx.root,
         platform: "ios",
         dev: false,
@@ -164,7 +203,8 @@ export const fontAsset = require("./assets/custom.ttf");
         outDir: join(fx.root, "out-vn-ios"),
       });
 
-      expect(walkRelFiles(vnAssets)).toEqual(walkRelFiles(metroAssets));
+      expect(readTree(vnAssets)).toEqual(readTree(metroAssets));
+      expect(readAssetRecords(built.bundlePath)).toEqual(readAssetRecords(join(fx.root, "metro-ios.js")));
       expect(walkRelFiles(vnCatalogRoot)).toEqual(walkRelFiles(metroCatalogRoot));
 
       for (const rel of walkRelFiles(metroCatalogRoot).filter((f) => f.endsWith("Contents.json"))) {
@@ -369,9 +409,8 @@ export const out = { RN, HELPER, Logo };
         expect(bundle).toContain("SVG_OK:<svg />");
         expect(pluginContextResolveWorked).toBe(true);
 
-        // Verify HMR edge pruning when an import is removed:
-        // Connect WS, remove `./helper` import from `entry.tsx`, then edit `helper.ts` ->
-        // `inverseDeps[helper.ts]` must no longer reference `entry.tsx`.
+        // Once `entry.tsx` stops importing `helper.ts`, editing the helper must not touch the running app
+        // (it would force a full reload), and importing it again must bring in the latest version.
         const ws = new WebSocket(`ws://127.0.0.1:${port}/__vite_native_hmr?platform=android`);
         const msgs: string[] = [];
         const waiters: Array<(s: string) => void> = [];
@@ -395,13 +434,19 @@ export const out = { RN, HELPER, Logo };
         const editEntry = JSON.parse(await nextMsg()) as { type: string };
         expect(editEntry.type).toBe("update");
         writeFileSync(join(dir, "src/helper.ts"), `export const HELPER = "HELPER_V2";\n`);
-        const editHelper = JSON.parse(await nextMsg()) as {
-          type: string;
-          inverseDeps?: Record<string, string[]>;
-        };
-        expect(editHelper.type).toBe("update");
-        const helperParents = editHelper.inverseDeps?.[join(dir, "src/helper.ts")] ?? [];
-        expect(helperParents).not.toContain(join(dir, "src/entry.tsx"));
+        await new Promise((r) => setTimeout(r, 300));
+        expect(msgs).toEqual([]);
+        writeFileSync(
+          join(dir, "src/entry.tsx"),
+          `import { HELPER } from "./helper";\nexport const out = { HELPER };\n`,
+        );
+        const reimport = parseHmrServerMessage(await nextMsg());
+        expect(reimport?.type).toBe("update");
+        if (reimport?.type === "update") {
+          const helperId = join(dir, "src/helper.ts");
+          expect(reimport.changedIds).toEqual([join(dir, "src/entry.tsx"), helperId]);
+          expect(reimport.modules.find((m) => m.id === helperId)?.code).toContain("HELPER_V2");
+        }
         ws.close();
       } finally {
         await server.close();

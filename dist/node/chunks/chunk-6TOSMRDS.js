@@ -17,7 +17,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-3ZLUYQ3J.js";
+} from "./chunk-JDGLEUWT.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -26,9 +26,10 @@ import {
 
 // src/core/dev-server.ts
 import { spawn } from "node:child_process";
-import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
+import { existsSync as existsSync2, readFileSync as readFileSync4 } from "node:fs";
 import { createRequire } from "node:module";
-import { extname as extname2, join as join2, resolve as resolve2 } from "node:path";
+import { connect } from "node:net";
+import { extname as extname2, join as join2, relative as relative2, resolve as resolve2 } from "node:path";
 
 // src/core/dev-bundle.ts
 import { readFileSync as readFileSync2, statSync as statSync2 } from "node:fs";
@@ -43,7 +44,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { deserialize, serialize } from "node:v8";
-var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v3";
+var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v4";
 var CONFIG_FILES = [
   "package.json",
   "tsconfig.json",
@@ -390,6 +391,9 @@ var DevModuleDiskCache = class {
 
 // src/core/dev-bundle.ts
 var VIRTUAL_OPTIONAL_PREFIX = "\0vite-native:optional:";
+var HMR_PATH = "/__vite_native_hmr";
+var MAX_PATCHED_MODULES = 500;
+var SOURCE_FILE_RE = /\.(?:[cm]?[jt]sx?|json)$/;
 var REGEX_PREV_KEYWORDS = /* @__PURE__ */ new Set([
   "return",
   "case",
@@ -725,10 +729,11 @@ if (!globalThis.__ExpoImportMetaRegistry) globalThis.__ExpoImportMetaRegistry = 
     return mod.exports;
   }
 
-  function evalFactory(id, code) {
+  function evalFactory(id, code, url) {
     var wrapped = "(function(require, exports, module, __filename, __dirname, $RefreshReg$, $RefreshSig$) {\\n" + code + "\\n})";
+    if (url) wrapped += "\\n//# sourceMappingURL=" + url.replace("?", ".map?") + "\\n//# sourceURL=" + url;
     if (typeof globalThis.globalEvalWithSourceUrl === "function") {
-      return globalThis.globalEvalWithSourceUrl(wrapped, id);
+      return globalThis.globalEvalWithSourceUrl(wrapped, url || id);
     }
     return (0, eval)(wrapped);
   }
@@ -758,7 +763,7 @@ if (!globalThis.__ExpoImportMetaRegistry) globalThis.__ExpoImportMetaRegistry = 
   function apply(patches, changedIds, serverInverseDeps) {
     for (var i = 0; i < patches.length; i++) {
       var p = patches[i];
-      registry[p.id] = { factory: evalFactory(p.id, p.code), deps: p.deps || {} };
+      registry[p.id] = { factory: evalFactory(p.id, p.code, p.url), deps: p.deps || {} };
       if (p.deps) {
         for (var k in p.deps) addInverse(p.deps[k], p.id);
       }
@@ -1208,6 +1213,9 @@ var NativeDevBundler = class {
     } else if (cjs.map) {
       rawMap = JSON.parse(cjs.map);
     }
+    if (rawMap && typeof rawMap === "object" && "sources" in rawMap && rawMap.sources.length === 1) {
+      rawMap.sources = [id];
+    }
     const specs = extractStaticRequires(cjsCode);
     const optionalSpecs = specs.length > 0 && TRY_BLOCK_RE.test(cjsCode) ? findTryGuardedRequires(cjsCode, id, this.options.root) : null;
     const deps = {};
@@ -1321,6 +1329,35 @@ var NativeDevBundler = class {
     }
     return newlyCompiled;
   }
+  /**
+   * Modules whose file changed since they last compiled. A failed compile keeps them here, so a reload reports
+   * the error instead of running the old code, and the next file event tries them again.
+   */
+  stale = /* @__PURE__ */ new Set();
+  async compileStale() {
+    const compiled = [];
+    try {
+      for (const id of [...this.stale].reverse()) {
+        const prev = this.modules.get(id);
+        if (!this.importers.has(id) && id !== this.lastEntryId) {
+          if (prev) this.unrecordEdges(prev);
+          this.modules.delete(id);
+          this.stale.delete(id);
+          continue;
+        }
+        const fresh = await this.compileModule(id);
+        if (prev) this.unrecordEdges(prev);
+        this.modules.set(id, fresh);
+        this.recordEdges(fresh);
+        this.stale.delete(id);
+        compiled.push(fresh);
+      }
+      return compiled;
+    } catch (error) {
+      for (const mod of compiled) this.stale.add(mod.id);
+      throw error;
+    }
+  }
   async buildBundle(entryOverride) {
     const t0 = performance.now();
     const entryId = entryOverride ? resolve(this.options.root, entryOverride) : VIRTUAL_ENTRY;
@@ -1340,6 +1377,7 @@ var NativeDevBundler = class {
       return this.inFlightBuild;
     }
     const buildPromise = (async () => {
+      await this.compileStale();
       await this.ensureGraph([entryId]);
       const useFastRefresh = this.options.adapter.useReactFastRefresh?.(this.options) ?? false;
       const prelude = devRuntimePrelude(this.options.dev, entryId, useFastRefresh);
@@ -1354,7 +1392,7 @@ var NativeDevBundler = class {
 `;
         const startLine = currentLine + 1;
         const endLine = startLine + mod.lineCount - 1;
-        lineTable.push({ id: mod.id, startLine, endLine });
+        lineTable.push({ mod, startLine, endLine });
         parts.push(header, mod.code, footer);
         currentLine += mod.lineCount + 2;
       }
@@ -1364,17 +1402,14 @@ var NativeDevBundler = class {
 `);
       const code = parts.join("");
       let serializedMap = null;
-      const getRawMapForId = (id) => {
-        const mod = this.modules.get(id);
-        return mod ? this.getRawMap(mod) : null;
-      };
+      const getRawMap = (mod) => this.getRawMap(mod);
       const out = {
         code,
         get map() {
           if (serializedMap === null) {
             const sections = [];
             for (const span of lineTable) {
-              const rawMap = getRawMapForId(span.id);
+              const rawMap = getRawMap(span.mod);
               if (rawMap) {
                 sections.push({ offset: { line: span.startLine - 1, column: 0 }, map: rawMap });
               }
@@ -1410,8 +1445,16 @@ var NativeDevBundler = class {
       this.resolveCtx.invalidateCaches();
       this.verifiedTargets.clear();
       this.diskCache.invalidateDirs();
-      if (event === "unlink") this.diskCache.delete(abs);
-      if (this.modules.has(abs)) targets.add(abs);
+      const existing = this.modules.get(abs);
+      if (existing) targets.add(abs);
+      if (event === "unlink") {
+        this.diskCache.delete(abs);
+        targets.delete(abs);
+        this.stale.delete(abs);
+        for (const importer of this.importers.get(abs) ?? []) targets.add(importer);
+        if (existing) this.unrecordEdges(existing);
+        this.modules.delete(abs);
+      }
     }
     this.options.adapter.onFileEvent?.(event, abs, this.options, {
       hasModule: (id) => this.modules.has(id),
@@ -1420,23 +1463,26 @@ var NativeDevBundler = class {
       },
       moduleIds: () => this.modules.keys()
     });
-    if (targets.size === 0) return null;
-    this.bundleDirty = true;
-    const patches = [];
     for (const id of targets) {
-      const prev = this.modules.get(id);
-      const fresh = await this.compileModule(id);
-      if (prev) this.unrecordEdges(prev);
-      this.modules.set(id, fresh);
-      this.recordEdges(fresh);
-      patches.push(fresh);
+      this.stale.delete(id);
+      this.stale.add(id);
     }
-    const newDeps = await this.ensureGraph(patches.flatMap((m) => Object.values(m.deps)));
-    for (const dep of newDeps) patches.push(dep);
+    const mayFixStale = event === "add" || SOURCE_FILE_RE.test(abs);
+    if (targets.size === 0 && !(mayFixStale && this.stale.size > 0)) return null;
+    this.bundleDirty = true;
+    const patches = await this.compileStale();
+    if (patches.length === 0) return null;
+    try {
+      patches.push(...await this.ensureGraph(patches.flatMap((m) => Object.values(m.deps))));
+    } catch (error) {
+      for (const mod of patches) this.stale.add(mod.id);
+      throw error;
+    }
     this.diskCache.scheduleFlush();
     const inverseDeps = {};
     const visited = /* @__PURE__ */ new Set();
-    const walk = [...targets];
+    const changedIds = patches.map((m) => m.id);
+    const walk = [...changedIds];
     while (walk.length > 0) {
       const cur = walk.pop();
       if (visited.has(cur)) continue;
@@ -1448,88 +1494,119 @@ var NativeDevBundler = class {
         if (!visited.has(parent)) walk.push(parent);
       }
     }
+    const seq = ++this.patchSeq;
     return {
-      modules: patches.map((m) => ({ id: m.id, code: m.code, deps: m.deps })),
-      changedIds: [...targets],
+      modules: patches.map((m) => ({ id: m.id, code: m.code, deps: m.deps, url: this.recordPatch(m, seq) })),
+      changedIds,
       inverseDeps,
-      changeId: `${this.options.platform}-${++this.patchSeq}`,
+      changeId: `${this.options.platform}-${seq}`,
       elapsedMs: performance.now() - t0
     };
   }
-  symbolicate(frames) {
+  /** Fast Refresh revisions by URL path, so frames keep mapping to the code that was running. */
+  patched = /* @__PURE__ */ new Map();
+  recordPatch(mod, seq) {
+    const file = relative(this.options.root, mod.id).replaceAll("\\", "/").replaceAll("../", "_/");
+    const path = `${HMR_PATH}/${seq}/${file.split("/").map(encodeURIComponent).join("/")}`;
+    this.patched.set(path, mod);
+    if (this.patched.size > MAX_PATCHED_MODULES) this.patched.delete(this.patched.keys().next().value);
+    return `${path}?platform=${this.options.platform}`;
+  }
+  /** The source map for a Fast Refresh revision; the function wrapper adds one line above the module. */
+  getPatchMap(path) {
+    const mod = this.patched.get(path);
+    const map = mod && this.getRawMap(mod);
+    return map ? JSON.stringify({ version: 3, sections: [{ offset: { line: 1, column: 0 }, map }] }) : null;
+  }
+  /** Finds the module a generated position belongs to, and the line inside it. */
+  locate(file, line) {
+    const path = file.startsWith("http") ? new URL(file).pathname : "";
+    if (path.startsWith(HMR_PATH)) {
+      const mod = this.patched.get(path);
+      return mod ? { mod, line: Math.max(1, line - 1) } : null;
+    }
     const table = this.lastBundle?.lineTable ?? [];
+    let lo = 0;
+    let hi = table.length - 1;
+    while (lo <= hi) {
+      const mid = lo + hi >> 1;
+      const span = table[mid];
+      if (line < span.startLine) hi = mid - 1;
+      else if (line > span.endLine) lo = mid + 1;
+      else return { mod: span.mod, line: line - span.startLine + 1 };
+    }
+    return null;
+  }
+  symbolicate(frames) {
     return frames.map((frame) => {
-      const line = frame.lineNumber ?? null;
-      const col = frame.column ?? 0;
       const file = frame.file ?? null;
-      if (line === null || !file) {
-        return {
-          file,
-          lineNumber: line,
-          column: frame.column ?? null,
-          methodName: frame.methodName ?? null,
-          collapse: false
-        };
-      }
-      const directMod = this.modules.get(file);
-      const directMap = directMod ? this.getTraceMap(directMod) : null;
-      if (directMap) {
-        const orig = originalPositionFor(directMap, { line: Math.max(1, line - 1), column: Math.max(0, col) });
-        if (orig.line !== null) {
-          const mappedFile = orig.source ?? file;
-          return {
-            file: mappedFile,
-            lineNumber: orig.line,
-            column: orig.column ?? col,
-            methodName: orig.name ?? frame.methodName ?? null,
-            collapse: mappedFile.includes("/node_modules/")
-          };
-        }
-      }
-      let lo = 0;
-      let hi = table.length - 1;
-      while (lo <= hi) {
-        const mid = lo + hi >> 1;
-        const span = table[mid];
-        if (!span) break;
-        if (line < span.startLine) hi = mid - 1;
-        else if (line > span.endLine) lo = mid + 1;
-        else {
-          const mod = this.modules.get(span.id);
-          const modMap = mod ? this.getTraceMap(mod) : null;
-          const localLine = line - span.startLine + 1;
-          if (modMap) {
-            const orig = originalPositionFor(modMap, { line: localLine, column: Math.max(0, col) });
-            if (orig.line !== null) {
-              const mappedFile = orig.source ?? span.id;
-              return {
-                file: mappedFile,
-                lineNumber: orig.line,
-                column: orig.column ?? col,
-                methodName: orig.name ?? frame.methodName ?? null,
-                collapse: mappedFile.includes("/node_modules/")
-              };
-            }
-          }
-          return {
-            file: span.id.startsWith("\0") ? span.id : relative(this.options.root, span.id),
-            lineNumber: localLine,
-            column: frame.column ?? null,
-            methodName: frame.methodName ?? null,
-            collapse: span.id.includes("/node_modules/")
-          };
-        }
-      }
-      return {
+      const unmapped = {
         file,
-        lineNumber: line,
+        lineNumber: frame.lineNumber ?? null,
         column: frame.column ?? null,
         methodName: frame.methodName ?? null,
-        collapse: false
+        collapse: file?.startsWith("http") ?? false
+      };
+      const found = file && frame.lineNumber != null ? this.locate(file, frame.lineNumber) : null;
+      if (!found) return unmapped;
+      const { mod, line } = found;
+      const map = this.getTraceMap(mod);
+      const orig = map && originalPositionFor(map, { line, column: Math.max(0, frame.column ?? 0) });
+      return {
+        ...unmapped,
+        file: orig?.source || mod.id,
+        lineNumber: orig?.line ?? line,
+        column: orig?.column ?? unmapped.column,
+        methodName: unmapped.methodName ?? orig?.name ?? null,
+        collapse: mod.id.startsWith("\0") || mod.id.includes("/node_modules/")
       };
     });
   }
 };
+
+// src/core/dev-errors.ts
+import { readFileSync as readFileSync3 } from "node:fs";
+function codeFrame(source, line, column) {
+  const lines = source.split("\n");
+  const first = Math.max(1, line - 2);
+  const last = Math.min(lines.length, line + 3);
+  const width = String(last).length;
+  const out = [];
+  for (let n = first; n <= last; n++) {
+    out.push(`${n === line ? ">" : " "} ${String(n).padStart(width)} | ${lines[n - 1]}`);
+    if (n === line) out.push(`  ${" ".repeat(width)} | ${" ".repeat(column)}^`);
+  }
+  return out.join("\n");
+}
+function describeCompileError(error) {
+  const err = error;
+  const babel = /^(.+?): .* \((\d+):(\d+)\)\n\n/.exec(err.message ?? "");
+  if (babel) {
+    const [, filename2, line2, column2] = babel;
+    return { message: `SyntaxError: ${err.message}`, filename: filename2, line: Number(line2), column: Number(column2) };
+  }
+  const detail = err.errors?.[0] ?? err;
+  const loc = detail.location ?? detail.loc;
+  const filename = loc?.file ?? detail.id;
+  if (!filename || !loc?.line) return { message: err.message ?? String(error), filename };
+  const { line, column = 0 } = loc;
+  const text = (detail.text ?? detail.message ?? "").split("\n")[0]?.trim();
+  let source;
+  try {
+    source = readFileSync3(filename, "utf8");
+  } catch {
+  }
+  const isOriginalLine = loc.lineText === void 0 || source?.split("\n")[line - 1] === loc.lineText;
+  if (source === void 0 || !isOriginalLine) return { message: err.message ?? String(error), filename };
+  return {
+    message: `SyntaxError: ${filename}: ${text} (${line}:${column})
+
+${codeFrame(source, line, column)}`,
+    filename,
+    line,
+    column
+  };
+}
 
 // src/core/dev-server.ts
 var MIME_BY_EXT = {
@@ -1766,17 +1843,10 @@ function attachNativeDevProtocol(viteServer, setup, options) {
             `  [vite-native:${platform}] hmr ${patch.modules.length} module${patch.modules.length === 1 ? "" : "s"} (${Math.round(patch.elapsedMs)}ms)`
           );
         } catch (error) {
-          const err = error;
+          const info = describeCompileError(error);
           console.error(`  [vite-native:${platform}] compile error:
-${err.message}`);
-          broadcastHmr(platform, {
-            type: "error",
-            message: err.message,
-            filename: err.loc?.file,
-            line: err.loc?.line,
-            column: err.loc?.column,
-            frame: err.frame
-          });
+${info.message}`);
+          broadcastHmr(platform, { type: "error", ...info });
         }
       }
     });
@@ -1787,9 +1857,29 @@ ${err.message}`);
   viteServer.watcher.on("change", onChange);
   viteServer.watcher.on("add", onAdd);
   viteServer.watcher.on("unlink", onUnlink);
+  const symbolicateLog = (platform, text) => {
+    const bundler = bundlers.get(platform);
+    if (!bundler || !text.includes("\n    at ")) return text;
+    const lines = text.split("\n").map((line) => {
+      const [, methodName, file, lineNumber, column] = /^ {4}at (.*?) \((?:(.*):(\d+):(\d+)|native)\)\s*$/.exec(line) ?? [];
+      if (methodName === void 0) return { line, internal: false, frame: false };
+      if (!file) return { line, internal: true, frame: true };
+      const [frame] = bundler.symbolicate([
+        { file, methodName, lineNumber: Number(lineNumber), column: Number(column) - 1 }
+      ]);
+      const source = frame?.file?.startsWith(root) ? relative2(root, frame.file) : frame?.file;
+      return {
+        line: `    at ${methodName} (${source}:${frame?.lineNumber}:${(frame?.column ?? 0) + 1})`,
+        internal: frame?.collapse ?? false,
+        frame: true
+      };
+    });
+    const hasOwnFrames = lines.some((l) => l.frame && !l.internal);
+    return lines.filter((l) => !(hasOwnFrames && l.internal)).map((l) => l.line).join("\n");
+  };
   const handleUpgrade = (req, socket, head) => {
     const parsed = new URL(req.url ?? "/", `http://localhost:${port}`);
-    if (parsed.pathname === "/__vite_native_hmr") {
+    if (parsed.pathname === HMR_PATH) {
       const platform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
       hmrWss.handleUpgrade(req, socket, head, (ws) => {
         hmrClients.get(platform)?.add(ws);
@@ -1799,11 +1889,12 @@ ${err.message}`);
           const text = typeof raw === "string" ? raw : Buffer.isBuffer(raw) ? raw.toString("utf8") : "";
           const msg = parseHmrClientMessage(text);
           if (!msg) return;
+          const data = msg.data.filter((arg, i, all) => !(arg.includes("\n    at ") && all.indexOf(arg) < i)).map((arg) => symbolicateLog(platform, arg));
           if (options.onDeviceLog) {
-            options.onDeviceLog(platform, msg.level, msg.data);
+            options.onDeviceLog(platform, msg.level, data);
           } else {
             const tag = msg.level.toUpperCase().slice(0, 3);
-            console.log(` ${tag}  [${platform}] ${msg.data.join(" ")}`);
+            console.log(` ${tag}  [${platform}] ${data.join(" ")}`);
           }
         });
         ws.on("close", () => {
@@ -1895,7 +1986,8 @@ ${err.message}`);
         res.end(JSON.stringify({ error: "Invalid /symbolicate payload" }));
         return;
       }
-      const platform = parsed.searchParams.get("platform") === "ios" ? "ios" : bundlers.has("android") ? "android" : bundlers.has("ios") ? "ios" : "android";
+      const requested = parsed.searchParams.get("platform") ?? body.stack.map((f) => /[?&]platform=(android|ios)\b/.exec(f.file ?? "")?.[1]).find(Boolean);
+      const platform = requested === "ios" || !(requested || bundlers.has("android")) ? "ios" : "android";
       const bundler = bundlers.get(platform);
       const response = {
         stack: bundler ? bundler.symbolicate(body.stack) : body.stack.map((f) => ({
@@ -1922,8 +2014,8 @@ ${err.message}`);
       if (discovered) {
         const scaleMatch = /@(\d+(?:\.\d+)?)x(?:\.(?:android|ios|native))?\.[^.]+$/.exec(candidate);
         const wantedScale = scaleMatch ? Number(scaleMatch[1]) : 1;
-        const firstScale = discovered.scales[0];
-        fileToServe = discovered.filesByScale.get(wantedScale) ?? (firstScale !== void 0 ? discovered.filesByScale.get(firstScale) : void 0);
+        const index = discovered.scales.findIndex((scale) => scale >= wantedScale);
+        fileToServe = discovered.files.at(index);
       } else if (existsSync2(candidate)) {
         fileToServe = candidate;
       }
@@ -1932,7 +2024,7 @@ ${err.message}`);
         res.statusCode = 200;
         res.setHeader("Content-Type", MIME_BY_EXT[ext] ?? "application/octet-stream");
         res.setHeader("Cache-Control", "no-cache");
-        res.end(readFileSync3(fileToServe));
+        res.end(readFileSync4(fileToServe));
         return;
       }
       res.statusCode = 404;
@@ -1943,6 +2035,13 @@ ${err.message}`);
       const platform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
       try {
         const bundler = getBundler(platform);
+        if (pathname.startsWith(HMR_PATH)) {
+          const map = bundler.getPatchMap(pathname.slice(0, -".map".length));
+          res.statusCode = map ? 200 : 404;
+          res.setHeader("Content-Type", "application/json; charset=utf-8");
+          res.end(map ?? "{}");
+          return;
+        }
         const result = await bundler.buildBundle();
         res.statusCode = 200;
         res.setHeader("X-React-Native-Project-Root", root);
@@ -1957,12 +2056,13 @@ ${err.message}`);
           );
         }
       } catch (error) {
-        const err = error;
+        const { message, filename, line } = describeCompileError(error);
         console.error(`  [vite-native:${platform}] bundle error:
-${err.message}`);
+${message}`);
         res.statusCode = 500;
         res.setHeader("Content-Type", "application/json; charset=utf-8");
-        res.end(JSON.stringify({ type: "TransformError", message: err.message }));
+        const errors = [{ description: message, filename, lineNumber: line }];
+        res.end(JSON.stringify({ type: "TransformError", message, errors }));
       }
       return;
     }
@@ -1990,9 +2090,27 @@ ${err.message}`);
     }
   };
 }
+async function assertPortFree(port) {
+  if (port === 0) return;
+  const probes = ["127.0.0.1", "::1"].map(
+    (host) => new Promise((done) => {
+      const socket = connect({ port, host });
+      socket.once("connect", () => {
+        socket.destroy();
+        done(true);
+      });
+      socket.once("error", () => done(false));
+    })
+  );
+  if ((await Promise.all(probes)).includes(true)) {
+    const message = `vite-native: port ${port} is already in use. Stop the other server or choose another port.`;
+    throw Object.assign(new Error(message), { code: "EADDRINUSE" });
+  }
+}
 async function startNativeDevServer(input = {}) {
   const root = resolve2(input.root ?? process.cwd());
   const port = validatePort(input.port ?? 8081, "startNativeDevServer({ port })");
+  await assertPortFree(port);
   const host = input.host ?? true;
   const platforms = input.platforms ?? ["android", "ios"];
   const userConfig = input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(root, "serve");
@@ -2063,5 +2181,6 @@ async function startNativeDevServer(input = {}) {
 export {
   createNativeEnvironmentSetup,
   attachNativeDevProtocol,
+  assertPortFree,
   startNativeDevServer
 };

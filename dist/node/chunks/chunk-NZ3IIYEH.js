@@ -9,7 +9,7 @@ import {
   platformExtensions,
   resolveNativeOptions,
   writeReleaseAssets
-} from "./chunk-3ZLUYQ3J.js";
+} from "./chunk-JDGLEUWT.js";
 
 // src/core/hermes.ts
 import { spawnSync } from "node:child_process";
@@ -163,6 +163,7 @@ async function buildNativeBundle(input) {
     platform: "neutral",
     treeshake: true,
     shimMissingExports: true,
+    checks: { bundlerTimings: false },
     moduleTypes: { ".js": "jsx" },
     transform: {
       target: "es2022",
@@ -191,8 +192,7 @@ async function buildNativeBundle(input) {
     onwarn(warning, defaultHandler) {
       if (warning.code === "CIRCULAR_DEPENDENCY" || warning.code === "EVAL" || warning.code === "THIS_IS_UNDEFINED" || warning.code === "MODULE_LEVEL_DIRECTIVE")
         return;
-      if (warning.code === "SHIMMED_EXPORT" && warning.message?.includes("expo-modules-core/build/ts-declarations/"))
-        return;
+      if (warning.code === "SHIMMED_EXPORT" && warning.message?.includes("node_modules/")) return;
       defaultHandler(warning);
     }
   });

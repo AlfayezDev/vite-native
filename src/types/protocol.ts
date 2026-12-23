@@ -6,6 +6,8 @@ export type HmrPatchModule = {
   readonly id: string;
   readonly code: string;
   readonly deps: Readonly<Record<string, string>>;
+  /** Server path that names this revision in stack traces and debuggers; its source map is at `<path>.map`. */
+  readonly url?: string;
 };
 
 export type HmrServerMessage =

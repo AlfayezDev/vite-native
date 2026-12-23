@@ -62,4 +62,6 @@ export declare function attachNativeDevProtocol(viteServer: ViteDevServer, setup
  * Starts a standalone Vite 8 dev server speaking React Native & Expo's `:8081` HTTP + WebSocket protocol
  * for both `android` and `ios` concurrently.
  */
+/** A wildcard listener can start next to one bound to a loopback address, and each then gets part of the requests. */
+export declare function assertPortFree(port: number): Promise<void>;
 export declare function startNativeDevServer(input?: NativeDevServerOptions): Promise<NativeDevServerHandle>;

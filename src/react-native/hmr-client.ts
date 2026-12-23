@@ -94,7 +94,7 @@ function dismissRedbox(): void {
 function showCompileError(): void {
   if (currentCompileError === null) return;
   dismissRedbox();
-  const message = currentCompileError;
+  const message = `TransformError ${currentCompileError}`;
   currentCompileError = null;
   const err = new Error(message) as Error & { preventSymbolication?: boolean };
   err.name = "CompileError";
@@ -162,7 +162,9 @@ function applyPatch(
   try {
     dismissRedbox();
     getLogBox()?.clearAllLogs?.();
-    const accepted = apply(modules, changedIds, inverseDeps);
+    const origin = socketUrl?.replace(/^ws/, "http").replace(/\/__vite_native_hmr.*$/, "") ?? "";
+    const named = modules.map((m) => (m.url ? { ...m, url: origin + m.url } : m));
+    const accepted = apply(named, changedIds, inverseDeps);
     if (!accepted) {
       getDevSettings()?.reload?.("Fast Refresh full reload");
     } else {

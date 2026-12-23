@@ -104,13 +104,9 @@ export async function exportNativeUpdate(options: ExportNativeOptions): Promise<
     const platformAssets: Array<{ path: string; ext: string }> = [];
     for (const asset of built.discoveredAssets as readonly DiscoveredAsset[]) {
       const validScales = new Set(filterPlatformAssetScales(platform, asset.scales));
-      const fileHashes: string[] = [];
-      for (const scale of asset.scales) {
-        if (!validScales.has(scale)) continue;
-        const src = asset.filesByScale.get(scale);
-        if (!src) continue;
-        const hash = createHash("md5").update(readFileSync(src)).digest("hex");
-        fileHashes.push(hash);
+      for (const [i, src] of asset.files.entries()) {
+        const hash = asset.fileHashes[i];
+        if (!hash || !validScales.has(asset.scales[i] ?? 1)) continue;
         const relPath = `assets/${hash}`;
         if (!seenPaths.has(relPath)) {
           seenPaths.add(relPath);
@@ -124,7 +120,7 @@ export async function exportNativeUpdate(options: ExportNativeOptions): Promise<
         httpServerLocation: asset.httpServerLocation,
         scales: asset.scales,
         hash: asset.hash,
-        fileHashes,
+        fileHashes: asset.fileHashes,
         ...(asset.width !== undefined ? { width: asset.width } : {}),
         ...(asset.height !== undefined ? { height: asset.height } : {}),
       };

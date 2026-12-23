@@ -7,6 +7,7 @@ import type { DiscoveredAsset } from "./assets.js";
 import { DevModuleDiskCache } from "./dev-cache.js";
 import { type NativeResolverContext, VIRTUAL_EMPTY } from "./resolve.js";
 export { VIRTUAL_EMPTY };
+export declare const HMR_PATH = "/__vite_native_hmr";
 export type CompiledDevModule = {
     id: string;
     code: string;
@@ -21,7 +22,7 @@ export type DevBundleOutput = {
     moduleCount: number;
     buildMs: number;
     lineTable: Array<{
-        id: string;
+        mod: CompiledDevModule;
         startLine: number;
         endLine: number;
     }>;
@@ -86,7 +87,20 @@ export declare class NativeDevBundler {
     private unrecordEdges;
     private recordEdges;
     private ensureGraph;
+    /**
+     * Modules whose file changed since they last compiled. A failed compile keeps them here, so a reload reports
+     * the error instead of running the old code, and the next file event tries them again.
+     */
+    private readonly stale;
+    private compileStale;
     buildBundle(entryOverride?: string): Promise<DevBundleOutput>;
     handleFileEvent(event: "change" | "add" | "unlink", changedFile: string): Promise<HmrPatchResult | null>;
+    /** Fast Refresh revisions by URL path, so frames keep mapping to the code that was running. */
+    private readonly patched;
+    private recordPatch;
+    /** The source map for a Fast Refresh revision; the function wrapper adds one line above the module. */
+    getPatchMap(path: string): string | null;
+    /** Finds the module a generated position belongs to, and the line inside it. */
+    private locate;
     symbolicate(frames: readonly SymbolicateInputFrame[]): SymbolicateOutputFrame[];
 }

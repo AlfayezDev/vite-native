@@ -108,6 +108,7 @@ export type RolldownInputOptions = {
   readonly platform: "neutral" | "node" | "browser";
   readonly treeshake?: boolean;
   readonly shimMissingExports?: boolean;
+  readonly checks?: { readonly bundlerTimings?: boolean };
   readonly moduleTypes?: Readonly<Record<string, string>>;
   readonly transform?: {
     readonly target?: string;

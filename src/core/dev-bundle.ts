@@ -16,6 +16,10 @@ export { VIRTUAL_EMPTY };
 
 const VIRTUAL_OPTIONAL_PREFIX = "\0vite-native:optional:";
 
+export const HMR_PATH = "/__vite_native_hmr";
+const MAX_PATCHED_MODULES = 500;
+const SOURCE_FILE_RE = /\.(?:[cm]?[jt]sx?|json)$/;
+
 export type CompiledDevModule = {
   id: string;
   code: string;
@@ -30,7 +34,7 @@ export type DevBundleOutput = {
   map: string;
   moduleCount: number;
   buildMs: number;
-  lineTable: Array<{ id: string; startLine: number; endLine: number }>;
+  lineTable: Array<{ mod: CompiledDevModule; startLine: number; endLine: number }>;
 };
 
 export type HmrPatchResult = {
@@ -416,10 +420,11 @@ if (!globalThis.__ExpoImportMetaRegistry) globalThis.__ExpoImportMetaRegistry = 
     return mod.exports;
   }
 
-  function evalFactory(id, code) {
+  function evalFactory(id, code, url) {
     var wrapped = "(function(require, exports, module, __filename, __dirname, $RefreshReg$, $RefreshSig$) {\\n" + code + "\\n})";
+    if (url) wrapped += "\\n//# sourceMappingURL=" + url.replace("?", ".map?") + "\\n//# sourceURL=" + url;
     if (typeof globalThis.globalEvalWithSourceUrl === "function") {
-      return globalThis.globalEvalWithSourceUrl(wrapped, id);
+      return globalThis.globalEvalWithSourceUrl(wrapped, url || id);
     }
     return (0, eval)(wrapped);
   }
@@ -449,7 +454,7 @@ if (!globalThis.__ExpoImportMetaRegistry) globalThis.__ExpoImportMetaRegistry = 
   function apply(patches, changedIds, serverInverseDeps) {
     for (var i = 0; i < patches.length; i++) {
       var p = patches[i];
-      registry[p.id] = { factory: evalFactory(p.id, p.code), deps: p.deps || {} };
+      registry[p.id] = { factory: evalFactory(p.id, p.code, p.url), deps: p.deps || {} };
       if (p.deps) {
         for (var k in p.deps) addInverse(p.deps[k], p.id);
       }
@@ -960,6 +965,10 @@ export class NativeDevBundler {
     } else if (cjs.map) {
       rawMap = JSON.parse(cjs.map) as SourceMapInput;
     }
+    // Babel records only the file name, which debuggers cannot tell apart from other `index.js` files.
+    if (rawMap && typeof rawMap === "object" && "sources" in rawMap && rawMap.sources.length === 1) {
+      rawMap.sources = [id];
+    }
 
     const specs = extractStaticRequires(cjsCode);
     const optionalSpecs =
@@ -1092,6 +1101,38 @@ export class NativeDevBundler {
     return newlyCompiled;
   }
 
+  /**
+   * Modules whose file changed since they last compiled. A failed compile keeps them here, so a reload reports
+   * the error instead of running the old code, and the next file event tries them again.
+   */
+  private readonly stale = new Set<string>();
+
+  private async compileStale(): Promise<CompiledDevModule[]> {
+    const compiled: CompiledDevModule[] = [];
+    try {
+      // Newest first: that edit may have removed the import of an older broken module.
+      for (const id of [...this.stale].reverse()) {
+        const prev = this.modules.get(id);
+        if (!this.importers.has(id) && id !== this.lastEntryId) {
+          if (prev) this.unrecordEdges(prev);
+          this.modules.delete(id);
+          this.stale.delete(id);
+          continue;
+        }
+        const fresh = await this.compileModule(id);
+        if (prev) this.unrecordEdges(prev);
+        this.modules.set(id, fresh);
+        this.recordEdges(fresh);
+        this.stale.delete(id);
+        compiled.push(fresh);
+      }
+      return compiled;
+    } catch (error) {
+      for (const mod of compiled) this.stale.add(mod.id);
+      throw error;
+    }
+  }
+
   async buildBundle(entryOverride?: string): Promise<DevBundleOutput> {
     const t0 = performance.now();
     const entryId = entryOverride ? resolve(this.options.root, entryOverride) : VIRTUAL_ENTRY;
@@ -1113,12 +1154,13 @@ export class NativeDevBundler {
     }
 
     const buildPromise = (async (): Promise<DevBundleOutput> => {
+      await this.compileStale();
       await this.ensureGraph([entryId]);
 
       const useFastRefresh = this.options.adapter.useReactFastRefresh?.(this.options) ?? false;
       const prelude = devRuntimePrelude(this.options.dev, entryId, useFastRefresh);
       const parts: string[] = [prelude];
-      const lineTable: Array<{ id: string; startLine: number; endLine: number }> = [];
+      const lineTable: DevBundleOutput["lineTable"] = [];
       let currentLine = countLines(prelude);
 
       for (const mod of this.modules.values()) {
@@ -1126,7 +1168,7 @@ export class NativeDevBundler {
         const footer = `\n}, ${JSON.stringify(mod.deps)});\n`;
         const startLine = currentLine + 1;
         const endLine = startLine + mod.lineCount - 1;
-        lineTable.push({ id: mod.id, startLine, endLine });
+        lineTable.push({ mod, startLine, endLine });
         parts.push(header, mod.code, footer);
         currentLine += mod.lineCount + 2;
       }
@@ -1135,17 +1177,14 @@ export class NativeDevBundler {
       parts.push(`//# sourceMappingURL=/index.bundle.map?platform=${this.options.platform}\n`);
       const code = parts.join("");
       let serializedMap: string | null = null;
-      const getRawMapForId = (id: string): SourceMapInput | null => {
-        const mod = this.modules.get(id);
-        return mod ? this.getRawMap(mod) : null;
-      };
+      const getRawMap = (mod: CompiledDevModule) => this.getRawMap(mod);
       const out: DevBundleOutput = {
         code,
         get map(): string {
           if (serializedMap === null) {
             const sections: Array<{ offset: { line: number; column: number }; map: SourceMapInput }> = [];
             for (const span of lineTable) {
-              const rawMap = getRawMapForId(span.id);
+              const rawMap = getRawMap(span.mod);
               if (rawMap) {
                 sections.push({ offset: { line: span.startLine - 1, column: 0 }, map: rawMap });
               }
@@ -1184,8 +1223,16 @@ export class NativeDevBundler {
       this.resolveCtx.invalidateCaches();
       this.verifiedTargets.clear();
       this.diskCache.invalidateDirs();
-      if (event === "unlink") this.diskCache.delete(abs);
-      if (this.modules.has(abs)) targets.add(abs);
+      const existing = this.modules.get(abs);
+      if (existing) targets.add(abs);
+      if (event === "unlink") {
+        this.diskCache.delete(abs);
+        targets.delete(abs);
+        this.stale.delete(abs);
+        for (const importer of this.importers.get(abs) ?? []) targets.add(importer);
+        if (existing) this.unrecordEdges(existing);
+        this.modules.delete(abs);
+      }
     }
 
     this.options.adapter.onFileEvent?.(event, abs, this.options, {
@@ -1196,26 +1243,29 @@ export class NativeDevBundler {
       moduleIds: () => this.modules.keys(),
     });
 
-    if (targets.size === 0) return null;
+    for (const id of targets) {
+      this.stale.delete(id);
+      this.stale.add(id);
+    }
+    const mayFixStale = event === "add" || SOURCE_FILE_RE.test(abs);
+    if (targets.size === 0 && !(mayFixStale && this.stale.size > 0)) return null;
 
     this.bundleDirty = true;
-    const patches: CompiledDevModule[] = [];
-    for (const id of targets) {
-      const prev = this.modules.get(id);
-      const fresh = await this.compileModule(id);
-      if (prev) this.unrecordEdges(prev);
-      this.modules.set(id, fresh);
-      this.recordEdges(fresh);
-      patches.push(fresh);
+    const patches = await this.compileStale();
+    if (patches.length === 0) return null;
+    try {
+      patches.push(...(await this.ensureGraph(patches.flatMap((m) => Object.values(m.deps)))));
+    } catch (error) {
+      for (const mod of patches) this.stale.add(mod.id);
+      throw error;
     }
-    const newDeps = await this.ensureGraph(patches.flatMap((m) => Object.values(m.deps)));
-    for (const dep of newDeps) patches.push(dep);
     this.diskCache.scheduleFlush();
 
     // Collect inverse dependency closure for the changed modules so the client Fast Refresh engine has exact parents.
     const inverseDeps: Record<string, string[]> = {};
     const visited = new Set<string>();
-    const walk = [...targets];
+    const changedIds = patches.map((m) => m.id);
+    const walk = [...changedIds];
     while (walk.length > 0) {
       const cur = walk.pop()!;
       if (visited.has(cur)) continue;
@@ -1228,85 +1278,77 @@ export class NativeDevBundler {
       }
     }
 
+    const seq = ++this.patchSeq;
     return {
-      modules: patches.map((m) => ({ id: m.id, code: m.code, deps: m.deps })),
-      changedIds: [...targets],
+      modules: patches.map((m) => ({ id: m.id, code: m.code, deps: m.deps, url: this.recordPatch(m, seq) })),
+      changedIds,
       inverseDeps,
-      changeId: `${this.options.platform}-${++this.patchSeq}`,
+      changeId: `${this.options.platform}-${seq}`,
       elapsedMs: performance.now() - t0,
     };
   }
 
-  symbolicate(frames: readonly SymbolicateInputFrame[]): SymbolicateOutputFrame[] {
+  /** Fast Refresh revisions by URL path, so frames keep mapping to the code that was running. */
+  private readonly patched = new Map<string, CompiledDevModule>();
+
+  private recordPatch(mod: CompiledDevModule, seq: number): string {
+    const file = relative(this.options.root, mod.id).replaceAll("\\", "/").replaceAll("../", "_/");
+    const path = `${HMR_PATH}/${seq}/${file.split("/").map(encodeURIComponent).join("/")}`;
+    this.patched.set(path, mod);
+    if (this.patched.size > MAX_PATCHED_MODULES) this.patched.delete(this.patched.keys().next().value!);
+    return `${path}?platform=${this.options.platform}`;
+  }
+
+  /** The source map for a Fast Refresh revision; the function wrapper adds one line above the module. */
+  getPatchMap(path: string): string | null {
+    const mod = this.patched.get(path);
+    const map = mod && this.getRawMap(mod);
+    return map ? JSON.stringify({ version: 3, sections: [{ offset: { line: 1, column: 0 }, map }] }) : null;
+  }
+
+  /** Finds the module a generated position belongs to, and the line inside it. */
+  private locate(file: string, line: number): { mod: CompiledDevModule; line: number } | null {
+    const path = file.startsWith("http") ? new URL(file).pathname : "";
+    if (path.startsWith(HMR_PATH)) {
+      const mod = this.patched.get(path);
+      return mod ? { mod, line: Math.max(1, line - 1) } : null;
+    }
     const table = this.lastBundle?.lineTable ?? [];
+    let lo = 0;
+    let hi = table.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const span = table[mid]!;
+      if (line < span.startLine) hi = mid - 1;
+      else if (line > span.endLine) lo = mid + 1;
+      else return { mod: span.mod, line: line - span.startLine + 1 };
+    }
+    return null;
+  }
+
+  symbolicate(frames: readonly SymbolicateInputFrame[]): SymbolicateOutputFrame[] {
     return frames.map((frame) => {
-      const line = frame.lineNumber ?? null;
-      const col = frame.column ?? 0;
       const file = frame.file ?? null;
-      if (line === null || !file) {
-        return {
-          file,
-          lineNumber: line,
-          column: frame.column ?? null,
-          methodName: frame.methodName ?? null,
-          collapse: false,
-        };
-      }
-      const directMod = this.modules.get(file);
-      const directMap = directMod ? this.getTraceMap(directMod) : null;
-      if (directMap) {
-        const orig = originalPositionFor(directMap, { line: Math.max(1, line - 1), column: Math.max(0, col) });
-        if (orig.line !== null) {
-          const mappedFile = orig.source ?? file;
-          return {
-            file: mappedFile,
-            lineNumber: orig.line,
-            column: orig.column ?? col,
-            methodName: orig.name ?? frame.methodName ?? null,
-            collapse: mappedFile.includes("/node_modules/"),
-          };
-        }
-      }
-      let lo = 0;
-      let hi = table.length - 1;
-      while (lo <= hi) {
-        const mid = (lo + hi) >> 1;
-        const span = table[mid];
-        if (!span) break;
-        if (line < span.startLine) hi = mid - 1;
-        else if (line > span.endLine) lo = mid + 1;
-        else {
-          const mod = this.modules.get(span.id);
-          const modMap = mod ? this.getTraceMap(mod) : null;
-          const localLine = line - span.startLine + 1;
-          if (modMap) {
-            const orig = originalPositionFor(modMap, { line: localLine, column: Math.max(0, col) });
-            if (orig.line !== null) {
-              const mappedFile = orig.source ?? span.id;
-              return {
-                file: mappedFile,
-                lineNumber: orig.line,
-                column: orig.column ?? col,
-                methodName: orig.name ?? frame.methodName ?? null,
-                collapse: mappedFile.includes("/node_modules/"),
-              };
-            }
-          }
-          return {
-            file: span.id.startsWith("\0") ? span.id : relative(this.options.root, span.id),
-            lineNumber: localLine,
-            column: frame.column ?? null,
-            methodName: frame.methodName ?? null,
-            collapse: span.id.includes("/node_modules/"),
-          };
-        }
-      }
-      return {
+      const unmapped: SymbolicateOutputFrame = {
         file,
-        lineNumber: line,
+        lineNumber: frame.lineNumber ?? null,
         column: frame.column ?? null,
         methodName: frame.methodName ?? null,
-        collapse: false,
+        collapse: file?.startsWith("http") ?? false,
+      };
+      const found = file && frame.lineNumber != null ? this.locate(file, frame.lineNumber) : null;
+      if (!found) return unmapped;
+
+      const { mod, line } = found;
+      const map = this.getTraceMap(mod);
+      const orig = map && originalPositionFor(map, { line, column: Math.max(0, frame.column ?? 0) });
+      return {
+        ...unmapped,
+        file: orig?.source || mod.id,
+        lineNumber: orig?.line ?? line,
+        column: orig?.column ?? unmapped.column,
+        methodName: unmapped.methodName ?? orig?.name ?? null,
+        collapse: mod.id.startsWith("\0") || mod.id.includes("/node_modules/"),
       };
     });
   }

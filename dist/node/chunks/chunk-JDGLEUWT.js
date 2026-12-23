@@ -124,36 +124,27 @@ function discoverAsset(requestedPath, projectRoot, platform) {
   const pattern = new RegExp(
     `^${escapeRegex(baseName)}(?:@(\\d+(?:\\.\\d+)?)x)?(?:\\.(android|ios|native))?${escapeRegex(ext)}$`
   );
-  const bestByScale = /* @__PURE__ */ new Map();
-  for (const entry of readdirSync(dir)) {
+  const variants = /* @__PURE__ */ new Map();
+  for (const entry of readdirSync(dir).sort()) {
     const match = pattern.exec(entry);
     if (!match) continue;
-    const scale = match[1] ? Number(match[1]) : 1;
-    const platTag = match[2];
-    if (platTag && platTag !== platform && platTag !== "native") continue;
-    const priority = platTag === platform ? 3 : platTag === "native" ? 2 : 1;
-    const prev = bestByScale.get(scale);
-    if (!prev || priority > prev.priority) bestByScale.set(scale, { priority, file: join(dir, entry) });
+    const tag = match[2] ?? "";
+    const variant2 = variants.get(tag) ?? [];
+    variant2.push({ scale: match[1] ? Number(match[1]) : 1, file: join(dir, entry) });
+    variants.set(tag, variant2);
   }
-  if (bestByScale.size === 0) return void 0;
-  const scales = [...bestByScale.keys()].sort((a, b) => a - b);
-  const filesByScale = /* @__PURE__ */ new Map();
+  const variant = variants.get(platform) ?? variants.get("native") ?? variants.get("");
+  if (!variant) return void 0;
+  variant.sort((a, b) => a.scale - b.scale);
+  const scales = variant.map((v) => v.scale);
+  const files = variant.map((v) => v.file);
+  const contents = files.map((file) => readFileSync(file));
   const hasher = createHash("md5");
-  let width;
-  let height;
-  for (const scale of scales) {
-    const file = bestByScale.get(scale).file;
-    filesByScale.set(scale, file);
-    const bytes = readFileSync(file);
-    hasher.update(bytes);
-    if (width === void 0) {
-      const dims = readImageDimensions(bytes, ext);
-      if (dims) {
-        width = dims.width / scale;
-        height = dims.height / scale;
-      }
-    }
-  }
+  for (const bytes of contents) hasher.update(bytes);
+  const fileHashes = contents.map((bytes) => createHash("md5").update(bytes).digest("hex"));
+  const dims = contents[0] && readImageDimensions(contents[0], ext);
+  const width = dims && dims.width / (scales[0] ?? 1);
+  const height = dims && dims.height / (scales[0] ?? 1);
   const relDir = relative(projectRoot, dir).split(sep).join("/");
   const encodedDir = relDir === "" ? "" : relDir.split("/").map((seg) => seg === ".." ? "_" : seg).join("/");
   const httpServerLocation = encodedDir ? `/assets/${encodedDir}` : "/assets";
@@ -163,8 +154,9 @@ function discoverAsset(requestedPath, projectRoot, platform) {
     type: ext.slice(1).toLowerCase(),
     httpServerLocation,
     scales,
-    filesByScale,
+    files,
     hash: hasher.digest("hex"),
+    fileHashes,
     width,
     height
   };
@@ -176,7 +168,8 @@ function assetModuleSource(asset) {
     scales: asset.scales,
     hash: asset.hash,
     name: asset.name,
-    type: asset.type
+    type: asset.type,
+    fileHashes: asset.fileHashes
   };
   if (asset.width !== void 0) descriptor.width = asset.width;
   if (asset.height !== void 0) descriptor.height = asset.height;
@@ -212,17 +205,18 @@ function isIosCatalogAsset(asset) {
 }
 function getIosCatalogRenditions(asset) {
   const renditions = [];
-  for (const scale of asset.scales) {
-    const src2 = asset.filesByScale.get(scale);
+  for (const [i, scale] of asset.scales.entries()) {
+    const src2 = asset.files[i];
     if (src2 && IOS_CATALOG_SCALES.includes(scale)) {
       renditions.push({ scale, src: src2 });
     }
   }
   if (renditions.length > 0) return renditions;
-  const fallbackScale = asset.scales.find((s) => s > MAX_IOS_CATALOG_SCALE) ?? asset.scales[asset.scales.length - 1];
-  if (fallbackScale === void 0) return renditions;
-  const src = asset.filesByScale.get(fallbackScale);
-  if (!src) return renditions;
+  const larger = asset.scales.findIndex((s) => s > MAX_IOS_CATALOG_SCALE);
+  const fallback = larger >= 0 ? larger : asset.scales.length - 1;
+  const fallbackScale = asset.scales[fallback];
+  const src = asset.files[fallback];
+  if (fallbackScale === void 0 || !src) return renditions;
   const clamped = Math.min(MAX_IOS_CATALOG_SCALE, Math.max(1, Math.ceil(fallbackScale)));
   renditions.push({ scale: clamped, src });
   return renditions;
@@ -241,9 +235,8 @@ function writeReleaseAssets(assets, destDir, platform, options) {
     for (const asset of assetList) {
       const isDrawable = DRAWABLE_EXTENSIONS.has(`.${asset.type}`);
       const resName = `${androidResourceIdentifier(asset)}.${asset.type}`;
-      for (const scale of asset.scales) {
-        const src = asset.filesByScale.get(scale);
-        if (!src) continue;
+      for (const [i, src] of asset.files.entries()) {
+        const scale = asset.scales[i] ?? 1;
         const folder = isDrawable ? ANDROID_SCALE_DIRS[scale] ?? "drawable-mdpi" : "raw";
         const targetDir = join(destDir, folder);
         mkdirSync(targetDir, { recursive: true });
@@ -295,10 +288,9 @@ function writeReleaseAssets(assets, destDir, platform, options) {
     const subDir = asset.httpServerLocation.replace(/^\//, "").replace(/\.\.\//g, "_");
     const targetDir = join(destDir, subDir);
     mkdirSync(targetDir, { recursive: true });
-    for (const scale of asset.scales) {
+    for (const [i, src] of asset.files.entries()) {
+      const scale = asset.scales[i] ?? 1;
       if (!validScales.has(scale)) continue;
-      const src = asset.filesByScale.get(scale);
-      if (!src) continue;
       const suffix = scale === 1 ? "" : `@${scale}x`;
       const target = join(targetDir, `${asset.name}${suffix}.${asset.type}`);
       copyFileSync(src, target);
@@ -311,11 +303,9 @@ function createExpoUpdatesEmbeddedManifest(assets, platform) {
   const manifestAssets = [];
   for (const asset of assets) {
     const validScales = new Set(filterPlatformAssetScales(platform, asset.scales));
-    for (const scale of asset.scales) {
+    for (const [i, packagerHash] of asset.fileHashes.entries()) {
+      const scale = asset.scales[i] ?? 1;
       if (!validScales.has(scale)) continue;
-      const src = asset.filesByScale.get(scale);
-      if (!src) continue;
-      const packagerHash = createHash("md5").update(readFileSync(src)).digest("hex");
       const base = {
         name: asset.name,
         type: asset.type,
