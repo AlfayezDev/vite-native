@@ -17,6 +17,8 @@ export declare function computeDevCacheFingerprint(params: {
     define: Readonly<Record<string, string>>;
     alias: Readonly<Record<string, string>>;
     pluginNames: readonly string[];
+    /** Local files imported by `vite.config`, such as a plugin of the app. */
+    configFiles?: readonly string[];
 }): string;
 export declare function isDevDiskCacheEnabled(): boolean;
 export declare class DevModuleDiskCache {
@@ -42,6 +44,7 @@ export declare class DevModuleDiskCache {
         define: Readonly<Record<string, string>>;
         alias: Readonly<Record<string, string>>;
         pluginNames: readonly string[];
+        configFiles?: readonly string[];
     });
     get hitCount(): number;
     get missCount(): number;

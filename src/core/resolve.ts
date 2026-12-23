@@ -16,7 +16,7 @@ import { packageRoot } from "./package-root.ts";
 export const VIRTUAL_ENTRY = "\0vite-native:entry";
 export const VIRTUAL_EMPTY = "\0vite-native:empty";
 const VIRTUAL_STUB_PREFIX = "\0vite-native:stub:";
-const VIRTUAL_ASSET_PREFIX = "\0vite-native:asset:";
+export const VIRTUAL_ASSET_PREFIX = "\0vite-native:asset:";
 const VIRTUAL_RAW_PREFIX = "\0vite-native:raw:";
 
 export const realOr = (path: string): string => {
@@ -144,6 +144,12 @@ export function resolveWithPlatformExtensions(
     if (isOk(indexCandidate)) return indexCandidate;
   }
   return undefined;
+}
+
+/** Keeps the query a plugin loads by (`logo.svg?react`), and drops it from scripts, JSON and CSS. */
+export function stripScriptQuery(id: string): string {
+  const [path = id, query] = id.split("?", 2);
+  return !query || /^(?:v|t)=/.test(query) || /\.(?:[cm]?[jt]sx?|json|css)$/.test(path) ? path : id;
 }
 
 function upgradeToPlatformVariant(
@@ -630,6 +636,7 @@ export function createNativeResolvePlugin(
 
       let cleanPath = resolved.id.split("?")[0] ?? resolved.id;
       if (cleanPath.startsWith("\0")) return resolved;
+      if (stripScriptQuery(resolved.id) !== cleanPath && !isAssetPath(resolved.id, assetExts)) return resolved;
 
       if (!isFileExactCase(cleanPath, dirEntriesCache)) {
         const ext = extname(cleanPath);

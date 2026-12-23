@@ -3,13 +3,15 @@ import {
   buildNativeDefines,
   createNativeResolvePlugin,
   createNativeTransformPlugins,
+  createUserBuildPlugins,
   loadUserViteNativeConfig,
   mergeUserViteConfig,
   patchCopyPropsForHermes,
   platformExtensions,
   resolveNativeOptions,
+  resolveUserPlugins,
   writeReleaseAssets
-} from "./chunk-VHHRQIF3.js";
+} from "./chunk-5KSMBN7O.js";
 
 // src/core/hermes.ts
 import { spawnSync } from "node:child_process";
@@ -168,6 +170,8 @@ async function buildNativeBundle(input) {
   const mergedAlias = { ...userConfig.alias, ...input.alias ?? {} };
   const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options, mergedAlias);
   const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
+  const viteConfig = input.viteConfig ?? (userConfig.plugins?.length ? await resolveUserPlugins(rootDir, userConfig.plugins, options.dev) : void 0);
+  const userPlugins = viteConfig ? await createUserBuildPlugins(viteConfig, options.platform, options.dev) : { pre: [], normal: [] };
   const define = buildNativeDefines(options, userConfig.define);
   const minify = input.minify ?? !options.dev;
   const extraExts = options.adapter.extensions?.(options.platform) ?? [];
@@ -195,8 +199,10 @@ async function buildNativeBundle(input) {
     },
     plugins: [
       ...input.plugins ?? [],
+      ...userPlugins.pre,
       resolvePlugin,
       ...transformPlugins,
+      ...userPlugins.normal,
       {
         name: "vite-native:hermes-copy-props",
         renderChunk(code) {

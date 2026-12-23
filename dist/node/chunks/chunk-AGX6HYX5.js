@@ -1,10 +1,9 @@
 import {
   buildNativeBundle
-} from "./chunk-MCY77XQW.js";
+} from "./chunk-ZQMYNEAO.js";
 import {
-  createExpoUpdatesEmbeddedManifest,
-  filterPlatformAssetScales
-} from "./chunk-VHHRQIF3.js";
+  createExpoUpdatesEmbeddedManifest
+} from "./chunk-5KSMBN7O.js";
 
 // src/cli/export.ts
 import { createHash } from "node:crypto";
@@ -57,10 +56,9 @@ async function exportNativeUpdate(options) {
     const seenPaths = /* @__PURE__ */ new Set();
     const platformAssets = [];
     for (const asset of built.discoveredAssets) {
-      const validScales = new Set(filterPlatformAssetScales(platform, asset.scales));
       for (const [i, src] of asset.files.entries()) {
         const hash = asset.fileHashes[i];
-        if (!hash || !validScales.has(asset.scales[i] ?? 1)) continue;
+        if (!hash) continue;
         const relPath = `assets/${hash}`;
         if (!seenPaths.has(relPath)) {
           seenPaths.add(relPath);
@@ -74,6 +72,7 @@ async function exportNativeUpdate(options) {
         httpServerLocation: asset.httpServerLocation,
         scales: asset.scales,
         hash: asset.hash,
+        files: asset.files,
         fileHashes: asset.fileHashes,
         ...asset.width !== void 0 ? { width: asset.width } : {},
         ...asset.height !== void 0 ? { height: asset.height } : {}

@@ -6,11 +6,18 @@ import { transform as esbuildTransform, type Loader } from "esbuild";
 import type { DevEnvironment } from "vite";
 import type { HmrPatchModule, SymbolicateInputFrame, SymbolicateOutputFrame } from "../types/protocol.ts";
 import type { ResolvedNativeOptions } from "./adapter.ts";
-import type { DiscoveredAsset } from "./assets.ts";
+import { type DiscoveredAsset, discoverAsset } from "./assets.ts";
 import { type CachedDevModuleEntry, DevModuleDiskCache, hashContent } from "./dev-cache.ts";
 import { buildNativeDefines, patchCopyPropsForHermes } from "./options.ts";
 import { type AstNode, parseAstSync, readStringLiteral, walkAst } from "./oxc.ts";
-import { type NativeResolverContext, VIRTUAL_EMPTY, VIRTUAL_ENTRY } from "./resolve.ts";
+import {
+  type NativeResolverContext,
+  stripScriptQuery,
+  VIRTUAL_ASSET_PREFIX,
+  VIRTUAL_EMPTY,
+  VIRTUAL_ENTRY,
+} from "./resolve.ts";
+import { expectsJavaScript, isUserNativePlugin, isWebOnlyPlugin, toJavaScript } from "./user-plugins.ts";
 
 export { VIRTUAL_EMPTY };
 
@@ -601,14 +608,11 @@ function isNodeModulePath(id: string): boolean {
   return id.includes("/node_modules/") || id.includes("\\node_modules\\");
 }
 
-const WEB_ONLY_PLUGIN_RE =
-  /^(?:vite:|builtin:|@vitejs\/plugin-react|vite-plugin-react|react-refresh|@tailwindcss\/vite)/;
-
 function isPluginActiveForNativeEnv(
   plugin: { name: string; applyToEnvironment?: unknown },
   env: DevEnvironment,
 ): boolean {
-  if (WEB_ONLY_PLUGIN_RE.test(plugin.name)) return false;
+  if (isWebOnlyPlugin(plugin.name)) return false;
   if (typeof plugin.applyToEnvironment === "function") {
     try {
       const applied = (plugin.applyToEnvironment as (e: unknown) => unknown)(env);
@@ -635,6 +639,7 @@ export class NativeDevBundler {
   private readonly define: Record<string, string>;
   private readonly activePlugins: readonly (typeof this.env.config.plugins)[number][];
   private readonly hasCustomFileLoadPlugins: boolean;
+  private readonly hasUserResolvers: boolean;
   private patchSeq = 0;
 
   constructor(
@@ -643,6 +648,7 @@ export class NativeDevBundler {
     resolveCtx: NativeResolverContext,
     extraDefine: Record<string, string> = {},
     alias: Readonly<Record<string, string>> = {},
+    configFiles: readonly string[] = [],
   ) {
     this.options = options;
     this.env = env;
@@ -655,11 +661,13 @@ export class NativeDevBundler {
     this.hasCustomFileLoadPlugins = this.activePlugins.some(
       (p) => Boolean(p.load) && !BUILTIN_VIRTUAL_LOAD_PLUGINS.has(p.name),
     );
+    this.hasUserResolvers = this.activePlugins.some((p) => Boolean(p.resolveId) && isUserNativePlugin(p));
     this.diskCache = new DevModuleDiskCache({
       options,
       define: this.define,
       alias,
       pluginNames: this.activePlugins.map((p) => p.name).sort(),
+      configFiles: [...configFiles, ...env.config.configFileDependencies],
     });
   }
 
@@ -675,6 +683,12 @@ export class NativeDevBundler {
     // Resolve `react-native` & `react-native/*` through `vite-native`'s own resolver first so a shared
     // web `resolve.alias: { "react-native": "react-native-web" }` in `vite.config.ts` never hijacks native.
     if (spec === "react-native" || spec.startsWith("react-native/")) {
+      if (this.hasUserResolvers) {
+        const viaPlugins = await this.env.pluginContainer.resolveId(spec, importer);
+        if (viaPlugins && !viaPlugins.external && !/[\\/]react-native-web[\\/]/.test(viaPlugins.id)) {
+          return stripScriptQuery(viaPlugins.id);
+        }
+      }
       const nativeResolver = this.activePlugins.find(
         (p) => p.name === "vite-native:resolve" || p.name === `vite-native:env-resolve:${this.options.platform}`,
       );
@@ -695,7 +709,7 @@ export class NativeDevBundler {
                 typeof (direct as { id: unknown }).id === "string"
               ? (direct as { id: string }).id
               : null;
-        if (directId) return directId.split("?")[0] ?? directId;
+        if (directId) return stripScriptQuery(directId);
       }
     }
     const resolved = await this.env.pluginContainer.resolveId(spec, importer);
@@ -703,7 +717,7 @@ export class NativeDevBundler {
       if (optional) return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
       throw new Error(`[vite-native] Could not resolve ${JSON.stringify(spec)} from ${importer}`);
     }
-    const clean = resolved.id.split("?")[0] ?? resolved.id;
+    const clean = stripScriptQuery(resolved.id);
     if (clean === "\0__vite-browser-external" || clean.startsWith("__vite-browser-external")) {
       return VIRTUAL_EMPTY;
     }
@@ -739,9 +753,12 @@ export class NativeDevBundler {
     const pluginContainer = this.env.pluginContainer;
     return {
       environment: this.env,
-      meta: { rollupVersion: "4.0.0", watchMode: true },
+      meta: { ...pluginContainer.minimalContext.meta, watchMode: true },
       resolve: (spec: string, importer?: string) => pluginContainer.resolveId(spec, importer ?? currentId),
-      addWatchFile: () => {},
+      addWatchFile: (file: string) => {
+        const abs = resolve(this.options.root, file);
+        this.watchedBy.set(abs, (this.watchedBy.get(abs) ?? new Set()).add(currentId));
+      },
       warn: (msg: string | { message?: string }) => {
         console.warn(`[vite-native:${this.options.platform}]`, typeof msg === "string" ? msg : (msg.message ?? msg));
       },
@@ -772,6 +789,7 @@ export class NativeDevBundler {
     let code = rawCode;
     const maps: SourceMapInput[] = [];
     const ctx = this.createHookContext(id);
+    let isJavaScript = false;
     for (const plugin of this.activePlugins) {
       const hook = plugin.transform;
       if (!hook) continue;
@@ -781,6 +799,14 @@ export class NativeDevBundler {
       if (filter?.code) {
         const codeObj = filter.code as { include?: RegExp };
         if (codeObj.include && !codeObj.include.test(code)) continue;
+      }
+      if (!isJavaScript && expectsJavaScript(plugin)) {
+        isJavaScript = true;
+        const js = await toJavaScript(code, id, this.options.dev);
+        if (js) {
+          code = js.code;
+          maps.push(js.map);
+        }
       }
       const out = await (handler as (code: string, id: string) => unknown).call(ctx, code, id);
       if (typeof out === "string") {
@@ -807,6 +833,27 @@ export class NativeDevBundler {
   }
 
   private readonly verifiedTargets = new Set<string>();
+  /** Files registered with `this.addWatchFile()` -> the modules built from them. */
+  private readonly watchedBy = new Map<string, Set<string>>();
+
+  /** Re-reads the images and fonts stored next to `abs`, and returns the modules to rebuild. */
+  private refreshAssets(abs: string): string[] {
+    const rebuild: string[] = [];
+    for (const [path, asset] of this.assets) {
+      if (dirname(path) !== dirname(abs)) continue;
+      const id = `${VIRTUAL_ASSET_PREFIX}${path}`;
+      const fresh = discoverAsset(path, this.options.root, this.options.platform);
+      if (!fresh) {
+        this.assets.delete(path);
+        this.modules.delete(id);
+        rebuild.push(...(this.importers.get(id) ?? []));
+      } else if (String([fresh.files, fresh.fileHashes]) !== String([asset.files, asset.fileHashes])) {
+        this.assets.set(path, fresh);
+        if (this.modules.has(id)) rebuild.push(id);
+      }
+    }
+    return rebuild;
+  }
 
   private isCachedTargetValid(importer: string, spec: string, target: string): boolean {
     if (target.startsWith("\0")) return false;
@@ -1219,6 +1266,11 @@ export class NativeDevBundler {
     const targets = new Set<string>();
 
     if (event === "change" && this.modules.has(abs)) targets.add(abs);
+    if (event !== "unlink" && !SOURCE_FILE_RE.test(abs)) {
+      for (const id of this.modules.keys()) if (id.startsWith(`${abs}?`)) targets.add(id);
+    }
+    if (!SOURCE_FILE_RE.test(abs)) for (const id of this.refreshAssets(abs)) targets.add(id);
+    for (const id of this.watchedBy.get(abs) ?? []) if (this.modules.has(id)) targets.add(id);
     if (event === "add" || event === "unlink") {
       this.resolveCtx.invalidateCaches();
       this.verifiedTargets.clear();

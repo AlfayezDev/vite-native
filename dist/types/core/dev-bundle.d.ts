@@ -3,7 +3,7 @@ import { TraceMap } from "@jridgewell/trace-mapping";
 import type { DevEnvironment } from "vite";
 import type { HmrPatchModule, SymbolicateInputFrame, SymbolicateOutputFrame } from "../types/protocol.js";
 import type { ResolvedNativeOptions } from "./adapter.js";
-import type { DiscoveredAsset } from "./assets.js";
+import { type DiscoveredAsset } from "./assets.js";
 import { DevModuleDiskCache } from "./dev-cache.js";
 import { type NativeResolverContext, VIRTUAL_EMPTY } from "./resolve.js";
 export { VIRTUAL_EMPTY };
@@ -67,8 +67,9 @@ export declare class NativeDevBundler {
     private readonly define;
     private readonly activePlugins;
     private readonly hasCustomFileLoadPlugins;
+    private readonly hasUserResolvers;
     private patchSeq;
-    constructor(options: ResolvedNativeOptions, env: DevEnvironment, resolveCtx: NativeResolverContext, extraDefine?: Record<string, string>, alias?: Readonly<Record<string, string>>);
+    constructor(options: ResolvedNativeOptions, env: DevEnvironment, resolveCtx: NativeResolverContext, extraDefine?: Record<string, string>, alias?: Readonly<Record<string, string>>, configFiles?: readonly string[]);
     get assets(): Map<string, DiscoveredAsset>;
     flushCache(): void;
     private resolveDep;
@@ -78,6 +79,10 @@ export declare class NativeDevBundler {
     private runPluginLoad;
     private runPluginTransform;
     private readonly verifiedTargets;
+    /** Files registered with `this.addWatchFile()` -> the modules built from them. */
+    private readonly watchedBy;
+    /** Re-reads the images and fonts stored next to `abs`, and returns the modules to rebuild. */
+    private refreshAssets;
     private isCachedTargetValid;
     private recordResolvedDirs;
     private resolveDepsFromCache;

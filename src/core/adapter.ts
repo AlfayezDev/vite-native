@@ -33,7 +33,7 @@ export type ViteNativeOptions = {
   dev?: boolean;
   /** Explicit entry file path relative to `root` (defaults to auto-detected RN/Expo entry). */
   entryFile?: string;
-  /** Additional file extensions treated as React Native static assets (e.g. `[".db", ".wasm"]`). */
+  /** Additional file extensions treated as React Native static assets (e.g. `[".glsl"]`); `"!.svg"` removes a built-in one. */
   assetExtensions?: readonly string[];
   /** Rewrite `import { View, ... } from "react-native"` to deep subpaths in production bundles (default `!dev`). */
   treeShakeReactNativeImports?: boolean;

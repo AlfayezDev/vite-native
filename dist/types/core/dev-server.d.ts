@@ -32,10 +32,12 @@ export type PlatformBundleSetup = {
     environments: Record<string, EnvironmentOptions>;
     define: Record<string, string>;
     alias: Record<string, string>;
+    configFiles: readonly string[];
 };
 export declare function createNativeEnvironmentSetup(input: Omit<ViteNativeOptions, "platform" | "dev">, platforms: readonly NativePlatform[], userConfig: {
     alias: Record<string, string>;
     define: Record<string, string>;
+    configFiles?: readonly string[];
 }): PlatformBundleSetup;
 export type AttachedNativeProtocol = {
     reloadAll(): void;

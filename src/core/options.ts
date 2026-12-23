@@ -2,9 +2,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import type { Plugin } from "vite";
 import { reactNativeAdapter } from "../react-native/adapter.ts";
 import { validateViteNativeOptions } from "../types/config.ts";
 import type { ResolvedNativeOptions, ViteNativeOptions } from "./adapter.ts";
+import { isUserNativePlugin } from "./user-plugins.ts";
 
 export type UserViteNativeConfig = Partial<
   Pick<
@@ -28,6 +30,10 @@ export type UserViteNativeConfig = Partial<
 > & {
   alias: Record<string, string>;
   define: Record<string, string>;
+  /** The plugins of `vite.config`, without `viteNative()` and web-only ones. */
+  plugins?: Plugin[];
+  /** `vite.config` and the local files it imports. */
+  configFiles?: string[];
 };
 
 const USER_VITE_CONFIG_FILES = [
@@ -246,10 +252,17 @@ export async function loadUserViteNativeConfig(
         }
       }
 
-      return { ...extracted, alias, define };
+      return {
+        ...extracted,
+        alias,
+        define,
+        plugins: (plugins as unknown as Plugin[]).filter(isUserNativePlugin),
+        configFiles: [result.path, ...result.dependencies],
+      };
     });
-  } catch {
-    return empty;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`vite-native: could not load the Vite config in ${absRoot}: ${message}`, { cause: error });
   }
 }
 

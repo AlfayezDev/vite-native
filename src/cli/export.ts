@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import type { NativePlatform } from "../core/adapter.ts";
-import { createExpoUpdatesEmbeddedManifest, type DiscoveredAsset, filterPlatformAssetScales } from "../core/assets.ts";
+import { createExpoUpdatesEmbeddedManifest, type DiscoveredAsset } from "../core/assets.ts";
 import { buildNativeBundle } from "../core/hermes.ts";
 
 export type ExpoExportMetadata = {
@@ -65,6 +65,7 @@ export async function exportNativeUpdate(options: ExportNativeOptions): Promise<
       httpServerLocation: string;
       scales: number[];
       hash: string;
+      files: string[];
       fileHashes: string[];
       width?: number;
       height?: number;
@@ -103,10 +104,9 @@ export async function exportNativeUpdate(options: ExportNativeOptions): Promise<
     const seenPaths = new Set<string>();
     const platformAssets: Array<{ path: string; ext: string }> = [];
     for (const asset of built.discoveredAssets as readonly DiscoveredAsset[]) {
-      const validScales = new Set(filterPlatformAssetScales(platform, asset.scales));
       for (const [i, src] of asset.files.entries()) {
         const hash = asset.fileHashes[i];
-        if (!hash || !validScales.has(asset.scales[i] ?? 1)) continue;
+        if (!hash) continue;
         const relPath = `assets/${hash}`;
         if (!seenPaths.has(relPath)) {
           seenPaths.add(relPath);
@@ -120,6 +120,7 @@ export async function exportNativeUpdate(options: ExportNativeOptions): Promise<
         httpServerLocation: asset.httpServerLocation,
         scales: asset.scales,
         hash: asset.hash,
+        files: asset.files,
         fileHashes: asset.fileHashes,
         ...(asset.width !== undefined ? { width: asset.width } : {}),
         ...(asset.height !== undefined ? { height: asset.height } : {}),

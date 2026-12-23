@@ -5,7 +5,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import remapping, { type SourceMapInput } from "@jridgewell/remapping";
-import type { Plugin } from "vite";
+import type { Plugin, ResolvedConfig } from "vite";
 import type { NativeBundleManifest } from "../types/protocol.ts";
 import type { RolldownFn, RolldownOutputChunk } from "../types/rolldown.ts";
 import type { NativePlatform, ViteNativeOptions } from "./adapter.ts";
@@ -16,9 +16,11 @@ import {
   mergeUserViteConfig,
   patchCopyPropsForHermes,
   resolveNativeOptions,
+  type UserViteNativeConfig,
 } from "./options.ts";
 import { createNativeResolvePlugin, platformExtensions, VIRTUAL_ENTRY } from "./resolve.ts";
 import { createNativeTransformPlugins, type TransformStats } from "./transform.ts";
+import { createUserBuildPlugins, resolveUserPlugins } from "./user-plugins.ts";
 
 export type NativeBuildOptions = ViteNativeOptions & {
   outDir?: string;
@@ -37,6 +39,8 @@ export type NativeBuildOptions = ViteNativeOptions & {
    */
   debugId?: boolean | "auto" | string;
   plugins?: readonly Plugin[];
+  /** The config of a running `vite build`, whose plugins also apply to the native bundle. */
+  viteConfig?: ResolvedConfig;
   alias?: Record<string, string>;
 };
 
@@ -225,7 +229,7 @@ function runsLikeMetro(id: string): true | undefined {
 export async function buildNativeBundle(input: NativeBuildOptions): Promise<NativeBuildResult> {
   const tStart = performance.now();
   const rootDir = resolve(input.root ?? process.cwd());
-  const userConfig =
+  const userConfig: UserViteNativeConfig =
     input.loadViteConfig === false
       ? { alias: {}, define: {} }
       : await loadUserViteNativeConfig(rootDir, input.dev ? "serve" : "build");
@@ -245,6 +249,13 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   const mergedAlias = { ...userConfig.alias, ...(input.alias ?? {}) };
   const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options, mergedAlias);
   const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
+
+  const viteConfig =
+    input.viteConfig ??
+    (userConfig.plugins?.length ? await resolveUserPlugins(rootDir, userConfig.plugins, options.dev) : undefined);
+  const userPlugins = viteConfig
+    ? await createUserBuildPlugins(viteConfig, options.platform, options.dev)
+    : { pre: [], normal: [] };
 
   const define = buildNativeDefines(options, userConfig.define);
   const minify = input.minify ?? !options.dev;
@@ -274,8 +285,10 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
     },
     plugins: [
       ...(input.plugins ?? []),
+      ...userPlugins.pre,
       resolvePlugin,
       ...transformPlugins,
+      ...userPlugins.normal,
       {
         name: "vite-native:hermes-copy-props",
         renderChunk(code: string) {

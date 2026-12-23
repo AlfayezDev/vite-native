@@ -1,7 +1,12 @@
+import type { Plugin } from "vite";
 import type { ResolvedNativeOptions, ViteNativeOptions } from "./adapter.js";
 export type UserViteNativeConfig = Partial<Pick<ViteNativeOptions, "entryFile" | "assetExtensions" | "treeShakeReactNativeImports" | "fastRefresh" | "worklets" | "reactCompiler" | "babel" | "routerRoot" | "routerImportMode" | "css" | "stubbedPackages" | "stubbedFiles" | "stubbedDirectories" | "singletons" | "adapter">> & {
     alias: Record<string, string>;
     define: Record<string, string>;
+    /** The plugins of `vite.config`, without `viteNative()` and web-only ones. */
+    plugins?: Plugin[];
+    /** `vite.config` and the local files it imports. */
+    configFiles?: string[];
 };
 declare const SHARED_OPTION_KEYS: readonly ["entryFile", "assetExtensions", "treeShakeReactNativeImports", "fastRefresh", "worklets", "reactCompiler", "babel", "routerRoot", "routerImportMode", "css", "stubbedPackages", "stubbedFiles", "stubbedDirectories", "singletons", "adapter"];
 type SharedKey = (typeof SHARED_OPTION_KEYS)[number];

@@ -105,4 +105,4 @@ Because `react-native`'s 467 Flow files are a **fixed one-time constant** cached
    - Enabling `worklets: { all: true }`, broad `babel.plugins`, or React Compiler across every file shifts cold transform work back into Babel. Keep `worklets: "auto"` (selective prefilter) and narrow `babel.include` regexes so most files stay on the Rust Oxc path.
 
 3. **OTA (`eas update` / `expo export`):**
-   - Local & EAS native builds use `vite-native` automatically via Gradle/Xcode. Expo's `eas update` / `expo export` still invokes Metro internally unless paired with a custom OTA script calling `vite-native build`.
+   - Native builds use `vite-native` through Gradle and Xcode. `eas update` and `expo export` still bundle with Metro unless you run `vite-native export` first and publish with `eas update --skip-bundler`.

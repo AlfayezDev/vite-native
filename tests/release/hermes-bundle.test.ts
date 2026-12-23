@@ -5,6 +5,7 @@ import { join } from "node:path";
 import vm from "node:vm";
 import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
 import { runBundleCli } from "../../src/cli/bundle.ts";
+import { startNativeDevServer } from "../../src/core/dev-server.ts";
 import { buildNativeBundle } from "../../src/core/hermes.ts";
 import type { NativeBundleManifest } from "../../src/types/protocol.ts";
 import { HERMES_MAGIC, PNG_2X2, symlinkWorkspacePackages } from "../support/fixtures.ts";
@@ -184,6 +185,88 @@ export class Picker extends React.PureComponent {
       expect(js).toContain("FX_VALUE");
       expect(js).toContain("FX_SETUP_RAN");
       expect(js).toContain("FLOW_JSX");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test("plugins from `vite.config` run in release builds and in `vite-native dev`, and a broken config is reported", async () => {
+    const dir = createReleaseFixture();
+    try {
+      writeFileSync(join(dir, "mark.svg"), `<svg id="mark"/>`);
+      writeFileSync(join(dir, "modal-shim.ts"), `export default "MODAL_SHIM";\n`);
+      writeFileSync(
+        join(dir, "App.tsx"),
+        `import { Modal } from "react-native";\nimport Mark from "./mark.svg?react";\nexport const label: string = "BEFORE";\nexport default () => [Mark, label, Modal];\n`,
+      );
+      writeFileSync(
+        join(dir, "plugins.ts"),
+        `import { readFileSync } from "node:fs";
+let root = "";
+export const svg = {
+  name: "svg-component",
+  enforce: "pre",
+  configResolved(config) { root = config.root; },
+  load(id) {
+    if (id.endsWith(".svg?react")) return "export default " + JSON.stringify("SVG in " + root + readFileSync(id.slice(0, -6), "utf8"));
+  },
+};
+// Runs after \`vite-native\` has removed the types, like any plugin without \`enforce\`.
+export const normal = {
+  name: "normal",
+  transform(code, id) {
+    if (id.endsWith("App.tsx")) return code.replace("BEFORE", /: string/.test(code) ? "TYPED" : "UNTYPED_" + this.environment.name);
+  },
+};
+// Swaps a file inside React Native, like \`react-native-live-direction\`.
+export const redirect = {
+  name: "redirect",
+  enforce: "pre",
+  async resolveId(source, importer, options) {
+    const resolved = await this.resolve(source, importer, { ...options, skipSelf: true });
+    return resolved?.id.endsWith("react-native/Libraries/Modal/Modal.js") ? root + "/modal-shim.ts" : null;
+  },
+};
+export const webOnly = { name: "web-only", applyToEnvironment: (env) => env.name === "client", transform: (code) => code + ";globalThis.WEB_LEAK = 1;" };
+export const buildOnly = { name: "build-only", apply: "build", transform: (code, id) => (id.endsWith("App.tsx") ? code + ";globalThis.BUILD_ONLY = 1;" : null) };
+export const output = { name: "output", generateBundle() { throw new Error("web output hook ran"); } };
+`,
+      );
+      writeFileSync(
+        join(dir, "vite.config.ts"),
+        `import { buildOnly, normal, output, redirect, svg, webOnly } from "./plugins";\nexport default { plugins: [normal, redirect, [Promise.resolve(svg)], webOnly, buildOnly, output] };\n`,
+      );
+      const build = () => buildNativeBundle({ root: dir, platform: "ios", dev: false, bytecode: false, minify: false });
+      const release = readFileSync((await build()).bundlePath, "utf8");
+      expect(release).toContain(`SVG in ${dir}<svg id=`);
+      expect(release).toContain("UNTYPED_ios");
+      expect(release).toContain("MODAL_SHIM");
+      expect(release).toContain("BUILD_ONLY");
+      expect(release).not.toContain("WEB_LEAK");
+
+      const server = await startNativeDevServer({
+        root: dir,
+        port: 8397,
+        platforms: ["android"],
+        devMiddleware: false,
+      });
+      try {
+        const dev = await (await fetch(`${server.url}/index.bundle?platform=android&dev=true`)).text();
+        expect(dev).toContain(`SVG in ${dir}<svg id=`);
+        expect(dev).toContain("UNTYPED_android");
+        expect(dev).toContain("MODAL_SHIM");
+        expect(dev).not.toContain("BUILD_ONLY");
+        expect(dev).not.toContain("WEB_LEAK");
+      } finally {
+        await server.close();
+      }
+
+      writeFileSync(join(dir, "vite.config.ts"), `import "./missing";\nexport default {};\n`);
+      const error = await build().then(
+        () => null,
+        (e: Error) => e.message,
+      );
+      expect(error).toMatch(/could not load the Vite config .*missing/s);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

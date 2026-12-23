@@ -238,6 +238,18 @@ export function Greeting() {
         expect(deviceLogs[0]?.args[0]).toMatch(/^Error: x\n {4}at Greeting \(src\/Greeting\.tsx:4:\d+\)$/);
       }
 
+      // Edited images reach the running app, and deleting one that is still imported is an error.
+      const logoPath = join(root, "assets/logo@2x.png");
+      const logoId = `\0vite-native:asset:${join(root, "assets/logo.png")}`;
+      writeFileSync(logoPath, Buffer.concat([PNG_2X2, Buffer.from("EDITED")]));
+      const imageUpdate = await nextMsg();
+      expect(imageUpdate.type === "update" && imageUpdate.changedIds).toEqual([logoId]);
+      expect(imageUpdate.type === "update" && imageUpdate.inverseDeps[logoId]).toContain(greetingId);
+      rmSync(logoPath);
+      expect((await nextMsg()).type).toBe("error");
+      writeFileSync(logoPath, PNG_2X2);
+      expect((await nextMsg()).type).toBe("update");
+
       await new Promise((r) => setTimeout(r, 150));
       const valid = readFileSync(greetingId, "utf8");
       writeFileSync(greetingId, valid.replace("{MARKER}", "{MARKER"));

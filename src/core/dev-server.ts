@@ -27,6 +27,7 @@ import {
   loadVite,
   mergeUserViteConfig,
   resolveNativeOptions,
+  type UserViteNativeConfig,
   withViteSafeErrorCapture,
 } from "./options.ts";
 import { createNativeResolvePlugin, type NativeResolverContext, platformExtensions } from "./resolve.ts";
@@ -40,6 +41,8 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".webp": "image/webp",
   ".bmp": "image/bmp",
   ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+  ".xml": "application/xml",
   ".ttf": "font/ttf",
   ".otf": "font/otf",
   ".woff": "font/woff",
@@ -177,12 +180,13 @@ export type PlatformBundleSetup = {
   environments: Record<string, EnvironmentOptions>;
   define: Record<string, string>;
   alias: Record<string, string>;
+  configFiles: readonly string[];
 };
 
 export function createNativeEnvironmentSetup(
   input: Omit<ViteNativeOptions, "platform" | "dev">,
   platforms: readonly NativePlatform[],
-  userConfig: { alias: Record<string, string>; define: Record<string, string> },
+  userConfig: { alias: Record<string, string>; define: Record<string, string>; configFiles?: readonly string[] },
 ): PlatformBundleSetup {
   const root = resolve(input.root ?? process.cwd());
   const hasUserAlias = Object.keys(userConfig.alias).length > 0;
@@ -243,6 +247,7 @@ export function createNativeEnvironmentSetup(
     environments,
     define: userConfig.define,
     alias: userConfig.alias,
+    configFiles: userConfig.configFiles ?? [],
   };
 }
 
@@ -316,7 +321,7 @@ export function attachNativeDevProtocol(
       if (!env || !opts || !ctx) {
         throw new Error(`vite-native: platform "${platform}" is not enabled on this dev server`);
       }
-      bundler = new NativeDevBundler(opts, env, ctx, setup.define, setup.alias);
+      bundler = new NativeDevBundler(opts, env, ctx, setup.define, setup.alias, setup.configFiles);
       bundlers.set(platform, bundler);
     }
     return bundler;
@@ -692,7 +697,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
   const host = input.host ?? true;
   const platforms = input.platforms ?? (["android", "ios"] as const);
 
-  const userConfig =
+  const userConfig: UserViteNativeConfig =
     input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(root, "serve");
 
   const mergedInput = mergeUserViteConfig({ ...input, root }, userConfig);
@@ -735,7 +740,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
         },
       },
       environments: setup.environments,
-      plugins: [...setup.plugins, devProtocolPlugin],
+      plugins: [...(userConfig.plugins ?? []), ...setup.plugins, devProtocolPlugin],
     });
   });
 

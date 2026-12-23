@@ -1,4 +1,4 @@
-import type { Plugin } from "vite";
+import type { Plugin, ResolvedConfig } from "vite";
 import type { NativePlatform, ViteNativeOptions } from "./adapter.js";
 import { type DiscoveredAsset } from "./assets.js";
 import { type TransformStats } from "./transform.js";
@@ -19,6 +19,8 @@ export type NativeBuildOptions = ViteNativeOptions & {
      */
     debugId?: boolean | "auto" | string;
     plugins?: readonly Plugin[];
+    /** The config of a running `vite build`, whose plugins also apply to the native bundle. */
+    viteConfig?: ResolvedConfig;
     alias?: Record<string, string>;
 };
 export type NativeBuildResult = {

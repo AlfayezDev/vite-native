@@ -40,8 +40,8 @@ export default (): ExpoConfig => ({
 
 When you run `npx expo prebuild` (locally or during **EAS Build**), `vite-native/expo` applies two surgical, idempotent edits:
 
-1. **`android/app/build.gradle`**: Sets `cliFile` (resolved via `require.resolve('vite-native/package.json')`) and `bundleCommand = "bundle"` at the end of `react { ... }`, and disables stale Metro input caching on `BundleHermesCTask`.
-2. **`ios/.xcode.env.local`**: Exports `CLI_PATH` and `BUNDLE_COMMAND="bundle"` so Xcode's `react-native-xcode.sh` invokes `vite-native bundle`.
+1. **`android/app/build.gradle`**: Sets `cliFile` (resolved via `require.resolve('vite-native/package.json')`) and `bundleCommand = "bundle"` at the end of `react { ... }`, preloads a hook into `nodeExecutableAndArgs` so `expo-updates` lists assets without Metro, and disables stale Metro input caching on `BundleHermesCTask`.
+2. **`ios/.xcode.env.local`**: Exports `CLI_PATH` and `BUNDLE_COMMAND="bundle"` so Xcode's `react-native-xcode.sh` invokes `vite-native bundle`, and adds the same hook to `NODE_OPTIONS`.
 
 It **never** edits `MainApplication.kt`, `MainActivity.kt`, `AppDelegate.swift`, `Podfile`, `settings.gradle`, or autolinking—so every Expo module, New Architecture Fabric view, and `expo-dev-client` works unmodified.
 

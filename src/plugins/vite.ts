@@ -103,6 +103,7 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
   let userAlias: Record<string, string> = {};
   let userDefine: Record<string, string> = {};
   let configuredVitePort = 5173;
+  let viteConfig: ResolvedConfig | undefined;
   let protocol: AttachedNativeProtocol | undefined;
   let sidecar: HttpServer | undefined;
 
@@ -118,6 +119,7 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
       }),
       configResolved(config: ResolvedConfig) {
         root = config.root;
+        viteConfig = config;
         userAlias = extractAlias(config.resolve?.alias, options.alias);
         userDefine = extractDefine(config.define);
       },
@@ -138,6 +140,7 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
           bytecode: options.bytecode ?? true,
           alias: userAlias,
           loadViteConfig: false,
+          viteConfig,
         });
       },
     };

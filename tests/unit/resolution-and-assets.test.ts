@@ -1,11 +1,14 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   androidResourceIdentifier,
   assetModuleSource,
+  createAssetExtensionSet,
   discoverAsset,
+  isAssetPath,
   readImageDimensions,
   writeReleaseAssets,
 } from "../../src/core/assets.ts";
@@ -19,7 +22,7 @@ import {
   generateContextModuleSource,
   transformExpoRouterAndRequireContext,
 } from "../../src/react-native/expo-router.ts";
-import { PNG_2X2 } from "../support/fixtures.ts";
+import { PNG_2X2, repoRoot } from "../support/fixtures.ts";
 
 describe("Unit: Resolution, assets, expo-router & config patchers", () => {
   test("platform extension resolution prefers platform > native > generic", () => {
@@ -32,6 +35,59 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
       expect(resolveWithPlatformExtensions(join(dir, "Btn"), "android")).toBe(join(dir, "Btn.native.tsx"));
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("asset types cover Expo's Metro config, and image sizes match Metro's reader", () => {
+    const require = createRequire(join(repoRoot, "package.json"));
+    const { getDefaultConfig } = require("expo/metro-config");
+    const { assetExts } = getDefaultConfig(repoRoot).resolver as { assetExts: string[] };
+    const defaults = createAssetExtensionSet();
+    expect(assetExts.filter((ext) => !defaults.has(`.${ext}`))).toEqual([]);
+
+    const withoutSvg = createAssetExtensionSet(["!.svg", "glsl"]);
+    expect([withoutSvg.has(".svg"), withoutSvg.has(".glsl"), withoutSvg.has(".png")]).toEqual([false, true, true]);
+    expect([isAssetPath("./a.svg"), isAssetPath("./a.svg?react"), isAssetPath("./a.svg?url")]).toEqual([
+      true,
+      false,
+      true,
+    ]);
+
+    let from = require;
+    for (const id of ["expo/package.json", "@expo/metro/package.json", "metro/package.json"]) {
+      from = createRequire(realpathSync(from.resolve(id)));
+    }
+    const { getImageDimensions } = from("./src/lib/imageSize") as {
+      getImageDimensions(type: string, content: Buffer, path: string): { width: number; height: number };
+    };
+    const bmp = Buffer.alloc(54);
+    bmp.write("BM", 0, "ascii");
+    bmp.writeUInt32LE(40, 14);
+    bmp.writeInt32LE(7, 18);
+    bmp.writeInt32LE(-9, 22);
+    const psd = Buffer.alloc(26);
+    psd.write("8BPS", 0, "ascii");
+    psd.writeUInt16BE(1, 4);
+    psd.writeUInt32BE(11, 14);
+    psd.writeUInt32BE(13, 18);
+    const svgs = [
+      `<svg width="24" height="12"/>`,
+      `<?xml version="1.0"?><!-- c --><svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 20"><rect width="1" height="1"/></svg>`,
+      `<svg width="1in" height='2.5pt'></svg>`,
+      `<svg viewBox="0,0,30,20" width="45"></svg>`,
+      `<svg viewBox="0 0 30 20" height="50" stroke-width="3" aria-label="a > b"></svg>`,
+      `<svg width="100%" height="100%" viewBox="0 0 17.5 9"></svg>`,
+    ];
+    const samples: [string, Buffer][] = [
+      ["png", PNG_2X2],
+      ["jpg", PNG_2X2],
+      ["bmp", bmp],
+      ["psd", psd],
+    ];
+    for (const svg of svgs) samples.push(["svg", Buffer.from(svg)]);
+    for (const [type, content] of samples) {
+      const { width, height } = getImageDimensions(type, content, `a.${type}`);
+      expect(readImageDimensions(content, `.${type}`)).toEqual({ width, height });
     }
   });
 

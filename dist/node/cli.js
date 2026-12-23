@@ -3,18 +3,18 @@ import {
   applyGradleViteBundler,
   applyXcodeViteEnv,
   runExportCli
-} from "./chunks/chunk-TRBQWRCJ.js";
+} from "./chunks/chunk-AGX6HYX5.js";
 import {
   startNativeDevServer
-} from "./chunks/chunk-GN64ARIN.js";
+} from "./chunks/chunk-KT2D7GTU.js";
 import {
   buildNativeBundle,
   findHermesc
-} from "./chunks/chunk-MCY77XQW.js";
+} from "./chunks/chunk-ZQMYNEAO.js";
 import {
   resolveAppEntry,
   validatePort
-} from "./chunks/chunk-VHHRQIF3.js";
+} from "./chunks/chunk-5KSMBN7O.js";
 import {
   assertNativePlatform
 } from "./chunks/chunk-E73TPFPB.js";
@@ -172,7 +172,7 @@ function runDoctor(projectRoot) {
       );
     }
     if (text.includes("withNativeWind")) {
-      warn(name, "uses `withNativeWind` -> wire your Tailwind/CSS plugin in `vite.config.ts`");
+      warn(name, "uses `withNativeWind` -> NativeWind is not supported yet: it needs Metro");
     }
     if (text.includes("assetExts")) {
       warn(

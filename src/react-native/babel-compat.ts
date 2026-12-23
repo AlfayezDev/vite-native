@@ -401,7 +401,8 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
             "babel-compat-v2",
             options.dev ? "dev" : "prod",
             options.platform,
-            JSON.stringify(activePlugins),
+            // Options may hold functions, such as React Compiler's `sources`.
+            JSON.stringify(activePlugins, (_, v) => (typeof v === "function" || v instanceof RegExp ? String(v) : v)),
             id,
             rawCode,
           );

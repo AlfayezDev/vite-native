@@ -13,10 +13,13 @@ var DEFAULT_ASSET_EXTENSIONS = /* @__PURE__ */ new Set([
   ".gif",
   ".webp",
   ".bmp",
+  ".svg",
+  ".avif",
   ".ico",
   ".psd",
   ".heic",
   ".heif",
+  ".xml",
   ".ttf",
   ".otf",
   ".woff",
@@ -27,16 +30,34 @@ var DEFAULT_ASSET_EXTENSIONS = /* @__PURE__ */ new Set([
   ".aac",
   ".ogg",
   ".flac",
+  ".aiff",
+  ".caf",
   ".mp4",
   ".mov",
   ".m4v",
   ".webm",
+  ".mpeg",
+  ".mpg",
   ".pdf",
+  ".html",
+  ".yaml",
+  ".yml",
+  ".zip",
   ".lottie",
   ".riv",
   ".db",
   ".sqlite",
   ".wasm"
+]);
+var SIZED_IMAGE_EXTENSIONS = /* @__PURE__ */ new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".bmp",
+  ".gif",
+  ".webp",
+  ".psd",
+  ".svg"
 ]);
 var DRAWABLE_EXTENSIONS = /* @__PURE__ */ new Set([
   ".gif",
@@ -60,25 +81,27 @@ var ANDROID_SCALE_DIRS = {
 function createAssetExtensionSet(extra = []) {
   if (extra.length === 0) return DEFAULT_ASSET_EXTENSIONS;
   const set = new Set(DEFAULT_ASSET_EXTENSIONS);
-  for (const ext of extra) {
-    const clean = ext.startsWith(".") ? ext.toLowerCase() : `.${ext.toLowerCase()}`;
-    set.add(clean);
+  for (const entry of extra) {
+    const clean = `.${entry.toLowerCase().replace(/^!?\.?/, "")}`;
+    if (entry.startsWith("!")) set.delete(clean);
+    else set.add(clean);
   }
   return set;
 }
 function isAssetPath(filePath, extensions = DEFAULT_ASSET_EXTENSIONS) {
+  if (/\.svg\?(?!url)/i.test(filePath)) return false;
   const clean = filePath.split("?")[0] ?? filePath;
   return extensions.has(extname(clean).toLowerCase());
 }
 function readImageDimensions(buffer, ext) {
-  const lower = ext.toLowerCase();
-  if (lower === ".png" && buffer.length >= 24 && buffer.readUInt32BE(0) === 2303741511) {
+  if (!SIZED_IMAGE_EXTENSIONS.has(ext.toLowerCase())) return void 0;
+  if (buffer.length >= 24 && buffer.readUInt32BE(0) === 2303741511) {
     return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
   }
-  if (lower === ".gif" && buffer.length >= 10 && buffer.toString("ascii", 0, 3) === "GIF") {
+  if (buffer.length >= 10 && buffer.toString("ascii", 0, 3) === "GIF") {
     return { width: buffer.readUInt16LE(6), height: buffer.readUInt16LE(8) };
   }
-  if ((lower === ".jpg" || lower === ".jpeg") && buffer.length >= 4 && buffer[0] === 255 && buffer[1] === 216) {
+  if (buffer.length >= 4 && buffer[0] === 255 && buffer[1] === 216) {
     let offset = 2;
     while (offset + 8 < buffer.length) {
       if (buffer[offset] !== 255) {
@@ -97,7 +120,7 @@ function readImageDimensions(buffer, ext) {
       offset += 2 + length;
     }
   }
-  if (lower === ".webp" && buffer.length >= 30 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
+  if (buffer.length >= 30 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
     const chunk = buffer.toString("ascii", 12, 16);
     if (chunk === "VP8 ") return { width: buffer.readUInt16LE(26) & 16383, height: buffer.readUInt16LE(28) & 16383 };
     if (chunk === "VP8L") {
@@ -111,7 +134,45 @@ function readImageDimensions(buffer, ext) {
       };
     }
   }
-  return void 0;
+  if (buffer.length >= 26 && buffer.toString("ascii", 0, 2) === "BM") {
+    return { width: buffer.readUInt32LE(18), height: Math.abs(buffer.readInt32LE(22)) };
+  }
+  if (buffer.length >= 22 && buffer.toString("ascii", 0, 4) === "8BPS") {
+    return { width: buffer.readUInt32BE(18), height: buffer.readUInt32BE(14) };
+  }
+  return readSvgDimensions(buffer);
+}
+var SVG_UNIT_PX = {
+  "": 1,
+  px: 1,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  pt: 96 / 72,
+  pc: 16,
+  em: 16,
+  ex: 8
+};
+function readSvgDimensions(buffer) {
+  const root = /<svg(?=[\s>])(?:"[^"]*"|'[^']*'|[^>"'])*>/.exec(buffer.toString("utf8", 0, 64 * 1024))?.[0];
+  if (!root) return void 0;
+  const attribute = (name) => {
+    const match = new RegExp(`(?<![\\w:-])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(root);
+    return (match?.[1] ?? match?.[2])?.trim();
+  };
+  const length = (name) => {
+    const [, value, unit = ""] = /^\+?([\d.]+(?:e[+-]?\d+)?)([a-z]*)$/i.exec(attribute(name) ?? "") ?? [];
+    const factor = SVG_UNIT_PX[unit.toLowerCase()];
+    return value && factor ? Math.round(Number(value) * factor) : void 0;
+  };
+  const width = length("width");
+  const height = length("height");
+  if (width && height) return { width, height };
+  const [, , boxWidth = 0, boxHeight = 0] = (attribute("viewBox") ?? "").split(/[\s,]+/).map(Number);
+  if (!(boxWidth > 0 && boxHeight > 0)) return void 0;
+  if (width) return { width, height: Math.floor(width / (boxWidth / boxHeight)) };
+  if (height) return { width: Math.floor(height * (boxWidth / boxHeight)), height };
+  return { width: boxWidth, height: boxHeight };
 }
 var escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function discoverAsset(requestedPath, projectRoot, platform) {
@@ -1759,7 +1820,8 @@ function createReactBabelCompatPlugins(options) {
             "babel-compat-v2",
             options.dev ? "dev" : "prod",
             options.platform,
-            JSON.stringify(activePlugins),
+            // Options may hold functions, such as React Compiler's `sources`.
+            JSON.stringify(activePlugins, (_, v) => typeof v === "function" || v instanceof RegExp ? String(v) : v),
             id,
             rawCode
           );
@@ -2073,6 +2135,9 @@ function validatePort(port, label = "port") {
   return port;
 }
 
+// src/core/user-plugins.ts
+import { transform as esbuildTransform } from "esbuild";
+
 // src/core/options.ts
 import { existsSync as existsSync6, readFileSync as readFileSync5 } from "node:fs";
 import { createRequire as createRequire6 } from "node:module";
@@ -2244,10 +2309,17 @@ async function loadUserViteNativeConfig(root, command) {
           }
         }
       }
-      return { ...extracted, alias, define };
+      return {
+        ...extracted,
+        alias,
+        define,
+        plugins: plugins.filter(isUserNativePlugin),
+        configFiles: [result.path, ...result.dependencies]
+      };
     });
-  } catch {
-    return empty;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`vite-native: could not load the Vite config in ${absRoot}: ${message}`, { cause: error });
   }
 }
 function parseDotEnvFile(file) {
@@ -2324,6 +2396,72 @@ function resolveNativeOptions(options) {
     resetCache: options.resetCache ?? false,
     adapter: options.adapter ?? reactNativeAdapter()
   };
+}
+
+// src/core/user-plugins.ts
+var WEB_ONLY_PLUGIN_RE = /^(?:vite:|builtin:|@vitejs\/plugin-react|vite-plugin-react|react-refresh|@tailwindcss\/vite)/;
+var isWebOnlyPlugin = (name) => WEB_ONLY_PLUGIN_RE.test(name);
+var isUserNativePlugin = (plugin) => !isWebOnlyPlugin(plugin.name) && !/^vite-native(?::|$)/.test(plugin.name);
+var expectsJavaScript = (plugin) => Boolean(plugin.transform) && plugin.enforce !== "pre" && isUserNativePlugin(plugin);
+async function toJavaScript(code, id, dev) {
+  const ext = /\.([cm]?ts|tsx|jsx)$/.exec(id)?.[1];
+  if (!ext) return null;
+  const out = await esbuildTransform(code, {
+    loader: ext === "tsx" || ext === "jsx" ? ext : "ts",
+    target: "es2022",
+    jsx: "automatic",
+    jsxDev: dev,
+    sourcemap: "external",
+    sourcefile: id
+  });
+  return { code: out.code, map: out.map };
+}
+var BUILD_HOOKS = ["buildStart", "resolveId", "load", "transform"];
+async function resolveUserPlugins(root, plugins, dev) {
+  const { resolveConfig } = await loadVite(root);
+  const inlineConfig = { root, configFile: false, plugins, mode: dev ? "development" : "production" };
+  return withViteSafeErrorCapture(() => resolveConfig(inlineConfig, "build", inlineConfig.mode));
+}
+async function createUserBuildPlugins(config, platform, dev) {
+  const environment = {
+    name: platform,
+    mode: "build",
+    config: { ...config, consumer: "server" },
+    getTopLevelConfig: () => config
+  };
+  const active = [];
+  const add = async (candidate, enforce) => {
+    const plugin = await candidate;
+    if (!plugin) return;
+    if (Array.isArray(plugin)) {
+      for (const item of plugin) await add(item, enforce);
+      return;
+    }
+    const applied = await plugin.applyToEnvironment?.(environment);
+    if (applied === false) return;
+    if (applied && typeof applied === "object") return add(applied, plugin.enforce);
+    active.push({ ...plugin, enforce: plugin.enforce ?? enforce });
+  };
+  for (const plugin of config.plugins) if (isUserNativePlugin(plugin)) await add(plugin);
+  const bound = active.map((plugin) => {
+    const out = { name: plugin.name, enforce: plugin.enforce };
+    for (const name of BUILD_HOOKS) {
+      const hook = plugin[name];
+      if (!hook) continue;
+      const run = typeof hook === "function" ? hook : hook.handler;
+      const handler = function(...args) {
+        this.environment ??= environment;
+        return run.apply(this, args);
+      };
+      out[name] = typeof hook === "function" ? handler : { ...hook, handler };
+    }
+    return out;
+  });
+  const normal = bound.filter((p) => p.enforce !== "pre");
+  if (normal.some(expectsJavaScript)) {
+    normal.unshift({ name: "vite-native:to-javascript", transform: (code, id) => toJavaScript(code, id, dev) });
+  }
+  return { pre: bound.filter((p) => p.enforce === "pre"), normal };
 }
 
 // src/core/resolve.ts
@@ -2439,6 +2577,10 @@ function resolveWithPlatformExtensions(basePath, platform, importer, dirCache, r
     if (isOk(indexCandidate)) return indexCandidate;
   }
   return void 0;
+}
+function stripScriptQuery(id) {
+  const [path = id, query] = id.split("?", 2);
+  return !query || /^(?:v|t)=/.test(query) || /\.(?:[cm]?[jt]sx?|json|css)$/.test(path) ? path : id;
 }
 function upgradeToPlatformVariant(filePath, importer, platform, assetExts, dirCache, realPathOf = realOr, extraExts = []) {
   const ext = extname2(filePath);
@@ -2804,6 +2946,7 @@ function createNativeResolvePlugin(options, alias = {}) {
       if (!resolved || resolved.external) return resolved;
       let cleanPath = resolved.id.split("?")[0] ?? resolved.id;
       if (cleanPath.startsWith("\0")) return resolved;
+      if (stripScriptQuery(resolved.id) !== cleanPath && !isAssetPath(resolved.id, assetExts)) return resolved;
       if (!isFileExactCase(cleanPath, dirEntriesCache)) {
         const ext = extname2(cleanPath);
         const stem = ext ? cleanPath.slice(0, -ext.length) : cleanPath;
@@ -3424,6 +3567,12 @@ export {
   resolveMainModuleName,
   reactNativeAdapter,
   validatePort,
+  isWebOnlyPlugin,
+  isUserNativePlugin,
+  expectsJavaScript,
+  toJavaScript,
+  resolveUserPlugins,
+  createUserBuildPlugins,
   withViteSafeErrorCapture,
   loadVite,
   mergeUserViteConfig,
@@ -3434,7 +3583,9 @@ export {
   resolveNativeOptions,
   VIRTUAL_ENTRY,
   VIRTUAL_EMPTY,
+  VIRTUAL_ASSET_PREFIX,
   platformExtensions,
+  stripScriptQuery,
   createNativeResolvePlugin,
   createNativeTransformPlugins
 };

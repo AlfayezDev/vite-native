@@ -2,15 +2,15 @@ import {
   assertPortFree,
   attachNativeDevProtocol,
   createNativeEnvironmentSetup
-} from "./chunk-GN64ARIN.js";
+} from "./chunk-KT2D7GTU.js";
 import {
   buildNativeBundle
-} from "./chunk-MCY77XQW.js";
+} from "./chunk-ZQMYNEAO.js";
 import {
   isWebOnlyNativeAlias,
   toTransformResult,
   validatePort
-} from "./chunk-VHHRQIF3.js";
+} from "./chunk-5KSMBN7O.js";
 
 // src/plugins/vite.ts
 import { createServer as createHttpServer } from "node:http";
@@ -63,6 +63,7 @@ function viteNative(options = {}) {
   let userAlias = {};
   let userDefine = {};
   let configuredVitePort = 5173;
+  let viteConfig;
   let protocol;
   let sidecar;
   if (options.target === "native") {
@@ -77,6 +78,7 @@ function viteNative(options = {}) {
       }),
       configResolved(config) {
         root = config.root;
+        viteConfig = config;
         userAlias = extractAlias(config.resolve?.alias, options.alias);
         userDefine = extractDefine(config.define);
       },
@@ -96,7 +98,8 @@ function viteNative(options = {}) {
           dev: false,
           bytecode: options.bytecode ?? true,
           alias: userAlias,
-          loadViteConfig: false
+          loadViteConfig: false,
+          viteConfig
         });
       }
     };

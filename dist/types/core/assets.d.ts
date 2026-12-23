@@ -14,8 +14,10 @@ export type DiscoveredAsset = {
     width?: number;
     height?: number;
 };
+/** Adds each extension to the defaults, or removes it when it starts with `!`. */
 export declare function createAssetExtensionSet(extra?: readonly string[]): ReadonlySet<string>;
 export declare function isAssetPath(filePath: string, extensions?: ReadonlySet<string>): boolean;
+/** Reads the format from the content, not the extension, so a JPEG named `.png` gets its size too (as in Metro). */
 export declare function readImageDimensions(buffer: Buffer, ext: string): {
     width: number;
     height: number;

@@ -73,7 +73,7 @@ export function runDoctor(projectRoot: string): number {
       );
     }
     if (text.includes("withNativeWind")) {
-      warn(name, "uses `withNativeWind` -> wire your Tailwind/CSS plugin in `vite.config.ts`");
+      warn(name, "uses `withNativeWind` -> NativeWind is not supported yet: it needs Metro");
     }
     if (text.includes("assetExts")) {
       warn(

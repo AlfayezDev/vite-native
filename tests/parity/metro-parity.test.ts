@@ -65,7 +65,15 @@ function readAssetRecords(bundlePath: string): Record<string, unknown> {
 function writeTrickyAssets(root: string): string {
   const files = ["both.png", "both@1x.png", "both@2x.png", "mixed@2x.ios.png", "mixed@2x.android.png", "mixed@3x.png"];
   for (const file of files) writeFileSync(join(root, "assets", file), Buffer.concat([PNG_2X2, Buffer.from(file)]));
-  return `\nexport const tricky = [require("./assets/both.png"), require("./assets/mixed.png")];\n`;
+  // `expo-router` requires `.xml` vector drawables.
+  writeFileSync(
+    join(root, "assets/arrow.xml"),
+    `<vector xmlns:android="http://schemas.android.com/apk/res/android" />`,
+  );
+  writeFileSync(join(root, "assets/logo.svg"), `<svg viewBox="0 0 40 20"></svg>`);
+  writeFileSync(join(root, "assets/chime.caf"), "CAF");
+  const names = ["both.png", "mixed.png", "arrow.xml", "logo.svg", "chime.caf"];
+  return `\nexport const tricky = [${names.map((name) => `require("./assets/${name}")`).join(", ")}];\n`;
 }
 
 describe("Metro Parity: differential assets, iOS xcassets, scope-safe Platform folding, Debug IDs, OTA export & Web+Native isolation", () => {
@@ -295,8 +303,12 @@ globalThis.__OUT = {
         join(fx.root, "App.tsx"),
         `${readFileSync(join(fx.root, "App.tsx"), "utf8")}
 export const otaFont = require("./assets/unique.ttf");
-`,
+export const otaHuge = require("./assets/huge.png");
+${writeTrickyAssets(fx.root)}`,
       );
+      for (const file of ["huge.png", "huge@4x.png"]) {
+        writeFileSync(join(fx.root, "assets", file), Buffer.concat([PNG_2X2, Buffer.from(file)]));
+      }
       const exported = await exportNativeUpdate({
         root: fx.root,
         platforms: ["android", "ios"],
@@ -323,6 +335,29 @@ export const otaFont = require("./assets/unique.ttf");
         expect(embedded.assets.length).toBeGreaterThanOrEqual(2);
         expect(embedded.assets[0]?.packagerHash).toMatch(/^[0-9a-f]{32}$/);
       }
+
+      const expoBin = createRequire(join(repoRoot, "package.json")).resolve("expo/bin/cli");
+      const platformArgs = ["--platform", "android", "--platform", "ios"];
+      const expoExport = spawnSync(
+        "node",
+        [expoBin, "export", ...platformArgs, "--output-dir", "expo-dist", "--dump-assetmap"],
+        { cwd: fx.root, encoding: "utf8", env: { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1" } },
+      );
+      if (expoExport.status !== 0) throw new Error(expoExport.stderr || expoExport.stdout);
+      const readExport = (dir: string) => {
+        const { fileMetadata } = JSON.parse(
+          readFileSync(join(dir, "metadata.json"), "utf8"),
+        ) as typeof exported.metadata;
+        const list = (plat: "android" | "ios") => fileMetadata[plat]!.assets.map((a) => `${a.path}.${a.ext}`).sort();
+        const assetMap = JSON.parse(readFileSync(join(dir, "assetmap.json"), "utf8")) as Record<
+          string,
+          { files: string[]; fileHashes: string[] }
+        >;
+        // Some fixture images are identical, and either name may stand for them, so count `files` only.
+        const files = Object.entries(assetMap).map(([hash, a]) => [hash, a.files.length, a.fileHashes] as const);
+        return { android: list("android"), ios: list("ios"), files: files.sort((a, b) => a[0].localeCompare(b[0])) };
+      };
+      expect(readExport(exported.outputDir)).toEqual(readExport(join(fx.root, "expo-dist")));
     } finally {
       fx.cleanup();
     }
@@ -385,12 +420,14 @@ export const otaFont = require("./assets/unique.ttf");
 
       writeFileSync(join(dir, "src/helper.ts"), `export const HELPER = "HELPER_V1";\n`);
       writeFileSync(join(dir, "src/logo.customsvg"), `<svg />`);
+      writeFileSync(join(dir, "src/mark.svg"), `<svg id="1"/>`);
       writeFileSync(
         join(dir, "src/entry.tsx"),
         `import RN from "react-native";
 import { HELPER } from "./helper";
 import Logo from "./logo.customsvg";
-export const out = { RN, HELPER, Logo };
+import Mark from "@/mark.svg?react";
+export const out = { RN, HELPER, Logo, Mark };
 `,
       );
 
@@ -403,6 +440,7 @@ export const out = { RN, HELPER, Logo };
         resolve: {
           alias: {
             "react-native": "react-native-web",
+            "@": join(dir, "src"),
           },
         },
         plugins: [
@@ -421,6 +459,15 @@ export const out = { RN, HELPER, Logo };
               this.addWatchFile(id);
               return { code: `export default "SVG_OK:${code.trim()}";`, map: null };
             },
+          },
+          {
+            // Loads by query, like `vite-plugin-svgr`.
+            name: "svg-component",
+            enforce: "pre",
+            load: (id) =>
+              id.endsWith(".svg?react")
+                ? `export default ${JSON.stringify(readFileSync(id.slice(0, -6), "utf8"))};`
+                : null,
           },
           viteNative({
             port: "shared",
@@ -443,6 +490,7 @@ export const out = { RN, HELPER, Logo };
         expect(bundle).not.toContain("WEB_RN_LEAK");
         expect(bundle).not.toContain("WEB_REACT_PREAMBLE_LEAK");
         expect(bundle).toContain("SVG_OK:<svg />");
+        expect(bundle).toContain(`'<svg id="1"/>'`);
         expect(pluginContextResolveWorked).toBe(true);
 
         // Once `entry.tsx` stops importing `helper.ts`, editing the helper must not touch the running app
@@ -463,6 +511,9 @@ export const out = { RN, HELPER, Logo };
                 waiters.push(res);
               });
         await nextMsg(); // connected
+        writeFileSync(join(dir, "src/mark.svg"), `<svg id="2"/>`);
+        const editMark = parseHmrServerMessage(await nextMsg());
+        expect(editMark?.type === "update" && editMark.modules[0]?.code).toContain(`'<svg id="2"/>'`);
         writeFileSync(
           join(dir, "src/entry.tsx"),
           `import RN from "react-native";\nimport Logo from "./logo.customsvg";\nexport const out = { RN, Logo };\n`,

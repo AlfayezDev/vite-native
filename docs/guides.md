@@ -71,12 +71,29 @@ viteNative({
 ## Assets, Fonts, `?raw` & SVGs
 
 - **Scale & platform resolution:** `import logo from "./logo.png"` and `require("./logo.png")` automatically discover `@1x`, `@1.5x`, `@2x`, `@3x`, `@4x` and `.android`/`.ios`/`.native` variants, parse PNG/JPEG/GIF/WebP dimensions from binary headers, register with React Native's `AssetRegistry`, and emit Android `drawable-*`/`raw/` or iOS `assets/` trees on release builds.
-- **Custom asset extensions:** Add extra binary extensions via `assetExtensions`:
+- **Asset types:** the built-in list includes every type in Expo's Metro config. Add more with `assetExtensions`, or remove one with `!` when a plugin should handle it:
   ```ts
-  viteNative({ assetExtensions: [".glsl", ".tflite"] });
+  viteNative({ assetExtensions: [".glsl", ".tflite", "!.yaml"] });
   ```
 - **Raw text imports:** Standard Vite `?raw` works on native (`import shader from "./blur.glsl?raw"`).
-- **SVG components:** Instead of Metro's `react-native-svg-transformer`, add a Vite SVG plugin in `vite.config.ts`.
+- **SVG components:** install `react-native-svg`, `vite-plugin-svgr` and `@svgr/plugin-jsx`, then import `./logo.svg?react`:
+  ```ts
+  // vite.config.ts
+  export default defineConfig({
+    plugins: [viteNative(), svgr({ svgrOptions: { native: true, plugins: ["@svgr/plugin-jsx"] } })],
+  });
+  ```
+  A plain `./logo.svg` import stays an asset. To make those components too, as `react-native-svg-transformer` does, pass `assetExtensions: ["!.svg"]` and `include: "**/*.svg"`.
+
+---
+
+## Vite Plugins
+
+The plugins in `vite.config` run on native code in `vite-native dev`, release builds and `vite-native export`. Their `buildStart`, `resolveId`, `load` and `transform` hooks run; hooks that write output, such as `generateBundle`, do not, because they are meant for a web build.
+
+`vite:*`, `@vitejs/plugin-react` and `@tailwindcss/vite` are skipped. To keep another web plugin away from native code, give it `applyToEnvironment: (env) => env.name === "client"`.
+
+A `resolveId` hook can replace a file inside React Native, as Metro's `resolveRequest` does. Release builds import React Native's files directly, so `import { Modal } from "react-native"` in a package reaches the hook as `react-native/Libraries/Modal/Modal`, imported by that package.
 
 ---
 
@@ -85,7 +102,8 @@ viteNative({
 If you share components between Web and Native and import `.css` files:
 - By default (`css: "ignore"`), unhandled `.css` imports on native resolve to an empty module so universal imports don't crash.
 - Set `css: "error"` to fail loudly on unhandled `.css` imports.
-- If you register a Vite CSS/Tailwind plugin targeting the native environments, it runs ahead of the fallback.
+- A Vite plugin with `enforce: "pre"` that turns `.css` into JavaScript runs ahead of the fallback.
+- NativeWind is not supported yet: its compiler ships only as a Metro transformer.
 
 ---
 
@@ -116,7 +134,9 @@ Run `npx vite-native doctor` first—it scans your `metro.config.*` and flags Me
 | `resolver.assetExts.push("db")` | `viteNative({ assetExtensions: [".db"] })` |
 | `resolver.sourceExts` | Handled automatically (`.ios`/`.android`/`.native` + `.ts`/`.tsx`/`.js`/`.jsx`) |
 | `transformer.babelTransformerPath` (`react-native-svg-transformer`) | Standard Vite plugin in `plugins: [...]` |
-| `withNativeWind(config, ...)` | Wire Tailwind/NativeWind Vite plugin in `vite.config.ts` |
+| `withNativeWind(config, ...)` | Not supported yet |
+| `resolver.resolveRequest` | A Vite plugin with `resolveId` |
+| `server.enhanceMiddleware` | A Vite plugin with `configureServer` |
 | `babel-preset-expo` (Flow, TS, JSX, Fast Refresh, `expo-router`, `Platform.select`, Hermes) | Built into `vite-native` (Rust Oxc + selective cached Babel) |
 | `react-native-worklets/plugin` or `react-native-reanimated/plugin` | Auto-detected (`worklets: "auto"`) |
 | `babel-plugin-react-compiler` | Auto-detected from `app.config` (`reactCompiler: "auto"`) |
@@ -125,4 +145,12 @@ Run `npx vite-native doctor` first—it scans your `metro.config.*` and flags Me
 
 ### Known Boundaries
 
-- **`eas update` / `expo export`:** Local native builds and **EAS Build** use `vite-native` automatically through the Gradle/Xcode hooks. `expo export` / `eas update` currently hardcodes Metro inside Expo CLI; for custom OTA pipelines, run `npx vite-native build --platform android|ios` to emit `.hbc`, `.hbc.map`, assets, and `manifest.json` directly.
+- **`eas update` / `expo export`:** these run Metro when they bundle. To publish an update built by `vite-native`, export it first and tell EAS to skip its own bundler:
+
+  ```bash
+  npx vite-native export --platform all   # writes dist/
+  eas update --skip-bundler               # publishes dist/
+  ```
+
+  Updates exported this way are tested on an iOS simulator with `expo-updates` and a local update server. Publishing through EAS itself has not been tested yet.
+- **`expo-updates` in native builds:** release builds list their assets through `vite-native`, so Metro does not start.

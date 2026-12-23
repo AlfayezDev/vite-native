@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { deserialize, serialize } from "node:v8";
 import type { SourceMapInput } from "@jridgewell/remapping";
 import type { ResolvedNativeOptions } from "./adapter.ts";
@@ -63,8 +63,10 @@ export function computeDevCacheFingerprint(params: {
   define: Readonly<Record<string, string>>;
   alias: Readonly<Record<string, string>>;
   pluginNames: readonly string[];
+  /** Local files imported by `vite.config`, such as a plugin of the app. */
+  configFiles?: readonly string[];
 }): string {
-  const { options, define, alias, pluginNames } = params;
+  const { options, define, alias, pluginNames, configFiles = [] } = params;
   const h = createHash("sha256");
   const runtimeTag = "bun" in process.versions ? `bun-${process.versions.bun}` : `node-${process.versions.v8}`;
   h.update(DEV_CACHE_SCHEMA_VERSION);
@@ -109,8 +111,8 @@ export function computeDevCacheFingerprint(params: {
     }),
   );
 
-  for (const rel of CONFIG_FILES) {
-    const abs = join(options.root, rel);
+  for (const rel of new Set([...CONFIG_FILES, ...configFiles])) {
+    const abs = resolve(options.root, rel);
     if (!existsSync(abs)) continue;
     try {
       h.update(`\0cfg:${rel}:`);
@@ -162,6 +164,7 @@ export class DevModuleDiskCache {
     define: Readonly<Record<string, string>>;
     alias: Readonly<Record<string, string>>;
     pluginNames: readonly string[];
+    configFiles?: readonly string[];
   }) {
     this.enabled = isDevDiskCacheEnabled();
     this.platform = params.options.platform;

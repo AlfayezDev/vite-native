@@ -34,7 +34,7 @@ import { viteNative, type ViteNativePluginOptions } from "vite-native/vite";
 | `babel` | `{ plugins?, include?, exclude? }` | — | Scoped custom Babel plugin escape hatch |
 | `routerRoot` | `string` | auto | Override `expo-router` app directory (`app/` or `src/app/`) |
 | `routerImportMode` | `"sync" \| "lazy"` | `"sync"` | `process.env.EXPO_ROUTER_IMPORT_MODE` value for `expo-router` |
-| `assetExtensions` | `readonly string[]` | `[]` | Extra extensions registered as React Native static assets |
+| `assetExtensions` | `readonly string[]` | `[]` | Extensions to add to the built-in asset types. `"!.svg"` removes one, so a plugin can handle it |
 | `treeShakeReactNativeImports` | `boolean` | `!dev` | Rewrite `import { View, ... } from "react-native"` to deep subpaths |
 | `css` | `"ignore" \| "error"` | `"ignore"` | Fallback for unhandled `.css` imports on native |
 | `singletons` | `readonly string[]` | RN/React/Expo core | Additional package names pinned to resolve from `<root>/package.json` |

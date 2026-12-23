@@ -10,10 +10,13 @@ export const DEFAULT_ASSET_EXTENSIONS: ReadonlySet<string> = new Set([
   ".gif",
   ".webp",
   ".bmp",
+  ".svg",
+  ".avif",
   ".ico",
   ".psd",
   ".heic",
   ".heif",
+  ".xml",
   ".ttf",
   ".otf",
   ".woff",
@@ -24,16 +27,35 @@ export const DEFAULT_ASSET_EXTENSIONS: ReadonlySet<string> = new Set([
   ".aac",
   ".ogg",
   ".flac",
+  ".aiff",
+  ".caf",
   ".mp4",
   ".mov",
   ".m4v",
   ".webm",
+  ".mpeg",
+  ".mpg",
   ".pdf",
+  ".html",
+  ".yaml",
+  ".yml",
+  ".zip",
   ".lottie",
   ".riv",
   ".db",
   ".sqlite",
   ".wasm",
+]);
+
+const SIZED_IMAGE_EXTENSIONS: ReadonlySet<string> = new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".bmp",
+  ".gif",
+  ".webp",
+  ".psd",
+  ".svg",
 ]);
 
 const DRAWABLE_EXTENSIONS: ReadonlySet<string> = new Set([
@@ -72,30 +94,35 @@ export type DiscoveredAsset = {
   height?: number;
 };
 
+/** Adds each extension to the defaults, or removes it when it starts with `!`. */
 export function createAssetExtensionSet(extra: readonly string[] = []): ReadonlySet<string> {
   if (extra.length === 0) return DEFAULT_ASSET_EXTENSIONS;
   const set = new Set(DEFAULT_ASSET_EXTENSIONS);
-  for (const ext of extra) {
-    const clean = ext.startsWith(".") ? ext.toLowerCase() : `.${ext.toLowerCase()}`;
-    set.add(clean);
+  for (const entry of extra) {
+    const clean = `.${entry.toLowerCase().replace(/^!?\.?/, "")}`;
+    if (entry.startsWith("!")) set.delete(clean);
+    else set.add(clean);
   }
   return set;
 }
 
 export function isAssetPath(filePath: string, extensions: ReadonlySet<string> = DEFAULT_ASSET_EXTENSIONS): boolean {
+  // `logo.svg?react` belongs to an SVG plugin.
+  if (/\.svg\?(?!url)/i.test(filePath)) return false;
   const clean = filePath.split("?")[0] ?? filePath;
   return extensions.has(extname(clean).toLowerCase());
 }
 
+/** Reads the format from the content, not the extension, so a JPEG named `.png` gets its size too (as in Metro). */
 export function readImageDimensions(buffer: Buffer, ext: string): { width: number; height: number } | undefined {
-  const lower = ext.toLowerCase();
-  if (lower === ".png" && buffer.length >= 24 && buffer.readUInt32BE(0) === 0x89504e47) {
+  if (!SIZED_IMAGE_EXTENSIONS.has(ext.toLowerCase())) return undefined;
+  if (buffer.length >= 24 && buffer.readUInt32BE(0) === 0x89504e47) {
     return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
   }
-  if (lower === ".gif" && buffer.length >= 10 && buffer.toString("ascii", 0, 3) === "GIF") {
+  if (buffer.length >= 10 && buffer.toString("ascii", 0, 3) === "GIF") {
     return { width: buffer.readUInt16LE(6), height: buffer.readUInt16LE(8) };
   }
-  if ((lower === ".jpg" || lower === ".jpeg") && buffer.length >= 4 && buffer[0] === 0xff && buffer[1] === 0xd8) {
+  if (buffer.length >= 4 && buffer[0] === 0xff && buffer[1] === 0xd8) {
     let offset = 2;
     while (offset + 8 < buffer.length) {
       if (buffer[offset] !== 0xff) {
@@ -119,12 +146,7 @@ export function readImageDimensions(buffer: Buffer, ext: string): { width: numbe
       offset += 2 + length;
     }
   }
-  if (
-    lower === ".webp" &&
-    buffer.length >= 30 &&
-    buffer.toString("ascii", 0, 4) === "RIFF" &&
-    buffer.toString("ascii", 8, 12) === "WEBP"
-  ) {
+  if (buffer.length >= 30 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
     const chunk = buffer.toString("ascii", 12, 16);
     if (chunk === "VP8 ") return { width: buffer.readUInt16LE(26) & 0x3fff, height: buffer.readUInt16LE(28) & 0x3fff };
     if (chunk === "VP8L") {
@@ -138,7 +160,47 @@ export function readImageDimensions(buffer: Buffer, ext: string): { width: numbe
       };
     }
   }
-  return undefined;
+  if (buffer.length >= 26 && buffer.toString("ascii", 0, 2) === "BM") {
+    return { width: buffer.readUInt32LE(18), height: Math.abs(buffer.readInt32LE(22)) };
+  }
+  if (buffer.length >= 22 && buffer.toString("ascii", 0, 4) === "8BPS") {
+    return { width: buffer.readUInt32BE(18), height: buffer.readUInt32BE(14) };
+  }
+  return readSvgDimensions(buffer);
+}
+
+const SVG_UNIT_PX: Readonly<Record<string, number>> = {
+  "": 1,
+  px: 1,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  pt: 96 / 72,
+  pc: 16,
+  em: 16,
+  ex: 8,
+};
+
+function readSvgDimensions(buffer: Buffer): { width: number; height: number } | undefined {
+  const root = /<svg(?=[\s>])(?:"[^"]*"|'[^']*'|[^>"'])*>/.exec(buffer.toString("utf8", 0, 64 * 1024))?.[0];
+  if (!root) return undefined;
+  const attribute = (name: string) => {
+    const match = new RegExp(`(?<![\\w:-])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(root);
+    return (match?.[1] ?? match?.[2])?.trim();
+  };
+  const length = (name: string) => {
+    const [, value, unit = ""] = /^\+?([\d.]+(?:e[+-]?\d+)?)([a-z]*)$/i.exec(attribute(name) ?? "") ?? [];
+    const factor = SVG_UNIT_PX[unit.toLowerCase()];
+    return value && factor ? Math.round(Number(value) * factor) : undefined;
+  };
+  const width = length("width");
+  const height = length("height");
+  if (width && height) return { width, height };
+  const [, , boxWidth = 0, boxHeight = 0] = (attribute("viewBox") ?? "").split(/[\s,]+/).map(Number);
+  if (!(boxWidth > 0 && boxHeight > 0)) return undefined;
+  if (width) return { width, height: Math.floor(width / (boxWidth / boxHeight)) };
+  if (height) return { width: Math.floor(height * (boxWidth / boxHeight)), height };
+  return { width: boxWidth, height: boxHeight };
 }
 
 const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

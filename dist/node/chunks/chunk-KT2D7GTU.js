@@ -1,10 +1,14 @@
 import {
+  VIRTUAL_ASSET_PREFIX,
   VIRTUAL_EMPTY,
   VIRTUAL_ENTRY,
   buildNativeDefines,
   createNativeResolvePlugin,
   createNativeTransformPlugins,
   discoverAsset,
+  expectsJavaScript,
+  isUserNativePlugin,
+  isWebOnlyPlugin,
   loadUserViteNativeConfig,
   loadVite,
   mergeUserViteConfig,
@@ -14,10 +18,12 @@ import {
   readStringLiteral,
   resolveMainModuleName,
   resolveNativeOptions,
+  stripScriptQuery,
+  toJavaScript,
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-VHHRQIF3.js";
+} from "./chunk-5KSMBN7O.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -29,11 +35,11 @@ import { spawn } from "node:child_process";
 import { existsSync as existsSync2, readFileSync as readFileSync4 } from "node:fs";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
-import { extname as extname2, join as join2, relative as relative2, resolve as resolve2 } from "node:path";
+import { extname as extname2, join as join2, relative as relative2, resolve as resolve3 } from "node:path";
 
 // src/core/dev-bundle.ts
 import { readFileSync as readFileSync2, statSync as statSync2 } from "node:fs";
-import { basename, dirname as dirname2, extname, relative, resolve } from "node:path";
+import { basename, dirname as dirname2, extname, relative, resolve as resolve2 } from "node:path";
 import remapping from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { transform as esbuildTransform } from "esbuild";
@@ -42,7 +48,7 @@ import { transform as esbuildTransform } from "esbuild";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { deserialize, serialize } from "node:v8";
 var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v4";
 var CONFIG_FILES = [
@@ -68,7 +74,7 @@ function hashContent(content) {
   return createHash("sha256").update(content).digest("hex").slice(0, 24);
 }
 function computeDevCacheFingerprint(params) {
-  const { options, define, alias, pluginNames } = params;
+  const { options, define, alias, pluginNames, configFiles = [] } = params;
   const h = createHash("sha256");
   const runtimeTag = "bun" in process.versions ? `bun-${process.versions.bun}` : `node-${process.versions.v8}`;
   h.update(DEV_CACHE_SCHEMA_VERSION);
@@ -105,8 +111,8 @@ function computeDevCacheFingerprint(params) {
       plugins: pluginNames
     })
   );
-  for (const rel of CONFIG_FILES) {
-    const abs = join(options.root, rel);
+  for (const rel of /* @__PURE__ */ new Set([...CONFIG_FILES, ...configFiles])) {
+    const abs = resolve(options.root, rel);
     if (!existsSync(abs)) continue;
     try {
       h.update(`\0cfg:${rel}:`);
@@ -904,9 +910,8 @@ var VIRTUAL_CONTEXT_SPEC_PREFIX = "virtual:vite-native/context/";
 function isNodeModulePath(id) {
   return id.includes("/node_modules/") || id.includes("\\node_modules\\");
 }
-var WEB_ONLY_PLUGIN_RE = /^(?:vite:|builtin:|@vitejs\/plugin-react|vite-plugin-react|react-refresh|@tailwindcss\/vite)/;
 function isPluginActiveForNativeEnv(plugin, env) {
-  if (WEB_ONLY_PLUGIN_RE.test(plugin.name)) return false;
+  if (isWebOnlyPlugin(plugin.name)) return false;
   if (typeof plugin.applyToEnvironment === "function") {
     try {
       const applied = plugin.applyToEnvironment(env);
@@ -931,8 +936,9 @@ var NativeDevBundler = class {
   define;
   activePlugins;
   hasCustomFileLoadPlugins;
+  hasUserResolvers;
   patchSeq = 0;
-  constructor(options, env, resolveCtx, extraDefine = {}, alias = {}) {
+  constructor(options, env, resolveCtx, extraDefine = {}, alias = {}, configFiles = []) {
     this.options = options;
     this.env = env;
     this.resolveCtx = resolveCtx;
@@ -944,11 +950,13 @@ var NativeDevBundler = class {
     this.hasCustomFileLoadPlugins = this.activePlugins.some(
       (p) => Boolean(p.load) && !BUILTIN_VIRTUAL_LOAD_PLUGINS.has(p.name)
     );
+    this.hasUserResolvers = this.activePlugins.some((p) => Boolean(p.resolveId) && isUserNativePlugin(p));
     this.diskCache = new DevModuleDiskCache({
       options,
       define: this.define,
       alias,
-      pluginNames: this.activePlugins.map((p) => p.name).sort()
+      pluginNames: this.activePlugins.map((p) => p.name).sort(),
+      configFiles: [...configFiles, ...env.config.configFileDependencies]
     });
   }
   get assets() {
@@ -959,6 +967,12 @@ var NativeDevBundler = class {
   }
   async resolveDep(spec, importer, optional = false) {
     if (spec === "react-native" || spec.startsWith("react-native/")) {
+      if (this.hasUserResolvers) {
+        const viaPlugins = await this.env.pluginContainer.resolveId(spec, importer);
+        if (viaPlugins && !viaPlugins.external && !/[\\/]react-native-web[\\/]/.test(viaPlugins.id)) {
+          return stripScriptQuery(viaPlugins.id);
+        }
+      }
       const nativeResolver = this.activePlugins.find(
         (p) => p.name === "vite-native:resolve" || p.name === `vite-native:env-resolve:${this.options.platform}`
       );
@@ -971,7 +985,7 @@ var NativeDevBundler = class {
           importer
         );
         const directId = typeof direct === "string" ? direct : direct && typeof direct === "object" && "id" in direct && typeof direct.id === "string" ? direct.id : null;
-        if (directId) return directId.split("?")[0] ?? directId;
+        if (directId) return stripScriptQuery(directId);
       }
     }
     const resolved = await this.env.pluginContainer.resolveId(spec, importer);
@@ -979,7 +993,7 @@ var NativeDevBundler = class {
       if (optional) return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
       throw new Error(`[vite-native] Could not resolve ${JSON.stringify(spec)} from ${importer}`);
     }
-    const clean = resolved.id.split("?")[0] ?? resolved.id;
+    const clean = stripScriptQuery(resolved.id);
     if (clean === "\0__vite-browser-external" || clean.startsWith("__vite-browser-external")) {
       return VIRTUAL_EMPTY;
     }
@@ -1012,9 +1026,11 @@ var NativeDevBundler = class {
     const pluginContainer = this.env.pluginContainer;
     return {
       environment: this.env,
-      meta: { rollupVersion: "4.0.0", watchMode: true },
+      meta: { ...pluginContainer.minimalContext.meta, watchMode: true },
       resolve: (spec, importer) => pluginContainer.resolveId(spec, importer ?? currentId),
-      addWatchFile: () => {
+      addWatchFile: (file) => {
+        const abs = resolve2(this.options.root, file);
+        this.watchedBy.set(abs, (this.watchedBy.get(abs) ?? /* @__PURE__ */ new Set()).add(currentId));
       },
       warn: (msg) => {
         console.warn(`[vite-native:${this.options.platform}]`, typeof msg === "string" ? msg : msg.message ?? msg);
@@ -1044,6 +1060,7 @@ var NativeDevBundler = class {
     let code = rawCode;
     const maps = [];
     const ctx = this.createHookContext(id);
+    let isJavaScript = false;
     for (const plugin of this.activePlugins) {
       const hook = plugin.transform;
       if (!hook) continue;
@@ -1053,6 +1070,14 @@ var NativeDevBundler = class {
       if (filter?.code) {
         const codeObj = filter.code;
         if (codeObj.include && !codeObj.include.test(code)) continue;
+      }
+      if (!isJavaScript && expectsJavaScript(plugin)) {
+        isJavaScript = true;
+        const js = await toJavaScript(code, id, this.options.dev);
+        if (js) {
+          code = js.code;
+          maps.push(js.map);
+        }
       }
       const out = await handler.call(ctx, code, id);
       if (typeof out === "string") {
@@ -1068,6 +1093,26 @@ var NativeDevBundler = class {
     return { code, map: composed };
   }
   verifiedTargets = /* @__PURE__ */ new Set();
+  /** Files registered with `this.addWatchFile()` -> the modules built from them. */
+  watchedBy = /* @__PURE__ */ new Map();
+  /** Re-reads the images and fonts stored next to `abs`, and returns the modules to rebuild. */
+  refreshAssets(abs) {
+    const rebuild = [];
+    for (const [path, asset] of this.assets) {
+      if (dirname2(path) !== dirname2(abs)) continue;
+      const id = `${VIRTUAL_ASSET_PREFIX}${path}`;
+      const fresh = discoverAsset(path, this.options.root, this.options.platform);
+      if (!fresh) {
+        this.assets.delete(path);
+        this.modules.delete(id);
+        rebuild.push(...this.importers.get(id) ?? []);
+      } else if (String([fresh.files, fresh.fileHashes]) !== String([asset.files, asset.fileHashes])) {
+        this.assets.set(path, fresh);
+        if (this.modules.has(id)) rebuild.push(id);
+      }
+    }
+    return rebuild;
+  }
   isCachedTargetValid(importer, spec, target) {
     if (target.startsWith("\0")) return false;
     if (!isNodeModulePath(target)) {
@@ -1360,7 +1405,7 @@ var NativeDevBundler = class {
   }
   async buildBundle(entryOverride) {
     const t0 = performance.now();
-    const entryId = entryOverride ? resolve(this.options.root, entryOverride) : VIRTUAL_ENTRY;
+    const entryId = entryOverride ? resolve2(this.options.root, entryOverride) : VIRTUAL_ENTRY;
     if (!this.bundleDirty && this.lastBundle && this.lastEntryId === entryId) {
       const cached = this.lastBundle;
       return {
@@ -1438,9 +1483,14 @@ var NativeDevBundler = class {
   }
   async handleFileEvent(event, changedFile) {
     const t0 = performance.now();
-    const abs = resolve(changedFile);
+    const abs = resolve2(changedFile);
     const targets = /* @__PURE__ */ new Set();
     if (event === "change" && this.modules.has(abs)) targets.add(abs);
+    if (event !== "unlink" && !SOURCE_FILE_RE.test(abs)) {
+      for (const id of this.modules.keys()) if (id.startsWith(`${abs}?`)) targets.add(id);
+    }
+    if (!SOURCE_FILE_RE.test(abs)) for (const id of this.refreshAssets(abs)) targets.add(id);
+    for (const id of this.watchedBy.get(abs) ?? []) if (this.modules.has(id)) targets.add(id);
     if (event === "add" || event === "unlink") {
       this.resolveCtx.invalidateCaches();
       this.verifiedTargets.clear();
@@ -1617,6 +1667,8 @@ var MIME_BY_EXT = {
   ".webp": "image/webp",
   ".bmp": "image/bmp",
   ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+  ".xml": "application/xml",
   ".ttf": "font/ttf",
   ".otf": "font/otf",
   ".woff": "font/woff",
@@ -1699,7 +1751,7 @@ function openFileInEditor(file, lineNumber) {
   }
 }
 function createNativeEnvironmentSetup(input, platforms, userConfig) {
-  const root = resolve2(input.root ?? process.cwd());
+  const root = resolve3(input.root ?? process.cwd());
   const hasUserAlias = Object.keys(userConfig.alias).length > 0;
   const optsByPlatform = /* @__PURE__ */ new Map();
   const ctxByPlatform = /* @__PURE__ */ new Map();
@@ -1753,7 +1805,8 @@ function createNativeEnvironmentSetup(input, platforms, userConfig) {
     plugins,
     environments,
     define: userConfig.define,
-    alias: userConfig.alias
+    alias: userConfig.alias,
+    configFiles: userConfig.configFiles ?? []
   };
 }
 function attachNativeDevProtocol(viteServer, setup, options) {
@@ -1795,7 +1848,7 @@ function attachNativeDevProtocol(viteServer, setup, options) {
       if (!env || !opts || !ctx) {
         throw new Error(`vite-native: platform "${platform}" is not enabled on this dev server`);
       }
-      bundler = new NativeDevBundler(opts, env, ctx, setup.define, setup.alias);
+      bundler = new NativeDevBundler(opts, env, ctx, setup.define, setup.alias, setup.configFiles);
       bundlers.set(platform, bundler);
     }
     return bundler;
@@ -1973,7 +2026,7 @@ ${info.message}`);
     }
     if (pathname === "/open-stack-frame" && req.method === "POST") {
       const frame = parseOpenStackFrameRequest(await readBody(req));
-      if (frame) openFileInEditor(resolve2(root, frame.file), frame.lineNumber);
+      if (frame) openFileInEditor(resolve3(root, frame.file), frame.lineNumber);
       res.statusCode = 200;
       res.end("OK");
       return;
@@ -2008,7 +2061,7 @@ ${info.message}`);
       const platform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
       const rawRel = pathname === "/assets" ? (parsed.searchParams.get("unstable_path") ?? "").replace(/^\/+/, "") : decodeURIComponent(pathname.slice("/assets/".length));
       const relPart = rawRel.split("/").map((seg) => seg === "_" ? ".." : seg).join("/");
-      const candidate = resolve2(root, relPart);
+      const candidate = resolve3(root, relPart);
       let fileToServe;
       const discovered = discoverAsset(candidate, root, platform);
       if (discovered) {
@@ -2108,7 +2161,7 @@ async function assertPortFree(port) {
   }
 }
 async function startNativeDevServer(input = {}) {
-  const root = resolve2(input.root ?? process.cwd());
+  const root = resolve3(input.root ?? process.cwd());
   const port = validatePort(input.port ?? 8081, "startNativeDevServer({ port })");
   await assertPortFree(port);
   const host = input.host ?? true;
@@ -2151,7 +2204,7 @@ async function startNativeDevServer(input = {}) {
         }
       },
       environments: setup.environments,
-      plugins: [...setup.plugins, devProtocolPlugin]
+      plugins: [...userConfig.plugins ?? [], ...setup.plugins, devProtocolPlugin]
     });
   });
   await server.listen();
