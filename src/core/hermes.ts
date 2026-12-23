@@ -200,6 +200,28 @@ async function loadRolldown(projectRoot: string): Promise<RolldownFn> {
   throw new Error("vite-native: could not resolve `rolldown` (expected via Vite 8)");
 }
 
+const listsSideEffects = new Map<string, boolean>();
+
+/**
+ * Metro runs every module it bundles. When a package lists the files that have side effects, Rolldown skips an
+ * `index.js` that only re-exports, along with imports such as `import "./Asset.fx"` inside it.
+ */
+function runsLikeMetro(id: string): true | undefined {
+  const root = /^.*[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+/.exec(id)?.[0];
+  if (!root) return undefined;
+  let listed = listsSideEffects.get(root);
+  if (listed === undefined) {
+    try {
+      const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as { sideEffects?: unknown };
+      listed = Array.isArray(pkg.sideEffects);
+    } catch {
+      listed = false;
+    }
+    listsSideEffects.set(root, listed);
+  }
+  return listed || undefined;
+}
+
 export async function buildNativeBundle(input: NativeBuildOptions): Promise<NativeBuildResult> {
   const tStart = performance.now();
   const rootDir = resolve(input.root ?? process.cwd());
@@ -234,7 +256,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
     input: VIRTUAL_ENTRY,
     cwd: options.root,
     platform: "neutral",
-    treeshake: true,
+    treeshake: { moduleSideEffects: runsLikeMetro },
     shimMissingExports: true,
     checks: { bundlerTimings: false },
     moduleTypes: { ".js": "jsx" },

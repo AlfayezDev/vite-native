@@ -1,10 +1,10 @@
 import {
   buildNativeBundle
-} from "./chunk-NZ3IIYEH.js";
+} from "./chunk-MCY77XQW.js";
 import {
   createExpoUpdatesEmbeddedManifest,
   filterPlatformAssetScales
-} from "./chunk-JDGLEUWT.js";
+} from "./chunk-VHHRQIF3.js";
 
 // src/cli/export.ts
 import { createHash } from "node:crypto";
@@ -196,8 +196,11 @@ function applyGradleViteBundler(contents, enableVite = true, packageName = "vite
   const closeBrace = findMatchingBrace(stripped, openBrace);
   const block = [
     GRADLE_BEGIN,
-    `    cliFile = new File(new File(["node", "--print", "require.resolve('${packageName}/package.json')"].execute(null, rootDir).text.trim()).getParentFile(), "dist/node/cli.js")`,
+    `    def viteNativeDist = new File(new File(["node", "--print", "require.resolve('${packageName}/package.json')"].execute(null, rootDir).text.trim()).getParentFile(), "dist/node")`,
+    `    cliFile = new File(viteNativeDist, "cli.js")`,
     `    bundleCommand = "bundle"`,
+    `    // Lets expo-updates list assets without starting Metro.`,
+    `    nodeExecutableAndArgs.set(nodeExecutableAndArgs.get() + ["--require", new File(viteNativeDist, "expo-updates-hook.cjs").absolutePath])`,
     GRADLE_END
   ].join("\n");
   let next;
@@ -231,6 +234,9 @@ function applyXcodeViteEnv(contents, enableVite = true, packageName = "vite-nati
   const block = [
     XCODE_BEGIN,
     `export CLI_PATH="$("$NODE_BINARY" --print "require('path').join(require('path').dirname(require.resolve('${packageName}/package.json')), 'dist/node/cli.js')")"`,
+    `# Lets expo-updates list assets without starting Metro.`,
+    `VITE_NATIVE_HOOK="$(dirname "$CLI_PATH")/expo-updates-hook.cjs"`,
+    `if [ -f "$VITE_NATIVE_HOOK" ]; then export NODE_OPTIONS="--require \\"$VITE_NATIVE_HOOK\\" $NODE_OPTIONS"; fi`,
     `export BUNDLE_COMMAND="bundle"`,
     XCODE_END,
     ""

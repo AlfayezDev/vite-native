@@ -3,18 +3,18 @@ import {
   applyGradleViteBundler,
   applyXcodeViteEnv,
   runExportCli
-} from "./chunks/chunk-JF7W2X6Q.js";
+} from "./chunks/chunk-TRBQWRCJ.js";
 import {
   startNativeDevServer
-} from "./chunks/chunk-6TOSMRDS.js";
+} from "./chunks/chunk-GN64ARIN.js";
 import {
   buildNativeBundle,
   findHermesc
-} from "./chunks/chunk-NZ3IIYEH.js";
+} from "./chunks/chunk-MCY77XQW.js";
 import {
   resolveAppEntry,
   validatePort
-} from "./chunks/chunk-JDGLEUWT.js";
+} from "./chunks/chunk-VHHRQIF3.js";
 import {
   assertNativePlatform
 } from "./chunks/chunk-E73TPFPB.js";

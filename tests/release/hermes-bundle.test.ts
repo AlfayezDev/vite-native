@@ -128,6 +128,67 @@ describe("Release: Rolldown + real hermesc bytecode, bundle CLI & custom adapter
     }
   }, 120_000);
 
+  test("runs side-effect files behind a re-exporting index, and parses Flow in packages without `@flow`", async () => {
+    const dir = createReleaseFixture();
+    try {
+      const writePackage = (name: string, pkg: object, files: Record<string, string>) => {
+        const root = join(dir, "node_modules", name);
+        mkdirSync(root, { recursive: true });
+        writeFileSync(join(root, "package.json"), JSON.stringify({ name, main: "index.js", ...pkg }));
+        for (const [file, code] of Object.entries(files)) writeFileSync(join(root, file), code);
+      };
+      // The layout of `expo-asset`, whose `Asset.fx.js` makes images work after an OTA update.
+      writePackage(
+        "fx-package",
+        { sideEffects: ["*.fx.js"] },
+        {
+          "index.js": `import "./setup.fx";\nexport * from "./value";\n`,
+          "setup.fx.js": `globalThis.__FX_RAN = "FX_SETUP_RAN";\n`,
+          "value.js": `export const value = "FX_VALUE";\n`,
+        },
+      );
+      // The layout of `react-native-modal-datetime-picker`: Flow types and JSX, no pragma.
+      writePackage(
+        "flow-package",
+        {},
+        {
+          "index.js": `import React from "react";
+export class Picker extends React.PureComponent {
+  onPress = (event: Event, date: ?Date) => date;
+  render() {
+    return (
+      <Picker
+        transparent
+        label="FLOW_JSX"
+      />
+    );
+  }
+}
+`,
+        },
+      );
+      writeFileSync(
+        join(dir, "App.tsx"),
+        `import { value } from "fx-package";\nimport { Picker } from "flow-package";\nexport default () => [value, Picker];\n`,
+      );
+      const res = await buildNativeBundle({
+        root: dir,
+        platform: "ios",
+        dev: false,
+        bytecode: false,
+        minify: false,
+        // Imports all the way down: a `require` of the app would run every module it reaches and hide the problem.
+        adapter: { name: "esm-entry", virtualEntry: () => `import App from "./App"; globalThis.__APP = App;\n` },
+      });
+      const js = readFileSync(res.bundlePath, "utf8");
+      expect(js).toContain("FX_VALUE");
+      expect(js).toContain("FX_SETUP_RAN");
+      expect(js).toContain("FLOW_JSX");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   test("custom NativeFrameworkAdapter seam allows non-React frameworks to plug into the bundler core", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vn-custom-adapter-"));
     try {

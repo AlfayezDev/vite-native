@@ -55,7 +55,9 @@ export type RolldownInputOptions = {
     readonly input: string;
     readonly cwd: string;
     readonly platform: "neutral" | "node" | "browser";
-    readonly treeshake?: boolean;
+    readonly treeshake?: boolean | {
+        readonly moduleSideEffects?: boolean | ((id: string, external: boolean) => boolean | undefined);
+    };
     readonly shimMissingExports?: boolean;
     readonly checks?: {
         readonly bundlerTimings?: boolean;

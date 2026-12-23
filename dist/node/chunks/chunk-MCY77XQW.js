@@ -9,7 +9,7 @@ import {
   platformExtensions,
   resolveNativeOptions,
   writeReleaseAssets
-} from "./chunk-JDGLEUWT.js";
+} from "./chunk-VHHRQIF3.js";
 
 // src/core/hermes.ts
 import { spawnSync } from "node:child_process";
@@ -135,6 +135,22 @@ async function loadRolldown(projectRoot) {
   if (fromSelf) return fromSelf;
   throw new Error("vite-native: could not resolve `rolldown` (expected via Vite 8)");
 }
+var listsSideEffects = /* @__PURE__ */ new Map();
+function runsLikeMetro(id) {
+  const root = /^.*[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+/.exec(id)?.[0];
+  if (!root) return void 0;
+  let listed = listsSideEffects.get(root);
+  if (listed === void 0) {
+    try {
+      const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
+      listed = Array.isArray(pkg.sideEffects);
+    } catch {
+      listed = false;
+    }
+    listsSideEffects.set(root, listed);
+  }
+  return listed || void 0;
+}
 async function buildNativeBundle(input) {
   const tStart = performance.now();
   const rootDir = resolve(input.root ?? process.cwd());
@@ -161,7 +177,7 @@ async function buildNativeBundle(input) {
     input: VIRTUAL_ENTRY,
     cwd: options.root,
     platform: "neutral",
-    treeshake: true,
+    treeshake: { moduleSideEffects: runsLikeMetro },
     shimMissingExports: true,
     checks: { bundlerTimings: false },
     moduleTypes: { ".js": "jsx" },

@@ -328,6 +328,42 @@ export const otaFont = require("./assets/unique.ttf");
     }
   }, 120_000);
 
+  test("the expo-updates build step lists the same assets as Metro, without starting it", () => {
+    const fx = createBenchmarkFixture("starter");
+    try {
+      const appPath = join(fx.root, "App.tsx");
+      writeFileSync(appPath, `${readFileSync(appPath, "utf8")}\n${writeTrickyAssets(fx.root)}`);
+      // The calls `expo-updates` makes in `createManifestForBuildAsync.js`.
+      const script = `
+        const cli = require("expo/internal/unstable-expo-updates-cli-exports");
+        const root = process.cwd();
+        const options = { platform: "ios", entryFile: "index.js", minify: false, dev: false, resetCache: false };
+        (async () => {
+          const { server, bundleRequest } = await cli.createMetroServerAndBundleRequestAsync(root, options);
+          const assets = await cli.exportEmbedAssetsAsync(server, bundleRequest, root, options);
+          server.end();
+          const list = assets.map((a) => [a.httpServerLocation, a.name, a.type, a.scales, a.fileHashes]);
+          const metro = Object.keys(require.cache).some((file) => file.includes("/metro/src/Server"));
+          require("fs").writeFileSync(process.argv[1], JSON.stringify({ metro, list }));
+          process.exit(0);
+        })();`;
+      const run = (name: string, nodeArgs: string[]) => {
+        const out = join(fx.root, name);
+        const res = spawnSync("node", [...nodeArgs, "-e", script, out], { cwd: fx.root, encoding: "utf8" });
+        if (res.status !== 0) throw new Error(res.stderr || res.stdout);
+        const { metro, list } = JSON.parse(readFileSync(out, "utf8")) as { metro: boolean; list: unknown[] };
+        return { metro, list: list.map((entry) => JSON.stringify(entry)).sort() };
+      };
+      const expected = run("metro-assets.json", []);
+      const actual = run("vn-assets.json", ["--require", join(repoRoot, "dist/node/expo-updates-hook.cjs")]);
+      expect(expected.metro).toBe(true);
+      expect(actual.metro).toBe(false);
+      expect(actual.list).toEqual(expected.list);
+    } finally {
+      fx.cleanup();
+    }
+  }, 120_000);
+
   test("shared Web + Native vite.config isolates react-native-web alias & web plugins, supplies PluginContext, and prunes stale HMR edges", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vn-web-iso-"));
     try {

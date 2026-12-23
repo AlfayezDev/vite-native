@@ -3268,6 +3268,8 @@ function createNativeTransformPlugins(options) {
           babelrc: false,
           configFile: false,
           sourceMaps: true,
+          // Used for files without `@flow`, which the Flow parser plugins leave to Babel.
+          parserOpts: { plugins: ["jsx", "flow"] },
           plugins: flowPlugins
         });
         if (result?.code == null) throw new Error(`vite-native: Flow stripping returned null output for ${id}`);

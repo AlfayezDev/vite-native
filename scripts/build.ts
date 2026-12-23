@@ -14,6 +14,7 @@ const entries: readonly Entry[] = [
   { name: "cli", source: "src/cli/index.ts", format: "esm" },
   { name: "vite-plugin", source: "src/plugins/vite.ts", format: "esm" },
   { name: "expo-plugin", source: "src/plugins/expo.ts", format: "cjs" },
+  { name: "expo-updates-hook", source: "src/plugins/expo-updates-hook.ts", format: "cjs" },
   { name: "server", source: "src/core/dev-server.ts", format: "esm" },
   { name: "bundler", source: "src/core/hermes.ts", format: "esm" },
   { name: "adapter", source: "src/core/adapter.ts", format: "esm" },
