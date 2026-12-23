@@ -1,5 +1,5 @@
-import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
 import type { NativePlatform } from "./adapter.ts";
 
@@ -236,14 +236,73 @@ export function androidResourceIdentifier(asset: DiscoveredAsset): string {
     .replace(/^(?:assets|assetsunstable_path)_/, "");
 }
 
+const IOS_CATALOG_SCALES = [1, 2, 3] as const;
+const MAX_IOS_CATALOG_SCALE = 3;
+
+export function filterPlatformAssetScales(platform: NativePlatform, scales: readonly number[]): number[] {
+  if (platform !== "ios") return [...scales];
+  const allowed = scales.filter((scale) => (IOS_CATALOG_SCALES as readonly number[]).includes(scale));
+  if (allowed.length > 0 || scales.length === 0) return allowed;
+  const larger = scales.find((scale) => scale > MAX_IOS_CATALOG_SCALE);
+  if (larger !== undefined) return [larger];
+  const fallback = scales[scales.length - 1];
+  return fallback !== undefined ? [fallback] : [];
+}
+
+export function createAndroidKeepXml(assets: Iterable<DiscoveredAsset>): string {
+  const entries: string[] = [];
+  for (const asset of assets) {
+    const prefix = DRAWABLE_EXTENSIONS.has(`.${asset.type}`) ? "drawable" : "raw";
+    entries.push(`@${prefix}/${androidResourceIdentifier(asset)}`);
+  }
+  return `<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="${entries.join(",")}" />`;
+}
+
+function isIosCatalogAsset(asset: DiscoveredAsset): boolean {
+  return asset.type === "png" || asset.type === "jpg" || asset.type === "jpeg";
+}
+
+function getIosCatalogRenditions(asset: DiscoveredAsset): Array<{ scale: number; src: string }> {
+  const renditions: Array<{ scale: number; src: string }> = [];
+  for (const scale of asset.scales) {
+    const src = asset.filesByScale.get(scale);
+    if (src && (IOS_CATALOG_SCALES as readonly number[]).includes(scale)) {
+      renditions.push({ scale, src });
+    }
+  }
+  if (renditions.length > 0) return renditions;
+  const fallbackScale = asset.scales.find((s) => s > MAX_IOS_CATALOG_SCALE) ?? asset.scales[asset.scales.length - 1];
+  if (fallbackScale === undefined) return renditions;
+  const src = asset.filesByScale.get(fallbackScale);
+  if (!src) return renditions;
+  const clamped = Math.min(MAX_IOS_CATALOG_SCALE, Math.max(1, Math.ceil(fallbackScale)));
+  renditions.push({ scale: clamped, src });
+  return renditions;
+}
+
+export type WriteReleaseAssetsOptions = {
+  /** iOS Xcode asset catalog directory (`--asset-catalog-dest`); writes `RNAssets.xcassets/*.imageset`. */
+  assetCatalogDest?: string;
+};
+
 export function writeReleaseAssets(
   assets: Iterable<DiscoveredAsset>,
   destDir: string,
   platform: NativePlatform,
+  options?: WriteReleaseAssetsOptions,
 ): string[] {
+  const assetList = [...assets];
   const written: string[] = [];
-  for (const asset of assets) {
-    if (platform === "android") {
+
+  if (platform === "android") {
+    if (assetList.length > 0) {
+      const keepDir = join(destDir, "raw");
+      mkdirSync(keepDir, { recursive: true });
+      const keepPath = join(keepDir, "keep.xml");
+      writeFileSync(keepPath, createAndroidKeepXml(assetList));
+      written.push(keepPath);
+    }
+    for (const asset of assetList) {
       const isDrawable = DRAWABLE_EXTENSIONS.has(`.${asset.type}`);
       const resName = `${androidResourceIdentifier(asset)}.${asset.type}`;
       for (const scale of asset.scales) {
@@ -256,19 +315,127 @@ export function writeReleaseAssets(
         copyFileSync(src, target);
         written.push(target);
       }
-    } else {
-      const subDir = asset.httpServerLocation.replace(/^\//, "");
-      const targetDir = join(destDir, subDir);
-      mkdirSync(targetDir, { recursive: true });
-      for (const scale of asset.scales) {
-        const src = asset.filesByScale.get(scale);
-        if (!src) continue;
-        const suffix = scale === 1 ? "" : `@${scale}x`;
-        const target = join(targetDir, `${asset.name}${suffix}.${asset.type}`);
-        copyFileSync(src, target);
-        written.push(target);
+    }
+    return written;
+  }
+
+  mkdirSync(destDir, { recursive: true });
+
+  let remaining = assetList;
+  const catalogRoot = options?.assetCatalogDest;
+  if (catalogRoot) {
+    const catalogDir = catalogRoot.endsWith(".xcassets") ? catalogRoot : join(catalogRoot, "RNAssets.xcassets");
+    if (existsSync(catalogDir)) {
+      for (const entry of readdirSync(catalogDir)) {
+        if (entry.endsWith(".imageset")) {
+          rmSync(join(catalogDir, entry), { recursive: true, force: true });
+        }
+      }
+      remaining = [];
+      for (const asset of assetList) {
+        if (!isIosCatalogAsset(asset)) {
+          remaining.push(asset);
+          continue;
+        }
+        const baseId = androidResourceIdentifier(asset);
+        const imageSetDir = join(catalogDir, `${baseId}.imageset`);
+        mkdirSync(imageSetDir, { recursive: true });
+        const renditions = getIosCatalogRenditions(asset);
+        const images: Array<{ filename: string; idiom: "universal"; scale: string }> = [];
+        for (const { scale, src } of renditions) {
+          const suffix = scale === 1 ? "" : `@${scale}x`;
+          const filename = `${baseId}${suffix}.${asset.type}`;
+          const dest = join(imageSetDir, filename);
+          copyFileSync(src, dest);
+          written.push(dest);
+          images.push({ filename, idiom: "universal", scale: `${scale}x` });
+        }
+        const contentsPath = join(imageSetDir, "Contents.json");
+        writeFileSync(contentsPath, JSON.stringify({ images, info: { author: "expo", version: 1 } }));
+        written.push(contentsPath);
       }
     }
   }
+
+  for (const asset of remaining) {
+    const validScales = new Set(filterPlatformAssetScales("ios", asset.scales));
+    const subDir = asset.httpServerLocation.replace(/^\//, "").replace(/\.\.\//g, "_");
+    const targetDir = join(destDir, subDir);
+    mkdirSync(targetDir, { recursive: true });
+    for (const scale of asset.scales) {
+      if (!validScales.has(scale)) continue;
+      const src = asset.filesByScale.get(scale);
+      if (!src) continue;
+      const suffix = scale === 1 ? "" : `@${scale}x`;
+      const target = join(targetDir, `${asset.name}${suffix}.${asset.type}`);
+      copyFileSync(src, target);
+      written.push(target);
+    }
+  }
   return written;
+}
+
+export type ExpoUpdatesEmbeddedAsset = {
+  name: string;
+  type: string;
+  scale: number;
+  packagerHash: string;
+  subdirectory: string;
+  scales?: number[];
+  resourcesFilename?: string;
+  resourcesFolder?: "drawable" | "raw";
+  nsBundleDir?: string;
+  nsBundleFilename?: string;
+};
+
+export type ExpoUpdatesEmbeddedManifest = {
+  id: string;
+  commitTime: number;
+  assets: ExpoUpdatesEmbeddedAsset[];
+};
+
+/**
+ * Generates an `expo-updates`-compatible embedded `app.manifest` directly from discovered assets
+ * (matches `expo-updates/utils/src/createManifestForBuildAsync.ts` without booting Metro).
+ */
+export function createExpoUpdatesEmbeddedManifest(
+  assets: Iterable<DiscoveredAsset>,
+  platform: NativePlatform,
+): ExpoUpdatesEmbeddedManifest {
+  const manifestAssets: ExpoUpdatesEmbeddedAsset[] = [];
+  for (const asset of assets) {
+    const validScales = new Set(filterPlatformAssetScales(platform, asset.scales));
+    for (const scale of asset.scales) {
+      if (!validScales.has(scale)) continue;
+      const src = asset.filesByScale.get(scale);
+      if (!src) continue;
+      const packagerHash = createHash("md5").update(readFileSync(src)).digest("hex");
+      const base = {
+        name: asset.name,
+        type: asset.type,
+        scale,
+        packagerHash,
+        subdirectory: asset.httpServerLocation,
+      };
+      if (platform === "ios") {
+        manifestAssets.push({
+          ...base,
+          nsBundleDir: asset.httpServerLocation.replace(/^\//, "").replace(/\.\.\//g, "_"),
+          nsBundleFilename: scale === 1 ? asset.name : `${asset.name}@${scale}x`,
+        });
+      } else {
+        manifestAssets.push({
+          ...base,
+          scales: [...asset.scales],
+          resourcesFilename: androidResourceIdentifier(asset),
+          resourcesFolder: DRAWABLE_EXTENSIONS.has(`.${asset.type}`) ? "drawable" : "raw",
+        });
+      }
+    }
+  }
+  return {
+    id: randomUUID(),
+    commitTime: Date.now(),
+    assets: manifestAssets,
+  };
 }

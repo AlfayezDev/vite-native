@@ -53,7 +53,8 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
       expect(assetModuleSource(androidAsset)).toContain("AssetRegistry.registerAsset");
 
       const writtenAndroid = writeReleaseAssets([androidAsset], join(dir, "out-android"), "android");
-      expect(writtenAndroid[0]!).toEndWith("drawable-xhdpi/assets_logo.png");
+      expect(writtenAndroid.some((p) => p.endsWith("drawable-xhdpi/assets_logo.png"))).toBe(true);
+      expect(writtenAndroid.some((p) => p.endsWith("raw/keep.xml"))).toBe(true);
 
       const iosAsset = discoverAsset(join(assetsDir, "logo.png"), dir, "ios")!;
       const writtenIos = writeReleaseAssets([iosAsset], join(dir, "out-ios"), "ios");
@@ -64,15 +65,24 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
   });
 
   test("Platform.select constant folding in prod", () => {
-    const src = `const padding = Platform.select({ ios: 20, android: 10, default: 0 });`;
-    expect(foldPlatformSelect(src, "a.ts", "ios")).toBe(`const padding = (20);`);
-    expect(foldPlatformSelect(src, "a.ts", "android")).toBe(`const padding = (10);`);
+    const src = `import { Platform } from "react-native";\nconst padding = Platform.select({ ios: 20, android: 10, default: 0 });`;
+    expect(foldPlatformSelect(src, "a.ts", "ios")).toBe(
+      `import { Platform } from "react-native";\nconst padding = (20);`,
+    );
+    expect(foldPlatformSelect(src, "a.ts", "android")).toBe(
+      `import { Platform } from "react-native";\nconst padding = (10);`,
+    );
 
-    const nativeFallback = `const x = Platform.select({ native: "N", web: "W" });`;
-    expect(foldPlatformSelect(nativeFallback, "a.ts", "android")).toBe(`const x = ("N");`);
+    const nativeFallback = `import { Platform } from "react-native";\nconst x = Platform.select({ native: "N", web: "W" });`;
+    expect(foldPlatformSelect(nativeFallback, "a.ts", "android")).toBe(
+      `import { Platform } from "react-native";\nconst x = ("N");`,
+    );
 
-    const dynamicSpread = `const y = Platform.select({ ...extra, ios: 1 });`;
+    const dynamicSpread = `import { Platform } from "react-native";\nconst y = Platform.select({ ...extra, ios: 1 });`;
     expect(foldPlatformSelect(dynamicSpread, "a.ts", "ios")).toBeNull();
+
+    const unimported = `const z = Platform.select({ ios: 1, android: 2 });`;
+    expect(foldPlatformSelect(unimported, "a.ts", "ios")).toBeNull();
   });
 
   test("expo-router env rewrite and require.context virtualizer filter platforms cleanly", () => {

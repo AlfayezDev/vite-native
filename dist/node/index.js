@@ -1,25 +1,33 @@
 import {
+  exportNativeUpdate,
   withViteNative
-} from "./chunks/chunk-U4HQZXYH.js";
+} from "./chunks/chunk-KWAY2ERE.js";
 import {
   viteNative
-} from "./chunks/chunk-DBCS62TC.js";
+} from "./chunks/chunk-4KOOXF3R.js";
 import {
   startNativeDevServer
-} from "./chunks/chunk-KFJGN6EP.js";
+} from "./chunks/chunk-DOAO7LPS.js";
 import {
   buildNativeBundle,
   compileToHermesBytecode,
   findHermesc
-} from "./chunks/chunk-5NCWVOV2.js";
+} from "./chunks/chunk-THBWP7UW.js";
 import {
+  createAndroidKeepXml,
+  createExpoUpdatesEmbeddedManifest,
+  filterPlatformAssetScales,
   reactNativeAdapter
-} from "./chunks/chunk-G6V7WCQP.js";
+} from "./chunks/chunk-3ZLUYQ3J.js";
 import "./chunks/chunk-E73TPFPB.js";
 export {
   buildNativeBundle,
   compileToHermesBytecode,
+  createAndroidKeepXml,
+  createExpoUpdatesEmbeddedManifest,
   viteNative as default,
+  exportNativeUpdate,
+  filterPlatformAssetScales,
   findHermesc,
   reactNativeAdapter,
   startNativeDevServer,

@@ -46,6 +46,7 @@ import { viteNative, type ViteNativePluginOptions } from "vite-native/vite";
 | `onDeviceLog` | `(platform, level, args) => void` | console logger | Custom handler for device `console.*` log relay |
 | `target` | `"web" \| "native"` | `"web"` | When `"native"`, `vite build` builds a native Hermes bundle for `buildPlatform` |
 | `buildPlatform` | `"ios" \| "android"` | `"android"` | Target platform when `target: "native"` |
+| `alias` | `Record<string, string>` | `{}` | Native-only module aliases (merged over shared Vite `resolve.alias`, automatically stripping web-only `react-native-web` remaps) |
 | `bytecode` | `boolean` | `true` | Emit `.hbc` bytecode via `hermesc` when `target: "native"` |
 | `adapter` | `NativeFrameworkAdapter` | `reactNativeAdapter()` | Custom framework adapter |
 
@@ -72,6 +73,7 @@ plugins: [["vite-native", { enabled: true, packageName: "vite-native" }]]
 | `vite-native dev` (alias `start`) | Start `:8081` Vite 8 dev server for iOS, Android, Expo Go & Dev Client | `--port`, `-p`, `--entry-file`, `--reset-cache` |
 | `vite-native bundle` | Drop-in React Native Gradle (`BundleHermesCTask`) & Xcode (`react-native-xcode.sh`) bundle hook | `--platform`, `--dev`, `--entry-file`, `--bundle-output`, `--sourcemap-output`, `--assets-dest`, `--asset-catalog-dest`, `--minify`, `--bytecode`, `--keep-js`, `--reset-cache`, `--report` |
 | `vite-native build` | Standalone Hermes `.hbc` release build + `manifest.json` | `--platform android\|ios`, `--dev`, `--no-bytecode`, `--entry-file`, `--out-dir`, `--report`, `--keep-js`, `--reset-cache` |
+| `vite-native export` | Export Expo Updates / OTA-compatible bundles (`metadata.json`, `.hbc`, hashed `assets/`, optional `app.manifest`) | `--platform android\|ios\|all`, `--output-dir`, `--entry-file`, `--no-bytecode`, `--embedded-manifest`, `--reset-cache` |
 | `vite-native android` / `vite-native ios` | Start Vite dev server and launch `expo run:*` or `react-native run-*` | `--port`, `--entry-file`, `--reset-cache`, plus passthrough flags |
 | `vite-native init` | Wire `app.json`, `android/app/build.gradle`, and `ios/.xcode.env.local` | `--vite-config` |
 | `vite-native doctor` | Verify Vite 8, React Native, `hermesc`, entry resolution, native wiring & `metro.config.*` hints | — |

@@ -11,6 +11,7 @@ declare module "bun:test" {
     toBeTruthy(): void;
     toBeNull(): void;
     toEndWith(expected: string): void;
+    toMatch(pattern: RegExp | string): void;
     not: Matchers<T>;
   }
   export function expect<T>(actual: T): Matchers<T>;

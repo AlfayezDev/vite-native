@@ -15,8 +15,8 @@ import {
   isObjectPropertyNode,
   parseAstSync,
   readKeyName,
+  readStringLiteral,
   stripTypeScriptFast,
-  walkAst,
 } from "../core/oxc.ts";
 import { toTransformResult } from "../types/rolldown.ts";
 import { readExpoAppConfigSafe } from "./expo-router.ts";
@@ -77,9 +77,112 @@ function resolveReactCompilerConfig(
   };
 }
 
+const PLATFORM_MODULE_SOURCES = new Set([
+  "react-native",
+  "react-native/Libraries/Utilities/Platform",
+  "react-native/Libraries/Utilities/Platform.js",
+]);
+
+function collectPatternNames(pattern: AstNode | undefined, out: Set<string>): void {
+  if (!pattern) return;
+  if (pattern.type === "Identifier" && typeof pattern.name === "string") {
+    out.add(pattern.name);
+    return;
+  }
+  if (pattern.type === "AssignmentPattern") {
+    collectPatternNames(pattern.left as AstNode | undefined, out);
+  } else if (pattern.type === "RestElement") {
+    collectPatternNames(pattern.argument as AstNode | undefined, out);
+  } else if (pattern.type === "ArrayPattern" && Array.isArray(pattern.elements)) {
+    for (const el of pattern.elements as (AstNode | null)[]) {
+      if (el) collectPatternNames(el, out);
+    }
+  } else if (pattern.type === "ObjectPattern" && Array.isArray(pattern.properties)) {
+    for (const prop of pattern.properties as AstNode[]) {
+      if (prop.type === "RestElement") collectPatternNames(prop.argument as AstNode | undefined, out);
+      else collectPatternNames(prop.value as AstNode | undefined, out);
+    }
+  }
+}
+
+function collectRnPlatformBindings(program: AstNode): Set<string> {
+  const bindings = new Set<string>();
+  const body = Array.isArray(program.body) ? (program.body as AstNode[]) : [];
+  for (const stmt of body) {
+    if (stmt.type === "ImportDeclaration" && stmt.importKind !== "type") {
+      const src = readStringLiteral(stmt.source as AstNode | undefined);
+      if (!src || !PLATFORM_MODULE_SOURCES.has(src)) continue;
+      const specs = Array.isArray(stmt.specifiers) ? (stmt.specifiers as AstNode[]) : [];
+      for (const spec of specs) {
+        if (spec.importKind === "type") continue;
+        const local = spec.local as AstNode | undefined;
+        if (!local || typeof local.name !== "string") continue;
+        if (spec.type === "ImportDefaultSpecifier" && src !== "react-native") {
+          bindings.add(local.name);
+        } else if (spec.type === "ImportSpecifier") {
+          const imported = readKeyName(spec.imported as AstNode | undefined);
+          if (imported === "Platform") bindings.add(local.name);
+        }
+      }
+    } else if (stmt.type === "VariableDeclaration" && Array.isArray(stmt.declarations)) {
+      for (const decl of stmt.declarations as AstNode[]) {
+        const init = decl.init as AstNode | undefined;
+        const id = decl.id as AstNode | undefined;
+        if (!init || !id) continue;
+        // `const { Platform } = require("react-native")` or `const Platform = require("react-native/Libraries/Utilities/Platform")`
+        const call =
+          init.type === "CallExpression"
+            ? init
+            : init.type === "MemberExpression" &&
+                (init.object as AstNode | undefined)?.type === "CallExpression" &&
+                readKeyName(init.property as AstNode | undefined) === "Platform"
+              ? (init.object as AstNode)
+              : null;
+        if (!call) continue;
+        const callee = call.callee as AstNode | undefined;
+        const args = Array.isArray(call.arguments) ? (call.arguments as AstNode[]) : [];
+        if (!callee || callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) continue;
+        const src = readStringLiteral(args[0]);
+        if (!src || !PLATFORM_MODULE_SOURCES.has(src)) continue;
+
+        if (init.type === "MemberExpression" && id.type === "Identifier" && typeof id.name === "string") {
+          bindings.add(id.name);
+        } else if (src !== "react-native" && id.type === "Identifier" && typeof id.name === "string") {
+          bindings.add(id.name);
+        } else if (id.type === "ObjectPattern" && Array.isArray(id.properties)) {
+          for (const prop of id.properties as AstNode[]) {
+            if (!isObjectPropertyNode(prop) || prop.computed) continue;
+            if (readKeyName(prop.key as AstNode | undefined) !== "Platform") continue;
+            const val = prop.value as AstNode | undefined;
+            if (val?.type === "Identifier" && typeof val.name === "string") bindings.add(val.name);
+          }
+        }
+      }
+    }
+  }
+  return bindings;
+}
+
+function collectBlockDeclarations(stmts: readonly AstNode[]): Set<string> {
+  const names = new Set<string>();
+  for (const stmt of stmts) {
+    if (stmt.type === "VariableDeclaration" && Array.isArray(stmt.declarations)) {
+      for (const d of stmt.declarations as AstNode[]) collectPatternNames(d.id as AstNode | undefined, names);
+    } else if (
+      (stmt.type === "FunctionDeclaration" || stmt.type === "ClassDeclaration") &&
+      (stmt.id as AstNode | undefined)?.type === "Identifier"
+    ) {
+      const name = (stmt.id as AstNode).name;
+      if (typeof name === "string") names.add(name);
+    }
+  }
+  return names;
+}
+
 /**
- * Constant-folds static `Platform.select({ ios: A, android: B, native: C, default: D })` calls in production
- * so Rolldown tree-shakes dead platform branches cleanly.
+ * Scope-safe constant folding for React Native's `Platform.select({ ios, android, native, default })`
+ * and `Platform.OS` in production. Only folds verified imports of `Platform` from `react-native`
+ * (including aliases like `import { Platform as RNPlatform }`) and never touches shadowed local bindings.
  */
 export function foldPlatformSelect(
   code: string,
@@ -87,52 +190,142 @@ export function foldPlatformSelect(
   platform: NativePlatform,
   projectRoot?: string,
 ): string | null {
-  if (!code.includes("Platform.select")) return null;
+  if (!code.includes("react-native") || (!code.includes(".select") && !code.includes(".OS"))) return null;
   const parsed = parseAstSync(code, id, { sourceType: "unambiguous", allowReturnOutsideFunction: true, projectRoot });
   if (!parsed) return null;
 
+  const platformNames = collectRnPlatformBindings(parsed.program);
+  if (platformNames.size === 0) return null;
+
   const replacements: Array<{ start: number; end: number; text: string }> = [];
-  walkAst(parsed.program, (node) => {
-    if (node.type !== "CallExpression" || node.start == null || node.end == null) return;
-    const callee = node.callee as AstNode | undefined;
-    if (
-      !callee ||
-      callee.type !== "MemberExpression" ||
-      callee.computed ||
-      (callee.object as AstNode | undefined)?.type !== "Identifier" ||
-      (callee.object as AstNode).name !== "Platform" ||
-      (callee.property as AstNode | undefined)?.type !== "Identifier" ||
-      (callee.property as AstNode).name !== "select"
-    )
-      return;
 
-    const args = Array.isArray(node.arguments) ? (node.arguments as AstNode[]) : [];
-    if (args.length !== 1) return;
-    const obj = args[0];
-    if (!obj || obj.type !== "ObjectExpression" || !Array.isArray(obj.properties)) return;
+  const visit = (node: AstNode, shadowed: Set<string>, parent?: AstNode, parentKey?: string): void => {
+    if (!node || typeof node !== "object" || typeof node.type !== "string") return;
 
-    const props = obj.properties as AstNode[];
-    const byKey = new Map<string, AstNode>();
-    for (const prop of props) {
+    // 1. Fold `Platform.select({ ios, android, native, default })`
+    if (node.type === "CallExpression" && node.start != null && node.end != null) {
+      const callee = node.callee as AstNode | undefined;
       if (
-        !isObjectPropertyNode(prop) ||
-        prop.computed ||
-        prop.method ||
-        (prop.shorthand === undefined && prop.type === "SpreadElement")
+        callee?.type === "MemberExpression" &&
+        !callee.computed &&
+        (callee.object as AstNode | undefined)?.type === "Identifier" &&
+        typeof (callee.object as AstNode).name === "string" &&
+        platformNames.has((callee.object as AstNode).name as string) &&
+        !shadowed.has((callee.object as AstNode).name as string) &&
+        (callee.property as AstNode | undefined)?.type === "Identifier" &&
+        (callee.property as AstNode).name === "select"
       ) {
-        return; // Bail if spread, getter/setter, computed key, or method
+        const args = Array.isArray(node.arguments) ? (node.arguments as AstNode[]) : [];
+        const obj = args.length === 1 ? args[0] : undefined;
+        if (obj?.type === "ObjectExpression" && Array.isArray(obj.properties)) {
+          const byKey = new Map<string, AstNode>();
+          let canFold = true;
+          for (const prop of obj.properties as AstNode[]) {
+            if (
+              !isObjectPropertyNode(prop) ||
+              prop.computed ||
+              prop.method ||
+              (prop.shorthand === undefined && prop.type === "SpreadElement")
+            ) {
+              canFold = false;
+              break;
+            }
+            const key = readKeyName(prop.key as AstNode | undefined);
+            const value = prop.value as AstNode | undefined;
+            if (!key || !value || value.start == null || value.end == null) {
+              canFold = false;
+              break;
+            }
+            byKey.set(key, value);
+          }
+          if (canFold) {
+            const picked = byKey.get(platform) ?? byKey.get("native") ?? byKey.get("default");
+            const replacementText = picked ? `(${code.slice(picked.start!, picked.end!)})` : "undefined";
+            replacements.push({ start: node.start, end: node.end, text: replacementText });
+            return;
+          }
+        }
       }
-      const key = readKeyName(prop.key as AstNode | undefined);
-      const value = prop.value as AstNode | undefined;
-      if (!key || !value || value.start == null || value.end == null) return;
-      byKey.set(key, value);
     }
 
-    const picked = byKey.get(platform) ?? byKey.get("native") ?? byKey.get("default");
-    const replacementText = picked ? `(${code.slice(picked.start!, picked.end!)})` : "undefined";
-    replacements.push({ start: node.start, end: node.end, text: replacementText });
-    return false;
-  });
+    // 2. Fold read-only `Platform.OS` expressions (skip assignment targets like `Platform.OS = ...`)
+    if (
+      node.type === "MemberExpression" &&
+      !node.computed &&
+      node.start != null &&
+      node.end != null &&
+      !(parent?.type === "AssignmentExpression" && parentKey === "left") &&
+      !(parent?.type === "UpdateExpression" && parentKey === "argument")
+    ) {
+      const obj = node.object as AstNode | undefined;
+      const prop = node.property as AstNode | undefined;
+      if (
+        obj?.type === "Identifier" &&
+        typeof obj.name === "string" &&
+        platformNames.has(obj.name) &&
+        !shadowed.has(obj.name) &&
+        prop?.type === "Identifier" &&
+        prop.name === "OS"
+      ) {
+        replacements.push({ start: node.start, end: node.end, text: JSON.stringify(platform) });
+        return;
+      }
+    }
+
+    // Track lexical/function scope shadowing
+    let nextShadowed = shadowed;
+    const addShadowed = (names: Iterable<string>) => {
+      for (const n of names) {
+        if (platformNames.has(n)) {
+          if (nextShadowed === shadowed) nextShadowed = new Set(shadowed);
+          nextShadowed.add(n);
+        }
+      }
+    };
+
+    if (
+      node.type === "FunctionDeclaration" ||
+      node.type === "FunctionExpression" ||
+      node.type === "ArrowFunctionExpression"
+    ) {
+      const localNames = new Set<string>();
+      if ((node.id as AstNode | undefined)?.type === "Identifier" && typeof (node.id as AstNode).name === "string") {
+        localNames.add((node.id as AstNode).name as string);
+      }
+      if (Array.isArray(node.params)) {
+        for (const p of node.params as AstNode[]) collectPatternNames(p, localNames);
+      }
+      addShadowed(localNames);
+    } else if (node.type === "CatchClause") {
+      const localNames = new Set<string>();
+      collectPatternNames(node.param as AstNode | undefined, localNames);
+      addShadowed(localNames);
+    } else if (node.type === "BlockStatement" && Array.isArray(node.body)) {
+      addShadowed(collectBlockDeclarations(node.body as AstNode[]));
+    } else if (
+      (node.type === "ForStatement" || node.type === "ForInStatement" || node.type === "ForOfStatement") &&
+      ((node.init as AstNode | undefined)?.type === "VariableDeclaration" ||
+        (node.left as AstNode | undefined)?.type === "VariableDeclaration")
+    ) {
+      const decl = (node.init ?? node.left) as AstNode;
+      addShadowed(collectBlockDeclarations([decl]));
+    }
+
+    for (const [key, val] of Object.entries(node)) {
+      if (key === "start" || key === "end" || key === "loc" || key === "range") continue;
+      if (Array.isArray(val)) {
+        for (const item of val) {
+          if (item && typeof item === "object" && typeof (item as AstNode).type === "string") {
+            visit(item as AstNode, nextShadowed, node, key);
+          }
+        }
+      } else if (val && typeof val === "object" && typeof (val as AstNode).type === "string") {
+        visit(val as AstNode, nextShadowed, node, key);
+      }
+    }
+  };
+
+  visit(parsed.program, new Set<string>());
 
   if (replacements.length === 0) return null;
   replacements.sort((a, b) => b.start - a.start || b.end - a.end);
@@ -255,7 +448,7 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
       transform: {
         filter: {
           id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/] },
-          code: { include: /Platform\.select/ },
+          code: { include: /\.(?:select|OS)\b/ },
         },
         handler(rawCode, rawId) {
           const folded = foldPlatformSelect(rawCode, rawId.split("?")[0] ?? rawId, options.platform, options.root);

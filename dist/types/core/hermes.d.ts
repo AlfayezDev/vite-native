@@ -7,10 +7,17 @@ export type NativeBuildOptions = ViteNativeOptions & {
     bundleOutput?: string;
     sourcemapOutput?: string;
     assetsDest?: string;
+    /** iOS Xcode asset catalog directory (`--asset-catalog-dest`). */
+    assetCatalogDest?: string;
     bytecode?: boolean;
     minify?: boolean;
     keepJs?: boolean;
     report?: boolean;
+    /**
+     * Inject TC39 / Sentry `_sentryDebugIds` + source-map `debugId` UUID into release bundles.
+     * `"auto"` (default) enables it automatically in release builds when `@sentry/react-native` is installed.
+     */
+    debugId?: boolean | "auto" | string;
     plugins?: readonly Plugin[];
     alias?: Record<string, string>;
 };
@@ -21,6 +28,7 @@ export type NativeBuildResult = {
     assetsDir: string;
     manifestPath: string;
     reportPath?: string;
+    debugId?: string;
     jsBytes: number;
     hbcBytes: number;
     moduleCount: number;
@@ -47,6 +55,7 @@ export declare function compileToHermesBytecode(params: {
     hbcPath: string;
     hbcMapPath: string;
     optimize: boolean;
+    debugId?: string;
 }): {
     hermescMs: number;
     hbcBytes: number;

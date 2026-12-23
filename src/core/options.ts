@@ -144,11 +144,9 @@ export function buildNativeDefines(
     __DEV__: JSON.stringify(options.dev),
     "process.env.NODE_ENV": JSON.stringify(mode),
     "process.env.EXPO_OS": JSON.stringify(options.platform),
+    "import.meta.url": "globalThis.__ExpoImportMetaRegistry.url",
     global: "globalThis",
   };
-  if (!options.dev) {
-    define["Platform.OS"] = JSON.stringify(options.platform);
-  }
   for (const [key, value] of Object.entries(options.publicEnv)) {
     const serialized = JSON.stringify(value);
     define[`process.env.${key}`] = serialized;
@@ -173,6 +171,16 @@ export function patchCopyPropsForHermes(code: string, bundler: string): string {
     throw new Error(`vite-native: failed to patch ${bundler} __copyProps for Hermes block-scoping safety`);
   }
   return patched;
+}
+
+export function isWebOnlyNativeAlias(key: string, replacement: string): boolean {
+  const normTarget = replacement.replaceAll("\\", "/");
+  return (
+    (key === "react-native" || key.startsWith("react-native/")) &&
+    (normTarget === "react-native-web" ||
+      normTarget.startsWith("react-native-web/") ||
+      normTarget.includes("/react-native-web/"))
+  );
 }
 
 export async function loadUserViteNativeConfig(
@@ -200,13 +208,18 @@ export async function loadUserViteNativeConfig(
       const rawAlias = config.resolve?.alias;
       if (Array.isArray(rawAlias)) {
         for (const entry of rawAlias) {
-          if (entry && typeof entry.find === "string" && typeof entry.replacement === "string") {
+          if (
+            entry &&
+            typeof entry.find === "string" &&
+            typeof entry.replacement === "string" &&
+            !isWebOnlyNativeAlias(entry.find, entry.replacement)
+          ) {
             alias[entry.find] = entry.replacement;
           }
         }
       } else if (rawAlias && typeof rawAlias === "object") {
         for (const [k, v] of Object.entries(rawAlias)) {
-          if (typeof v === "string") alias[k] = v;
+          if (typeof v === "string" && !isWebOnlyNativeAlias(k, v)) alias[k] = v;
         }
       }
 
@@ -220,10 +233,15 @@ export async function loadUserViteNativeConfig(
       const extracted: Partial<SharedOptions> = {};
       const plugins = await flattenPlugins(config.plugins);
       for (const plugin of plugins) {
-        const opts = plugin._viteNativeOptions as Partial<SharedOptions> | undefined;
+        const opts = plugin._viteNativeOptions as
+          | (Partial<SharedOptions> & { alias?: Record<string, string> })
+          | undefined;
         if (opts && typeof opts === "object") {
           for (const key of SHARED_OPTION_KEYS) {
             if (opts[key] !== undefined) (extracted as Record<string, unknown>)[key] = opts[key];
+          }
+          if (opts.alias && typeof opts.alias === "object") {
+            Object.assign(alias, opts.alias);
           }
         }
       }

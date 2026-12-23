@@ -285,6 +285,7 @@ var global = globalThis;
 var process = globalThis.process || (globalThis.process = {});
 process.env = process.env || {};
 process.env.NODE_ENV = process.env.NODE_ENV || "${nodeEnv}";
+if (!globalThis.__ExpoImportMetaRegistry) globalThis.__ExpoImportMetaRegistry = { url: "" };
 (function () {
   var registry = Object.create(null);
   var cache = Object.create(null);
@@ -595,6 +596,26 @@ function isNodeModulePath(id: string): boolean {
   return id.includes("/node_modules/") || id.includes("\\node_modules\\");
 }
 
+const WEB_ONLY_PLUGIN_RE =
+  /^(?:vite:|builtin:|@vitejs\/plugin-react|vite-plugin-react|react-refresh|@tailwindcss\/vite)/;
+
+function isPluginActiveForNativeEnv(
+  plugin: { name: string; applyToEnvironment?: unknown },
+  env: DevEnvironment,
+): boolean {
+  if (WEB_ONLY_PLUGIN_RE.test(plugin.name)) return false;
+  if (typeof plugin.applyToEnvironment === "function") {
+    try {
+      const applied = (plugin.applyToEnvironment as (e: unknown) => unknown)(env);
+      if (applied === false) return false;
+    } catch {
+      /* treat throwing applyToEnvironment as inactive for this env */
+      return false;
+    }
+  }
+  return true;
+}
+
 export class NativeDevBundler {
   readonly options: ResolvedNativeOptions;
   readonly diskCache: DevModuleDiskCache;
@@ -607,6 +628,7 @@ export class NativeDevBundler {
   private bundleDirty = true;
   private inFlightBuild: Promise<DevBundleOutput> | null = null;
   private readonly define: Record<string, string>;
+  private readonly activePlugins: readonly (typeof this.env.config.plugins)[number][];
   private readonly hasCustomFileLoadPlugins: boolean;
   private patchSeq = 0;
 
@@ -624,17 +646,15 @@ export class NativeDevBundler {
       ...buildNativeDefines(options, extraDefine),
       "import.meta.hot": "module.hot",
     };
-    const customPlugins = env.config.plugins.filter(
-      (p) => !p.name.startsWith("vite:") && !p.name.startsWith("builtin:"),
-    );
-    this.hasCustomFileLoadPlugins = customPlugins.some(
+    this.activePlugins = env.config.plugins.filter((p) => isPluginActiveForNativeEnv(p, env));
+    this.hasCustomFileLoadPlugins = this.activePlugins.some(
       (p) => Boolean(p.load) && !BUILTIN_VIRTUAL_LOAD_PLUGINS.has(p.name),
     );
     this.diskCache = new DevModuleDiskCache({
       options,
       define: this.define,
       alias,
-      pluginNames: customPlugins.map((p) => p.name).sort(),
+      pluginNames: this.activePlugins.map((p) => p.name).sort(),
     });
   }
 
@@ -647,6 +667,32 @@ export class NativeDevBundler {
   }
 
   private async resolveDep(spec: string, importer: string, optional = false): Promise<string> {
+    // Resolve `react-native` & `react-native/*` through `vite-native`'s own resolver first so a shared
+    // web `resolve.alias: { "react-native": "react-native-web" }` in `vite.config.ts` never hijacks native.
+    if (spec === "react-native" || spec.startsWith("react-native/")) {
+      const nativeResolver = this.activePlugins.find(
+        (p) => p.name === "vite-native:resolve" || p.name === `vite-native:env-resolve:${this.options.platform}`,
+      );
+      const hook = nativeResolver?.resolveId;
+      if (hook) {
+        const handler = typeof hook === "function" ? hook : hook.handler;
+        const direct = await (handler as (s: string, i?: string) => unknown).call(
+          this.createHookContext(importer),
+          spec,
+          importer,
+        );
+        const directId =
+          typeof direct === "string"
+            ? direct
+            : direct &&
+                typeof direct === "object" &&
+                "id" in direct &&
+                typeof (direct as { id: unknown }).id === "string"
+              ? (direct as { id: string }).id
+              : null;
+        if (directId) return directId.split("?")[0] ?? directId;
+      }
+    }
     const resolved = await this.env.pluginContainer.resolveId(spec, importer);
     if (!resolved) {
       if (optional) return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
@@ -684,15 +730,31 @@ export class NativeDevBundler {
     return null;
   }
 
+  private createHookContext(currentId: string): Record<string, unknown> {
+    const pluginContainer = this.env.pluginContainer;
+    return {
+      environment: this.env,
+      meta: { rollupVersion: "4.0.0", watchMode: true },
+      resolve: (spec: string, importer?: string) => pluginContainer.resolveId(spec, importer ?? currentId),
+      addWatchFile: () => {},
+      warn: (msg: string | { message?: string }) => {
+        console.warn(`[vite-native:${this.options.platform}]`, typeof msg === "string" ? msg : (msg.message ?? msg));
+      },
+      error: (err: string | Error): never => {
+        throw typeof err === "string" ? new Error(err) : err;
+      },
+    };
+  }
+
   private async runPluginLoad(id: string): Promise<string | null> {
-    for (const plugin of this.env.config.plugins) {
-      if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
+    const ctx = this.createHookContext(id);
+    for (const plugin of this.activePlugins) {
       const hook = plugin.load;
       if (!hook) continue;
       const filter = typeof hook === "function" ? undefined : hook.filter;
       if (!this.matchesIdFilter(filter?.id, id)) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
-      const code = this.extractHookCode(await (handler as (id: string) => unknown).call({}, id));
+      const code = this.extractHookCode(await (handler as (id: string) => unknown).call(ctx, id));
       if (code !== null) return code;
     }
     if (id.startsWith("\0")) {
@@ -704,8 +766,8 @@ export class NativeDevBundler {
   private async runPluginTransform(rawCode: string, id: string): Promise<{ code: string; map: SourceMapInput | null }> {
     let code = rawCode;
     const maps: SourceMapInput[] = [];
-    for (const plugin of this.env.config.plugins) {
-      if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
+    const ctx = this.createHookContext(id);
+    for (const plugin of this.activePlugins) {
       const hook = plugin.transform;
       if (!hook) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
@@ -715,7 +777,7 @@ export class NativeDevBundler {
         const codeObj = filter.code as { include?: RegExp };
         if (codeObj.include && !codeObj.include.test(code)) continue;
       }
-      const out = await (handler as (code: string, id: string) => unknown).call({}, code, id);
+      const out = await (handler as (code: string, id: string) => unknown).call(ctx, code, id);
       if (typeof out === "string") {
         code = out;
       } else if (
@@ -972,6 +1034,15 @@ export class NativeDevBundler {
     return mod.map;
   }
 
+  private unrecordEdges(mod: CompiledDevModule): void {
+    for (const target of Object.values(mod.deps)) {
+      const set = this.importers.get(target);
+      if (!set) continue;
+      set.delete(mod.id);
+      if (set.size === 0) this.importers.delete(target);
+    }
+  }
+
   private recordEdges(mod: CompiledDevModule): void {
     for (const target of Object.values(mod.deps)) {
       let set = this.importers.get(target);
@@ -1130,7 +1201,9 @@ export class NativeDevBundler {
     this.bundleDirty = true;
     const patches: CompiledDevModule[] = [];
     for (const id of targets) {
+      const prev = this.modules.get(id);
       const fresh = await this.compileModule(id);
+      if (prev) this.unrecordEdges(prev);
       this.modules.set(id, fresh);
       this.recordEdges(fresh);
       patches.push(fresh);

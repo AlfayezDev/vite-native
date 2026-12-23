@@ -1,19 +1,20 @@
 #!/usr/bin/env node
 import {
   applyGradleViteBundler,
-  applyXcodeViteEnv
-} from "./chunks/chunk-U4HQZXYH.js";
+  applyXcodeViteEnv,
+  runExportCli
+} from "./chunks/chunk-KWAY2ERE.js";
 import {
   startNativeDevServer
-} from "./chunks/chunk-KFJGN6EP.js";
+} from "./chunks/chunk-DOAO7LPS.js";
 import {
   buildNativeBundle,
   findHermesc
-} from "./chunks/chunk-5NCWVOV2.js";
+} from "./chunks/chunk-THBWP7UW.js";
 import {
   resolveAppEntry,
   validatePort
-} from "./chunks/chunk-G6V7WCQP.js";
+} from "./chunks/chunk-3ZLUYQ3J.js";
 import {
   assertNativePlatform
 } from "./chunks/chunk-E73TPFPB.js";
@@ -76,6 +77,7 @@ async function runBundleCli(root2, args2) {
   const bytecode = readBoolFlag(args2, "--bytecode", bundleOutput?.endsWith(".hbc") ?? false);
   const sourcemapOutput = readFlagValue(args2, "--sourcemap-output");
   const assetsDest = readFlagValue(args2, "--assets-dest");
+  const assetCatalogDest = readFlagValue(args2, "--asset-catalog-dest");
   const resetCache = args2.includes("--reset-cache");
   const report = args2.includes("--report");
   const keepJs = args2.includes("--keep-js");
@@ -90,6 +92,7 @@ async function runBundleCli(root2, args2) {
     bundleOutput,
     sourcemapOutput,
     assetsDest,
+    assetCatalogDest,
     resetCache,
     report,
     keepJs,
@@ -302,6 +305,7 @@ if (command === "help" || command === "--help" || command === "-h") {
   dev        Start the Vite 8 native dev server (:8081) for iOS, Android, Expo Dev Client & Expo Go
   bundle     Drop-in React Native Gradle / Xcode bundle hook powered by Vite 8 / Rolldown
   build      Build a standalone Hermes bytecode bundle (--platform android|ios [--report] [--keep-js])
+  export     Export Expo Updates / OTA-compatible bundles (metadata.json, .hbc, hashed assets)
   android    Start Vite dev server and launch Android (expo run:android / react-native run-android)
   ios        Start Vite dev server and launch iOS (expo run:ios / react-native run-ios)
   init       Wire Vite native bundling into app.json, android/app/build.gradle, and ios/.xcode.env.local
@@ -310,6 +314,9 @@ if (command === "help" || command === "--help" || command === "-h") {
 }
 if (command === "bundle") {
   await exitAfterFlush(await runBundleCli(root, args));
+}
+if (command === "export") {
+  await exitAfterFlush(await runExportCli(root, args));
 }
 if (command === "init") {
   await exitAfterFlush(runInit(root, args));

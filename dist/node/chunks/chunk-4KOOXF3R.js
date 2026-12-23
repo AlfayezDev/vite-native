@@ -1,31 +1,35 @@
 import {
   attachNativeDevProtocol,
   createNativeEnvironmentSetup
-} from "./chunk-KFJGN6EP.js";
+} from "./chunk-DOAO7LPS.js";
 import {
   buildNativeBundle
-} from "./chunk-5NCWVOV2.js";
+} from "./chunk-THBWP7UW.js";
 import {
+  isWebOnlyNativeAlias,
   toTransformResult,
   validatePort
-} from "./chunk-G6V7WCQP.js";
+} from "./chunk-3ZLUYQ3J.js";
 
 // src/plugins/vite.ts
 import { createServer as createHttpServer } from "node:http";
 import { resolve } from "node:path";
 import remapping from "@jridgewell/remapping";
-function extractAlias(rawAlias) {
+function extractAlias(rawAlias, nativeOverrides) {
   const out = {};
   if (Array.isArray(rawAlias)) {
     for (const entry of rawAlias) {
       if (entry && typeof entry.find === "string" && typeof entry.replacement === "string") {
-        out[entry.find] = entry.replacement;
+        if (!isWebOnlyNativeAlias(entry.find, entry.replacement)) out[entry.find] = entry.replacement;
       }
     }
   } else if (rawAlias && typeof rawAlias === "object") {
     for (const [k, v] of Object.entries(rawAlias)) {
-      if (typeof v === "string") out[k] = v;
+      if (typeof v === "string" && !isWebOnlyNativeAlias(k, v)) out[k] = v;
     }
+  }
+  if (nativeOverrides) {
+    Object.assign(out, nativeOverrides);
   }
   return out;
 }
@@ -72,7 +76,7 @@ function viteNative(options = {}) {
       }),
       configResolved(config) {
         root = config.root;
-        userAlias = extractAlias(config.resolve?.alias);
+        userAlias = extractAlias(config.resolve?.alias, options.alias);
         userDefine = extractDefine(config.define);
       },
       resolveId(id) {
@@ -112,7 +116,7 @@ function viteNative(options = {}) {
     config(userConfig, env) {
       root = resolve(userConfig.root ?? process.cwd());
       configuredVitePort = userConfig.server?.port ?? 5173;
-      userAlias = extractAlias(userConfig.resolve?.alias);
+      userAlias = extractAlias(userConfig.resolve?.alias, options.alias);
       userDefine = extractDefine(userConfig.define);
       if (env.command !== "serve") return void 0;
       const created = ensureSetup();

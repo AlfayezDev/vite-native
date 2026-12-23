@@ -461,14 +461,21 @@ export function createNativeResolvePlugin(
       }
 
       // Under dev mode, replace Metro HMRClient with vite-native's device HMR client.
+      // Under production mode, stub Metro HMRClient to an empty module (matching Metro's `empty-module.js`).
       if (
-        hmrClientPath &&
-        (moduleName === "react-native/Libraries/Utilities/HMRClient" ||
-          moduleName === "react-native/Libraries/Utilities/HMRClient.js" ||
-          moduleName === "@expo/metro/metro-runtime/modules/HMRClient" ||
-          moduleName === "metro-runtime/src/modules/HMRClient")
+        moduleName === "react-native/Libraries/Utilities/HMRClient" ||
+        moduleName === "react-native/Libraries/Utilities/HMRClient.js" ||
+        moduleName === "@expo/metro/metro-runtime/modules/HMRClient" ||
+        moduleName === "metro-runtime/src/modules/HMRClient"
       ) {
-        return hmrClientPath;
+        if (hmrClientPath) return hmrClientPath;
+        if (
+          !options.dev &&
+          (moduleName === "@expo/metro/metro-runtime/modules/HMRClient" ||
+            moduleName === "metro-runtime/src/modules/HMRClient")
+        ) {
+          return VIRTUAL_EMPTY;
+        }
       }
 
       // `@react-native/js-polyfills/*` resolves from `react-native/package.json` so strict pnpm finds it.
@@ -483,8 +490,19 @@ export function createNativeResolvePlugin(
         return requireFromApp.resolve(moduleName);
       }
 
-      // Direct React Native deep paths (`react-native/Libraries/*`, `react-native/src/*`, `react-native/asset-registry`).
+      // Direct React Native root & deep paths (`react-native`, `react-native/Libraries/*`, `react-native/src/*`, `react-native/asset-registry`).
       if (reactNativeRoot) {
+        if (moduleName === "react-native" && !("react-native" in alias)) {
+          const hit = resolveWithPlatformExtensions(
+            join(reactNativeRoot, "index"),
+            options.platform,
+            undefined,
+            dirEntriesCache,
+            cachedRealOr,
+            extraExts,
+          );
+          if (hit) return hit;
+        }
         if (moduleName === "react-native/asset-registry") {
           const hit = resolveWithPlatformExtensions(
             join(reactNativeRoot, "src/asset-registry"),

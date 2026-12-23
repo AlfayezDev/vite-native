@@ -9,7 +9,7 @@ import {
   platformExtensions,
   resolveNativeOptions,
   writeReleaseAssets
-} from "./chunk-G6V7WCQP.js";
+} from "./chunk-3ZLUYQ3J.js";
 
 // src/core/hermes.ts
 import { spawnSync } from "node:child_process";
@@ -44,6 +44,27 @@ function findHermesc(projectRoot) {
   }
   return candidate;
 }
+var DEBUG_ID_PLACEHOLDER = "00000000-0000-4000-8000-000000000000";
+function hasSentryInstalled(projectRoot) {
+  try {
+    createRequire(join(resolve(projectRoot), "package.json")).resolve("@sentry/react-native/package.json");
+    return true;
+  } catch {
+    return false;
+  }
+}
+function deterministicDebugId(code) {
+  const hex = createHash("sha256").update(code).digest("hex");
+  const versionHex = `4${hex.slice(13, 16)}`;
+  const variantNibble = (Number.parseInt(hex.slice(16, 17), 16) & 3 | 8).toString(16);
+  const variantHex = `${variantNibble}${hex.slice(17, 20)}`;
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${versionHex}-${variantHex}-${hex.slice(20, 32)}`;
+}
+function attachDebugIdToMapJson(mapJson, debugId) {
+  const parsed = JSON.parse(mapJson);
+  parsed.debugId = debugId;
+  return JSON.stringify(parsed);
+}
 function compileToHermesBytecode(params) {
   const hermesc = findHermesc(params.projectRoot);
   const args = [
@@ -67,9 +88,16 @@ ${res.stderr || res.stdout}`);
       const hbcMap = JSON.parse(readFileSync(emittedMapPath, "utf8"));
       const jsMap = JSON.parse(params.jsMapJson);
       const composed = remapping([hbcMap, jsMap], () => null);
-      writeFileSync(params.hbcMapPath, JSON.stringify(composed));
-    } else if (emittedMapPath !== params.hbcMapPath) {
-      writeFileSync(params.hbcMapPath, readFileSync(emittedMapPath));
+      writeFileSync(
+        params.hbcMapPath,
+        params.debugId ? JSON.stringify({ ...composed, debugId: params.debugId }) : JSON.stringify(composed)
+      );
+    } else {
+      const raw = readFileSync(emittedMapPath, "utf8");
+      const out = params.debugId ? attachDebugIdToMapJson(raw, params.debugId) : raw;
+      if (emittedMapPath !== params.hbcMapPath || params.debugId) {
+        writeFileSync(params.hbcMapPath, out);
+      }
     }
   }
   return { hermescMs, hbcBytes: statSync(params.hbcPath).size };
@@ -169,14 +197,23 @@ async function buildNativeBundle(input) {
     }
   });
   const nodeEnv = options.dev ? "development" : "production";
-  const banner = [
+  const debugIdSetting = input.debugId ?? "auto";
+  const wantDebugId = typeof debugIdSetting === "string" && debugIdSetting !== "auto" ? true : debugIdSetting === true || debugIdSetting === "auto" && !options.dev && hasSentryInstalled(options.root);
+  const bannerParts = [
     `var __BUNDLE_START_TIME__ = globalThis.nativePerformanceNow ? globalThis.nativePerformanceNow() : Date.now();`,
     `var __DEV__ = ${options.dev ? "true" : "false"};`,
     `var global = globalThis;`,
     `var process = globalThis.process || (globalThis.process = {});`,
     `process.env = process.env || {};`,
-    `process.env.NODE_ENV = process.env.NODE_ENV || "${nodeEnv}";`
-  ].join(" ");
+    `process.env.NODE_ENV = process.env.NODE_ENV || "${nodeEnv}";`,
+    `if (!globalThis.__ExpoImportMetaRegistry) globalThis.__ExpoImportMetaRegistry = { url: "" };`
+  ];
+  if (wantDebugId) {
+    bannerParts.push(
+      `var _sentryDebugIds,_sentryDebugIdIdentifier;void 0===_sentryDebugIds&&(_sentryDebugIds={});try{var _vnStack=(new Error).stack;_vnStack&&(_sentryDebugIds[_vnStack]="${DEBUG_ID_PLACEHOLDER}",_sentryDebugIdIdentifier="sentry-dbid-${DEBUG_ID_PLACEHOLDER}")}catch(_e){}`
+    );
+  }
+  const banner = bannerParts.join(" ");
   const intro = `var require = typeof globalThis.require === "function" ? globalThis.require : function(id) { throw new Error("Cannot find module '" + id + "'"); };`;
   const { output } = await bundle.generate({
     format: "iife",
@@ -192,8 +229,17 @@ async function buildNativeBundle(input) {
   if (!chunk) {
     throw new Error("vite-native: Rolldown produced no output chunk");
   }
-  const jsBytes = Buffer.byteLength(chunk.code, "utf8");
-  const jsMapJson = chunk.map ? JSON.stringify(chunk.map) : void 0;
+  let debugId;
+  let finalJsCode = chunk.code;
+  if (wantDebugId) {
+    debugId = typeof debugIdSetting === "string" && debugIdSetting !== "auto" ? debugIdSetting : deterministicDebugId(chunk.code);
+    finalJsCode = `${chunk.code.replaceAll(DEBUG_ID_PLACEHOLDER, debugId)}
+//# debugId=${debugId}
+`;
+  }
+  const jsBytes = Buffer.byteLength(finalJsCode, "utf8");
+  const rawJsMapJson = chunk.map ? JSON.stringify(chunk.map) : void 0;
+  const jsMapJson = rawJsMapJson && debugId ? attachDebugIdToMapJson(rawJsMapJson, debugId) : rawJsMapJson;
   const modules = Object.entries(chunk.modules ?? {}).map(([id, mod]) => ({
     id: id.startsWith("\0") ? id : relative(options.root, id),
     renderedLength: mod.renderedLength
@@ -202,24 +248,27 @@ async function buildNativeBundle(input) {
   let hbcBytes = jsBytes;
   if (useBytecode) {
     const jsPath = `${bundlePath}.js`;
-    writeFileSync(jsPath, chunk.code, "utf8");
+    writeFileSync(jsPath, finalJsCode, "utf8");
     const compiled = compileToHermesBytecode({
       projectRoot: options.root,
       jsPath,
       jsMapJson,
       hbcPath: bundlePath,
       hbcMapPath: sourcemapPath,
-      optimize: !options.dev
+      optimize: !options.dev,
+      debugId
     });
     hermescMs = compiled.hermescMs;
     hbcBytes = compiled.hbcBytes;
     if (!input.keepJs && existsSync(jsPath)) rmSync(jsPath, { force: true });
   } else {
-    writeFileSync(bundlePath, chunk.code, "utf8");
+    writeFileSync(bundlePath, finalJsCode, "utf8");
     if (jsMapJson) writeFileSync(sourcemapPath, jsMapJson, "utf8");
   }
   const discoveredAssets = [...resolveCtx.assets.values()];
-  const writtenAssets = writeReleaseAssets(discoveredAssets, assetsDir, options.platform);
+  const writtenAssets = writeReleaseAssets(discoveredAssets, assetsDir, options.platform, {
+    assetCatalogDest: input.assetCatalogDest
+  });
   const bundleHash = createHash("sha256").update(readFileSync(bundlePath)).digest("hex");
   const manifestPath = join(outDir, "manifest.json");
   const manifest = {
@@ -275,6 +324,7 @@ async function buildNativeBundle(input) {
     assetsDir,
     manifestPath,
     reportPath,
+    ...debugId ? { debugId } : {},
     jsBytes,
     hbcBytes,
     moduleCount: modules.length,

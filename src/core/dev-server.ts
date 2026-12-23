@@ -190,6 +190,13 @@ export function createNativeEnvironmentSetup(
   const plugins: Plugin[] = [];
   const environments: Record<string, EnvironmentOptions> = {};
 
+  let rnPackageEntry: string | undefined;
+  try {
+    rnPackageEntry = createRequire(join(root, "package.json")).resolve("react-native");
+  } catch {
+    /* react-native not installed directly */
+  }
+
   for (const platform of platforms) {
     const resolved = resolveNativeOptions({ ...input, root, platform, dev: true });
     optsByPlatform.set(platform, resolved);
@@ -206,13 +213,22 @@ export function createNativeEnvironmentSetup(
         },
       });
     }
+    const envAliases: Array<{ find: string | RegExp; replacement: string }> = [];
+    if (rnPackageEntry && !("react-native" in userConfig.alias)) {
+      envAliases.push({ find: /^react-native$/, replacement: rnPackageEntry });
+    }
+    if (hasUserAlias) {
+      for (const [find, replacement] of Object.entries(userConfig.alias)) {
+        envAliases.push({ find, replacement });
+      }
+    }
     environments[platform] = {
       consumer: "server",
       resolve: {
         extensions: [...platformExtensions(platform, extraExts)],
         mainFields: ["react-native", "browser", "module", "main"],
         conditions: ["react-native", "import", "module", "default"],
-        ...(hasUserAlias ? { alias: userConfig.alias } : {}),
+        ...(envAliases.length > 0 ? { alias: envAliases } : {}),
       },
     };
   }

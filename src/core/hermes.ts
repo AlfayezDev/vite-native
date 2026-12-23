@@ -25,10 +25,17 @@ export type NativeBuildOptions = ViteNativeOptions & {
   bundleOutput?: string;
   sourcemapOutput?: string;
   assetsDest?: string;
+  /** iOS Xcode asset catalog directory (`--asset-catalog-dest`). */
+  assetCatalogDest?: string;
   bytecode?: boolean;
   minify?: boolean;
   keepJs?: boolean;
   report?: boolean;
+  /**
+   * Inject TC39 / Sentry `_sentryDebugIds` + source-map `debugId` UUID into release bundles.
+   * `"auto"` (default) enables it automatically in release builds when `@sentry/react-native` is installed.
+   */
+  debugId?: boolean | "auto" | string;
   plugins?: readonly Plugin[];
   alias?: Record<string, string>;
 };
@@ -40,6 +47,7 @@ export type NativeBuildResult = {
   assetsDir: string;
   manifestPath: string;
   reportPath?: string;
+  debugId?: string;
   jsBytes: number;
   hbcBytes: number;
   moduleCount: number;
@@ -85,6 +93,31 @@ export function findHermesc(projectRoot: string): string {
   return candidate;
 }
 
+const DEBUG_ID_PLACEHOLDER = "00000000-0000-4000-8000-000000000000";
+
+function hasSentryInstalled(projectRoot: string): boolean {
+  try {
+    createRequire(join(resolve(projectRoot), "package.json")).resolve("@sentry/react-native/package.json");
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function deterministicDebugId(code: string): string {
+  const hex = createHash("sha256").update(code).digest("hex");
+  const versionHex = `4${hex.slice(13, 16)}`;
+  const variantNibble = ((Number.parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16);
+  const variantHex = `${variantNibble}${hex.slice(17, 20)}`;
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${versionHex}-${variantHex}-${hex.slice(20, 32)}`;
+}
+
+function attachDebugIdToMapJson(mapJson: string, debugId: string): string {
+  const parsed = JSON.parse(mapJson) as Record<string, unknown>;
+  parsed.debugId = debugId;
+  return JSON.stringify(parsed);
+}
+
 export function compileToHermesBytecode(params: {
   projectRoot: string;
   jsPath: string;
@@ -92,6 +125,7 @@ export function compileToHermesBytecode(params: {
   hbcPath: string;
   hbcMapPath: string;
   optimize: boolean;
+  debugId?: string;
 }): { hermescMs: number; hbcBytes: number } {
   const hermesc = findHermesc(params.projectRoot);
   const args = [
@@ -114,9 +148,16 @@ export function compileToHermesBytecode(params: {
       const hbcMap = JSON.parse(readFileSync(emittedMapPath, "utf8")) as SourceMapInput;
       const jsMap = JSON.parse(params.jsMapJson) as SourceMapInput;
       const composed = remapping([hbcMap, jsMap], () => null);
-      writeFileSync(params.hbcMapPath, JSON.stringify(composed));
-    } else if (emittedMapPath !== params.hbcMapPath) {
-      writeFileSync(params.hbcMapPath, readFileSync(emittedMapPath));
+      writeFileSync(
+        params.hbcMapPath,
+        params.debugId ? JSON.stringify({ ...composed, debugId: params.debugId }) : JSON.stringify(composed),
+      );
+    } else {
+      const raw = readFileSync(emittedMapPath, "utf8");
+      const out = params.debugId ? attachDebugIdToMapJson(raw, params.debugId) : raw;
+      if (emittedMapPath !== params.hbcMapPath || params.debugId) {
+        writeFileSync(params.hbcMapPath, out);
+      }
     }
   }
   return { hermescMs, hbcBytes: statSync(params.hbcPath).size };
@@ -235,14 +276,27 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   });
 
   const nodeEnv = options.dev ? "development" : "production";
-  const banner = [
+  const debugIdSetting = input.debugId ?? "auto";
+  const wantDebugId =
+    typeof debugIdSetting === "string" && debugIdSetting !== "auto"
+      ? true
+      : debugIdSetting === true || (debugIdSetting === "auto" && !options.dev && hasSentryInstalled(options.root));
+
+  const bannerParts = [
     `var __BUNDLE_START_TIME__ = globalThis.nativePerformanceNow ? globalThis.nativePerformanceNow() : Date.now();`,
     `var __DEV__ = ${options.dev ? "true" : "false"};`,
     `var global = globalThis;`,
     `var process = globalThis.process || (globalThis.process = {});`,
     `process.env = process.env || {};`,
     `process.env.NODE_ENV = process.env.NODE_ENV || "${nodeEnv}";`,
-  ].join(" ");
+    `if (!globalThis.__ExpoImportMetaRegistry) globalThis.__ExpoImportMetaRegistry = { url: "" };`,
+  ];
+  if (wantDebugId) {
+    bannerParts.push(
+      `var _sentryDebugIds,_sentryDebugIdIdentifier;void 0===_sentryDebugIds&&(_sentryDebugIds={});try{var _vnStack=(new Error).stack;_vnStack&&(_sentryDebugIds[_vnStack]="${DEBUG_ID_PLACEHOLDER}",_sentryDebugIdIdentifier="sentry-dbid-${DEBUG_ID_PLACEHOLDER}")}catch(_e){}`,
+    );
+  }
+  const banner = bannerParts.join(" ");
   // UMD/CJS wrappers (e.g. `moment/locale/*`) guard their CJS branch with `typeof require === "function"`.
   // Rolldown rewrites static `require(...)` calls inside `__commonJSMin`, so bind a module-scoped fallback
   // `require` inside the IIFE without polluting `globalThis.require`.
@@ -264,8 +318,19 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
     throw new Error("vite-native: Rolldown produced no output chunk");
   }
 
-  const jsBytes = Buffer.byteLength(chunk.code, "utf8");
-  const jsMapJson = chunk.map ? JSON.stringify(chunk.map) : undefined;
+  let debugId: string | undefined;
+  let finalJsCode = chunk.code;
+  if (wantDebugId) {
+    debugId =
+      typeof debugIdSetting === "string" && debugIdSetting !== "auto"
+        ? debugIdSetting
+        : deterministicDebugId(chunk.code);
+    finalJsCode = `${chunk.code.replaceAll(DEBUG_ID_PLACEHOLDER, debugId)}\n//# debugId=${debugId}\n`;
+  }
+
+  const jsBytes = Buffer.byteLength(finalJsCode, "utf8");
+  const rawJsMapJson = chunk.map ? JSON.stringify(chunk.map) : undefined;
+  const jsMapJson = rawJsMapJson && debugId ? attachDebugIdToMapJson(rawJsMapJson, debugId) : rawJsMapJson;
   const modules = Object.entries(chunk.modules ?? {})
     .map(([id, mod]) => ({
       id: id.startsWith("\0") ? id : relative(options.root, id),
@@ -277,7 +342,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   let hbcBytes = jsBytes;
   if (useBytecode) {
     const jsPath = `${bundlePath}.js`;
-    writeFileSync(jsPath, chunk.code, "utf8");
+    writeFileSync(jsPath, finalJsCode, "utf8");
     const compiled = compileToHermesBytecode({
       projectRoot: options.root,
       jsPath,
@@ -285,17 +350,20 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
       hbcPath: bundlePath,
       hbcMapPath: sourcemapPath,
       optimize: !options.dev,
+      debugId,
     });
     hermescMs = compiled.hermescMs;
     hbcBytes = compiled.hbcBytes;
     if (!input.keepJs && existsSync(jsPath)) rmSync(jsPath, { force: true });
   } else {
-    writeFileSync(bundlePath, chunk.code, "utf8");
+    writeFileSync(bundlePath, finalJsCode, "utf8");
     if (jsMapJson) writeFileSync(sourcemapPath, jsMapJson, "utf8");
   }
 
   const discoveredAssets = [...resolveCtx.assets.values()];
-  const writtenAssets = writeReleaseAssets(discoveredAssets, assetsDir, options.platform);
+  const writtenAssets = writeReleaseAssets(discoveredAssets, assetsDir, options.platform, {
+    assetCatalogDest: input.assetCatalogDest,
+  });
 
   const bundleHash = createHash("sha256").update(readFileSync(bundlePath)).digest("hex");
   const manifestPath = join(outDir, "manifest.json");
@@ -352,6 +420,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
     assetsDir,
     manifestPath,
     reportPath,
+    ...(debugId ? { debugId } : {}),
     jsBytes,
     hbcBytes,
     moduleCount: modules.length,

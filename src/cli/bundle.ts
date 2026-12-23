@@ -57,6 +57,7 @@ export async function runBundleCli(root: string, args: readonly string[]): Promi
   const bytecode = readBoolFlag(args, "--bytecode", bundleOutput?.endsWith(".hbc") ?? false);
   const sourcemapOutput = readFlagValue(args, "--sourcemap-output");
   const assetsDest = readFlagValue(args, "--assets-dest");
+  const assetCatalogDest = readFlagValue(args, "--asset-catalog-dest");
   const resetCache = args.includes("--reset-cache");
   const report = args.includes("--report");
   const keepJs = args.includes("--keep-js");
@@ -73,6 +74,7 @@ export async function runBundleCli(root: string, args: readonly string[]): Promi
     bundleOutput,
     sourcemapOutput,
     assetsDest,
+    assetCatalogDest,
     resetCache,
     report,
     keepJs,

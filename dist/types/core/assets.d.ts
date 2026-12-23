@@ -20,4 +20,32 @@ export declare function readImageDimensions(buffer: Buffer, ext: string): {
 export declare function discoverAsset(requestedPath: string, projectRoot: string, platform: NativePlatform): DiscoveredAsset | undefined;
 export declare function assetModuleSource(asset: DiscoveredAsset): string;
 export declare function androidResourceIdentifier(asset: DiscoveredAsset): string;
-export declare function writeReleaseAssets(assets: Iterable<DiscoveredAsset>, destDir: string, platform: NativePlatform): string[];
+export declare function filterPlatformAssetScales(platform: NativePlatform, scales: readonly number[]): number[];
+export declare function createAndroidKeepXml(assets: Iterable<DiscoveredAsset>): string;
+export type WriteReleaseAssetsOptions = {
+    /** iOS Xcode asset catalog directory (`--asset-catalog-dest`); writes `RNAssets.xcassets/*.imageset`. */
+    assetCatalogDest?: string;
+};
+export declare function writeReleaseAssets(assets: Iterable<DiscoveredAsset>, destDir: string, platform: NativePlatform, options?: WriteReleaseAssetsOptions): string[];
+export type ExpoUpdatesEmbeddedAsset = {
+    name: string;
+    type: string;
+    scale: number;
+    packagerHash: string;
+    subdirectory: string;
+    scales?: number[];
+    resourcesFilename?: string;
+    resourcesFolder?: "drawable" | "raw";
+    nsBundleDir?: string;
+    nsBundleFilename?: string;
+};
+export type ExpoUpdatesEmbeddedManifest = {
+    id: string;
+    commitTime: number;
+    assets: ExpoUpdatesEmbeddedAsset[];
+};
+/**
+ * Generates an `expo-updates`-compatible embedded `app.manifest` directly from discovered assets
+ * (matches `expo-updates/utils/src/createManifestForBuildAsync.ts` without booting Metro).
+ */
+export declare function createExpoUpdatesEmbeddedManifest(assets: Iterable<DiscoveredAsset>, platform: NativePlatform): ExpoUpdatesEmbeddedManifest;

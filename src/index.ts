@@ -1,3 +1,9 @@
+export {
+  type ExpoExportMetadata,
+  type ExportNativeOptions,
+  type ExportNativeResult,
+  exportNativeUpdate,
+} from "./cli/export.ts";
 export type {
   BabelEscapeHatch,
   BabelPluginSpec,
@@ -9,6 +15,13 @@ export type {
   WatchInvalidationContext,
   WorkletsOption,
 } from "./core/adapter.ts";
+export {
+  createAndroidKeepXml,
+  createExpoUpdatesEmbeddedManifest,
+  type ExpoUpdatesEmbeddedAsset,
+  type ExpoUpdatesEmbeddedManifest,
+  filterPlatformAssetScales,
+} from "./core/assets.ts";
 export { type NativeDevServerHandle, type NativeDevServerOptions, startNativeDevServer } from "./core/dev-server.ts";
 export {
   buildNativeBundle,

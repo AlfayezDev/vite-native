@@ -17,6 +17,7 @@ export declare function mergeUserViteConfig<T extends Partial<SharedOptions>>(in
 export declare function buildNativeDefines(options: Pick<ResolvedNativeOptions, "dev" | "platform" | "publicEnv">, extraDefine?: Readonly<Record<string, string>>): Record<string, string>;
 /** Patches esbuild/Rolldown's `__copyProps` helper for Hermes single-slot `for (let ...)` safety. */
 export declare function patchCopyPropsForHermes(code: string, bundler: string): string;
+export declare function isWebOnlyNativeAlias(key: string, replacement: string): boolean;
 export declare function loadUserViteNativeConfig(root: string, command: "serve" | "build"): Promise<UserViteNativeConfig>;
 export declare function resolveNativeOptions(options: ViteNativeOptions): ResolvedNativeOptions;
 export {};

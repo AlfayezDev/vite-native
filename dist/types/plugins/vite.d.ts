@@ -21,6 +21,8 @@ export type ViteNativePluginOptions = Omit<ViteNativeOptions, "platform" | "dev"
     target?: "web" | "native";
     /** Target platform for `vite build` when `target === "native"` (default `"android"`). */
     buildPlatform?: NativePlatform;
+    /** Additional native-only module aliases (merged over shared Vite `resolve.alias`, excluding web-only `react-native-web` remaps). */
+    alias?: Record<string, string>;
     /** Compile `vite build` native output to `.hbc` bytecode (default `true`). */
     bytecode?: boolean;
 };

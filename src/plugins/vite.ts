@@ -10,6 +10,7 @@ import {
   type PlatformBundleSetup,
 } from "../core/dev-server.ts";
 import { buildNativeBundle } from "../core/hermes.ts";
+import { isWebOnlyNativeAlias } from "../core/options.ts";
 import { validatePort } from "../types/config.ts";
 import { toTransformResult } from "../types/rolldown.ts";
 
@@ -45,22 +46,27 @@ export type ViteNativePluginOptions = Omit<ViteNativeOptions, "platform" | "dev"
   target?: "web" | "native";
   /** Target platform for `vite build` when `target === "native"` (default `"android"`). */
   buildPlatform?: NativePlatform;
+  /** Additional native-only module aliases (merged over shared Vite `resolve.alias`, excluding web-only `react-native-web` remaps). */
+  alias?: Record<string, string>;
   /** Compile `vite build` native output to `.hbc` bytecode (default `true`). */
   bytecode?: boolean;
 };
 
-function extractAlias(rawAlias: unknown): Record<string, string> {
+function extractAlias(rawAlias: unknown, nativeOverrides?: Readonly<Record<string, string>>): Record<string, string> {
   const out: Record<string, string> = {};
   if (Array.isArray(rawAlias)) {
     for (const entry of rawAlias) {
       if (entry && typeof entry.find === "string" && typeof entry.replacement === "string") {
-        out[entry.find] = entry.replacement;
+        if (!isWebOnlyNativeAlias(entry.find, entry.replacement)) out[entry.find] = entry.replacement;
       }
     }
   } else if (rawAlias && typeof rawAlias === "object") {
     for (const [k, v] of Object.entries(rawAlias as Record<string, unknown>)) {
-      if (typeof v === "string") out[k] = v;
+      if (typeof v === "string" && !isWebOnlyNativeAlias(k, v)) out[k] = v;
     }
+  }
+  if (nativeOverrides) {
+    Object.assign(out, nativeOverrides);
   }
   return out;
 }
@@ -111,7 +117,7 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
       }),
       configResolved(config: ResolvedConfig) {
         root = config.root;
-        userAlias = extractAlias(config.resolve?.alias);
+        userAlias = extractAlias(config.resolve?.alias, options.alias);
         userDefine = extractDefine(config.define);
       },
       resolveId(id) {
@@ -154,7 +160,7 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
     config(userConfig: UserConfig, env) {
       root = resolve(userConfig.root ?? process.cwd());
       configuredVitePort = userConfig.server?.port ?? 5173;
-      userAlias = extractAlias(userConfig.resolve?.alias);
+      userAlias = extractAlias(userConfig.resolve?.alias, options.alias);
       userDefine = extractDefine(userConfig.define);
 
       if (env.command !== "serve") return undefined;

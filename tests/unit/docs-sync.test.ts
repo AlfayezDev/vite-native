@@ -19,7 +19,7 @@ describe("Unit: Documentation & Benchmark Sync Checks", () => {
   test("every CLI subcommand documented in docs/reference.md is handled by src/cli/index.ts", () => {
     const cliSource = readFileSync(join(repoRoot, "src/cli/index.ts"), "utf8");
     const referenceDoc = readFileSync(join(repoRoot, "docs/reference.md"), "utf8");
-    for (const cmd of ["dev", "bundle", "build", "android", "ios", "init", "doctor"]) {
+    for (const cmd of ["dev", "bundle", "build", "export", "android", "ios", "init", "doctor"]) {
       expect(referenceDoc).toContain(`vite-native ${cmd}`);
       expect(cliSource).toContain(`"${cmd}"`);
     }

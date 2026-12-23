@@ -7,6 +7,7 @@ import { validatePort } from "../types/config.ts";
 import { assertNativePlatform } from "../types/protocol.ts";
 import { runBundleCli } from "./bundle.ts";
 import { hasInstalledPackage, runDoctor } from "./doctor.ts";
+import { runExportCli } from "./export.ts";
 import { runInit } from "./init.ts";
 
 const [command = "dev", ...args] = process.argv.slice(2);
@@ -50,6 +51,7 @@ if (command === "help" || command === "--help" || command === "-h") {
   dev        Start the Vite 8 native dev server (:8081) for iOS, Android, Expo Dev Client & Expo Go
   bundle     Drop-in React Native Gradle / Xcode bundle hook powered by Vite 8 / Rolldown
   build      Build a standalone Hermes bytecode bundle (--platform android|ios [--report] [--keep-js])
+  export     Export Expo Updates / OTA-compatible bundles (metadata.json, .hbc, hashed assets)
   android    Start Vite dev server and launch Android (expo run:android / react-native run-android)
   ios        Start Vite dev server and launch iOS (expo run:ios / react-native run-ios)
   init       Wire Vite native bundling into app.json, android/app/build.gradle, and ios/.xcode.env.local
@@ -59,6 +61,10 @@ if (command === "help" || command === "--help" || command === "-h") {
 
 if (command === "bundle") {
   await exitAfterFlush(await runBundleCli(root, args));
+}
+
+if (command === "export") {
+  await exitAfterFlush(await runExportCli(root, args));
 }
 
 if (command === "init") {

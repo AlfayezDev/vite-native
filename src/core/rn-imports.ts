@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 import { type AstNode, isObjectPropertyNode, parseAstSync, readKeyName, readStringLiteral, walkAst } from "./oxc.ts";
 
 export type RnSymbolTarget = {
@@ -122,7 +125,38 @@ function cjsRequireExpr(target: RnSymbolTarget): string {
   return `${req}.${target.exportKind}`;
 }
 
-function rewriteImportDecl(stmt: AstNode): Replacement | null {
+const validatedSymbolsByRoot = new Map<string, Readonly<Record<string, RnSymbolTarget>>>();
+
+function subpathExistsInRn(rnRoot: string, spec: string): boolean {
+  const rel = spec.replace(/^react-native\//, "");
+  const base = join(rnRoot, rel);
+  for (const suffix of [".js", ".android.js", ".ios.js", ".native.js", ".ts", ".tsx", "/index.js"]) {
+    if (existsSync(`${base}${suffix}`)) return true;
+  }
+  return existsSync(base);
+}
+
+function getValidatedSymbolMap(projectRoot?: string): Readonly<Record<string, RnSymbolTarget>> {
+  if (!projectRoot) return RN_SYMBOL_IMPORTS;
+  const key = resolve(projectRoot);
+  const cached = validatedSymbolsByRoot.get(key);
+  if (cached) return cached;
+  let rnRoot: string | undefined;
+  try {
+    rnRoot = dirname(createRequire(join(key, "package.json")).resolve("react-native/package.json"));
+  } catch {
+    validatedSymbolsByRoot.set(key, RN_SYMBOL_IMPORTS);
+    return RN_SYMBOL_IMPORTS;
+  }
+  const filtered: Record<string, RnSymbolTarget> = {};
+  for (const [symbol, target] of Object.entries(RN_SYMBOL_IMPORTS)) {
+    if (subpathExistsInRn(rnRoot, target.path)) filtered[symbol] = target;
+  }
+  validatedSymbolsByRoot.set(key, filtered);
+  return filtered;
+}
+
+function rewriteImportDecl(stmt: AstNode, symbols: Readonly<Record<string, RnSymbolTarget>>): Replacement | null {
   const source = readStringLiteral(stmt.source as AstNode | undefined);
   const specifiers = Array.isArray(stmt.specifiers) ? (stmt.specifiers as AstNode[]) : [];
   if (source !== "react-native" || stmt.importKind === "type" || specifiers.length === 0) return null;
@@ -134,7 +168,7 @@ function rewriteImportDecl(stmt: AstNode): Replacement | null {
     const importedName = readKeyName(spec.imported as AstNode | undefined);
     const local = spec.local as AstNode | undefined;
     if (!importedName || !local || typeof local.name !== "string") return null;
-    const target = RN_SYMBOL_IMPORTS[importedName];
+    const target = symbols[importedName];
     if (!target) return null;
     lines.push(esmImportLine(local.name, target));
   }
@@ -142,7 +176,7 @@ function rewriteImportDecl(stmt: AstNode): Replacement | null {
   return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
 }
 
-function rewriteExportDecl(stmt: AstNode): Replacement | null {
+function rewriteExportDecl(stmt: AstNode, symbols: Readonly<Record<string, RnSymbolTarget>>): Replacement | null {
   const source = readStringLiteral(stmt.source as AstNode | undefined);
   const specifiers = Array.isArray(stmt.specifiers) ? (stmt.specifiers as AstNode[]) : [];
   if (source !== "react-native" || stmt.exportKind === "type" || specifiers.length === 0) return null;
@@ -154,7 +188,7 @@ function rewriteExportDecl(stmt: AstNode): Replacement | null {
     const importedName = readKeyName(spec.local as AstNode | undefined);
     const exportedName = readKeyName(spec.exported as AstNode | undefined);
     if (!importedName || !exportedName) return null;
-    const target = RN_SYMBOL_IMPORTS[importedName];
+    const target = symbols[importedName];
     if (!target) return null;
     lines.push(esmReexportLine(exportedName, target));
   }
@@ -162,7 +196,7 @@ function rewriteExportDecl(stmt: AstNode): Replacement | null {
   return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
 }
 
-function rewriteCjsDestructure(stmt: AstNode): Replacement | null {
+function rewriteCjsDestructure(stmt: AstNode, symbols: Readonly<Record<string, RnSymbolTarget>>): Replacement | null {
   const declarations = Array.isArray(stmt.declarations) ? (stmt.declarations as AstNode[]) : [];
   if (declarations.length !== 1 || stmt.start == null || stmt.end == null) return null;
   const decl = declarations[0];
@@ -183,14 +217,14 @@ function rewriteCjsDestructure(stmt: AstNode): Replacement | null {
     const keyName = readKeyName(prop.key as AstNode | undefined);
     const value = prop.value as AstNode | undefined;
     if (!keyName || !value || value.type !== "Identifier" || typeof value.name !== "string") return null;
-    const target = RN_SYMBOL_IMPORTS[keyName];
+    const target = symbols[keyName];
     if (!target) return null;
     lines.push(`${String(stmt.kind)} ${value.name} = ${cjsRequireExpr(target)};`);
   }
   return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
 }
 
-function rewriteMemberRequire(expr: AstNode): Replacement | null {
+function rewriteMemberRequire(expr: AstNode, symbols: Readonly<Record<string, RnSymbolTarget>>): Replacement | null {
   const property = expr.property as AstNode | undefined;
   const object = expr.object as AstNode | undefined;
   if (expr.computed || !property || property.type !== "Identifier" || typeof property.name !== "string") return null;
@@ -199,7 +233,7 @@ function rewriteMemberRequire(expr: AstNode): Replacement | null {
   const args = Array.isArray(object.arguments) ? (object.arguments as AstNode[]) : [];
   if (!callee || callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) return null;
   if (readStringLiteral(args[0]) !== "react-native") return null;
-  const target = RN_SYMBOL_IMPORTS[property.name];
+  const target = symbols[property.name];
   if (!target) return null;
   return { start: expr.start, end: expr.end, text: cjsRequireExpr(target) };
 }
@@ -213,19 +247,20 @@ export function rewriteReactNativeImports(code: string, id: string, projectRoot?
   });
   if (!parsed) return null;
 
+  const symbols = getValidatedSymbolMap(projectRoot);
   const replacements: Replacement[] = [];
   walkAst(parsed.program, (node) => {
     if (node.type === "ImportDeclaration") {
-      const rep = rewriteImportDecl(node);
+      const rep = rewriteImportDecl(node, symbols);
       if (rep) replacements.push(rep);
     } else if (node.type === "ExportNamedDeclaration") {
-      const rep = rewriteExportDecl(node);
+      const rep = rewriteExportDecl(node, symbols);
       if (rep) replacements.push(rep);
     } else if (node.type === "VariableDeclaration") {
-      const rep = rewriteCjsDestructure(node);
+      const rep = rewriteCjsDestructure(node, symbols);
       if (rep) replacements.push(rep);
     } else if (node.type === "MemberExpression") {
-      const rep = rewriteMemberRequire(node);
+      const rep = rewriteMemberRequire(node, symbols);
       if (rep) replacements.push(rep);
     }
   });

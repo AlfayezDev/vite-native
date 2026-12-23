@@ -17,7 +17,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-G6V7WCQP.js";
+} from "./chunk-3ZLUYQ3J.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -594,6 +594,7 @@ var global = globalThis;
 var process = globalThis.process || (globalThis.process = {});
 process.env = process.env || {};
 process.env.NODE_ENV = process.env.NODE_ENV || "${nodeEnv}";
+if (!globalThis.__ExpoImportMetaRegistry) globalThis.__ExpoImportMetaRegistry = { url: "" };
 (function () {
   var registry = Object.create(null);
   var cache = Object.create(null);
@@ -898,6 +899,19 @@ var VIRTUAL_CONTEXT_SPEC_PREFIX = "virtual:vite-native/context/";
 function isNodeModulePath(id) {
   return id.includes("/node_modules/") || id.includes("\\node_modules\\");
 }
+var WEB_ONLY_PLUGIN_RE = /^(?:vite:|builtin:|@vitejs\/plugin-react|vite-plugin-react|react-refresh|@tailwindcss\/vite)/;
+function isPluginActiveForNativeEnv(plugin, env) {
+  if (WEB_ONLY_PLUGIN_RE.test(plugin.name)) return false;
+  if (typeof plugin.applyToEnvironment === "function") {
+    try {
+      const applied = plugin.applyToEnvironment(env);
+      if (applied === false) return false;
+    } catch {
+      return false;
+    }
+  }
+  return true;
+}
 var NativeDevBundler = class {
   options;
   diskCache;
@@ -910,6 +924,7 @@ var NativeDevBundler = class {
   bundleDirty = true;
   inFlightBuild = null;
   define;
+  activePlugins;
   hasCustomFileLoadPlugins;
   patchSeq = 0;
   constructor(options, env, resolveCtx, extraDefine = {}, alias = {}) {
@@ -920,17 +935,15 @@ var NativeDevBundler = class {
       ...buildNativeDefines(options, extraDefine),
       "import.meta.hot": "module.hot"
     };
-    const customPlugins = env.config.plugins.filter(
-      (p) => !p.name.startsWith("vite:") && !p.name.startsWith("builtin:")
-    );
-    this.hasCustomFileLoadPlugins = customPlugins.some(
+    this.activePlugins = env.config.plugins.filter((p) => isPluginActiveForNativeEnv(p, env));
+    this.hasCustomFileLoadPlugins = this.activePlugins.some(
       (p) => Boolean(p.load) && !BUILTIN_VIRTUAL_LOAD_PLUGINS.has(p.name)
     );
     this.diskCache = new DevModuleDiskCache({
       options,
       define: this.define,
       alias,
-      pluginNames: customPlugins.map((p) => p.name).sort()
+      pluginNames: this.activePlugins.map((p) => p.name).sort()
     });
   }
   get assets() {
@@ -940,6 +953,22 @@ var NativeDevBundler = class {
     this.diskCache.flushSync();
   }
   async resolveDep(spec, importer, optional = false) {
+    if (spec === "react-native" || spec.startsWith("react-native/")) {
+      const nativeResolver = this.activePlugins.find(
+        (p) => p.name === "vite-native:resolve" || p.name === `vite-native:env-resolve:${this.options.platform}`
+      );
+      const hook = nativeResolver?.resolveId;
+      if (hook) {
+        const handler = typeof hook === "function" ? hook : hook.handler;
+        const direct = await handler.call(
+          this.createHookContext(importer),
+          spec,
+          importer
+        );
+        const directId = typeof direct === "string" ? direct : direct && typeof direct === "object" && "id" in direct && typeof direct.id === "string" ? direct.id : null;
+        if (directId) return directId.split("?")[0] ?? directId;
+      }
+    }
     const resolved = await this.env.pluginContainer.resolveId(spec, importer);
     if (!resolved) {
       if (optional) return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
@@ -974,15 +1003,31 @@ var NativeDevBundler = class {
     }
     return null;
   }
+  createHookContext(currentId) {
+    const pluginContainer = this.env.pluginContainer;
+    return {
+      environment: this.env,
+      meta: { rollupVersion: "4.0.0", watchMode: true },
+      resolve: (spec, importer) => pluginContainer.resolveId(spec, importer ?? currentId),
+      addWatchFile: () => {
+      },
+      warn: (msg) => {
+        console.warn(`[vite-native:${this.options.platform}]`, typeof msg === "string" ? msg : msg.message ?? msg);
+      },
+      error: (err) => {
+        throw typeof err === "string" ? new Error(err) : err;
+      }
+    };
+  }
   async runPluginLoad(id) {
-    for (const plugin of this.env.config.plugins) {
-      if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
+    const ctx = this.createHookContext(id);
+    for (const plugin of this.activePlugins) {
       const hook = plugin.load;
       if (!hook) continue;
       const filter = typeof hook === "function" ? void 0 : hook.filter;
       if (!this.matchesIdFilter(filter?.id, id)) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
-      const code = this.extractHookCode(await handler.call({}, id));
+      const code = this.extractHookCode(await handler.call(ctx, id));
       if (code !== null) return code;
     }
     if (id.startsWith("\0")) {
@@ -993,8 +1038,8 @@ var NativeDevBundler = class {
   async runPluginTransform(rawCode, id) {
     let code = rawCode;
     const maps = [];
-    for (const plugin of this.env.config.plugins) {
-      if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
+    const ctx = this.createHookContext(id);
+    for (const plugin of this.activePlugins) {
       const hook = plugin.transform;
       if (!hook) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
@@ -1004,7 +1049,7 @@ var NativeDevBundler = class {
         const codeObj = filter.code;
         if (codeObj.include && !codeObj.include.test(code)) continue;
       }
-      const out = await handler.call({}, code, id);
+      const out = await handler.call(ctx, code, id);
       if (typeof out === "string") {
         code = out;
       } else if (out && typeof out === "object" && "code" in out && typeof out.code === "string") {
@@ -1224,6 +1269,14 @@ var NativeDevBundler = class {
     mod.map = new TraceMap(raw);
     return mod.map;
   }
+  unrecordEdges(mod) {
+    for (const target of Object.values(mod.deps)) {
+      const set = this.importers.get(target);
+      if (!set) continue;
+      set.delete(mod.id);
+      if (set.size === 0) this.importers.delete(target);
+    }
+  }
   recordEdges(mod) {
     for (const target of Object.values(mod.deps)) {
       let set = this.importers.get(target);
@@ -1371,7 +1424,9 @@ var NativeDevBundler = class {
     this.bundleDirty = true;
     const patches = [];
     for (const id of targets) {
+      const prev = this.modules.get(id);
       const fresh = await this.compileModule(id);
+      if (prev) this.unrecordEdges(prev);
       this.modules.set(id, fresh);
       this.recordEdges(fresh);
       patches.push(fresh);
@@ -1574,6 +1629,11 @@ function createNativeEnvironmentSetup(input, platforms, userConfig) {
   const pluginsByPlatform = /* @__PURE__ */ new Map();
   const plugins = [];
   const environments = {};
+  let rnPackageEntry;
+  try {
+    rnPackageEntry = createRequire(join2(root, "package.json")).resolve("react-native");
+  } catch {
+  }
   for (const platform of platforms) {
     const resolved = resolveNativeOptions({ ...input, root, platform, dev: true });
     optsByPlatform.set(platform, resolved);
@@ -1590,13 +1650,22 @@ function createNativeEnvironmentSetup(input, platforms, userConfig) {
         }
       });
     }
+    const envAliases = [];
+    if (rnPackageEntry && !("react-native" in userConfig.alias)) {
+      envAliases.push({ find: /^react-native$/, replacement: rnPackageEntry });
+    }
+    if (hasUserAlias) {
+      for (const [find, replacement] of Object.entries(userConfig.alias)) {
+        envAliases.push({ find, replacement });
+      }
+    }
     environments[platform] = {
       consumer: "server",
       resolve: {
         extensions: [...platformExtensions(platform, extraExts)],
         mainFields: ["react-native", "browser", "module", "main"],
         conditions: ["react-native", "import", "module", "default"],
-        ...hasUserAlias ? { alias: userConfig.alias } : {}
+        ...envAliases.length > 0 ? { alias: envAliases } : {}
       }
     };
   }

@@ -64,6 +64,7 @@ export declare class NativeDevBundler {
     private bundleDirty;
     private inFlightBuild;
     private readonly define;
+    private readonly activePlugins;
     private readonly hasCustomFileLoadPlugins;
     private patchSeq;
     constructor(options: ResolvedNativeOptions, env: DevEnvironment, resolveCtx: NativeResolverContext, extraDefine?: Record<string, string>, alias?: Readonly<Record<string, string>>);
@@ -72,6 +73,7 @@ export declare class NativeDevBundler {
     private resolveDep;
     private matchesIdFilter;
     private extractHookCode;
+    private createHookContext;
     private runPluginLoad;
     private runPluginTransform;
     private readonly verifiedTargets;
@@ -81,6 +83,7 @@ export declare class NativeDevBundler {
     private compileModule;
     private getRawMap;
     private getTraceMap;
+    private unrecordEdges;
     private recordEdges;
     private ensureGraph;
     buildBundle(entryOverride?: string): Promise<DevBundleOutput>;

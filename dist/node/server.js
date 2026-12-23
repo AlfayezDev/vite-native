@@ -2,8 +2,8 @@ import {
   attachNativeDevProtocol,
   createNativeEnvironmentSetup,
   startNativeDevServer
-} from "./chunks/chunk-KFJGN6EP.js";
-import "./chunks/chunk-G6V7WCQP.js";
+} from "./chunks/chunk-DOAO7LPS.js";
+import "./chunks/chunk-3ZLUYQ3J.js";
 import "./chunks/chunk-E73TPFPB.js";
 export {
   attachNativeDevProtocol,
