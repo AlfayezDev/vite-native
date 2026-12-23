@@ -118,6 +118,13 @@ function resolveAppEntry(root, platform, explicitEntry) {
     `vite-native: could not locate an entry file in ${absRoot}. Set "main" in package.json, pass entryFile, or create index.js / index.ts.`
   );
 }
+function tryResolveOptional(root, specifier) {
+  try {
+    return createRequire(join(resolve(root), "package.json")).resolve(specifier);
+  } catch {
+    return void 0;
+  }
+}
 function generateReactNativeVirtualEntry(options) {
   const entry = resolveAppEntry(options.root, options.platform, options.entryFile);
   const lines = [
@@ -125,6 +132,12 @@ function generateReactNativeVirtualEntry(options) {
     `require("@react-native/js-polyfills/error-guard.js");`,
     `require("react-native/Libraries/Core/InitializeCore.js");`
   ];
+  if (tryResolveOptional(options.root, "expo/virtual/streams.js")) {
+    lines.push(`require("expo/virtual/streams.js");`);
+  }
+  if (tryResolveOptional(options.root, "expo/build/winter")) {
+    lines.push(`require("expo/build/winter");`);
+  }
   if (entry.kind === "expo-app-entry") {
     lines.push(
       `const registerRootComponent = require("expo/src/launch/registerRootComponent").default || require("expo/src/launch/registerRootComponent");`,
@@ -493,17 +506,36 @@ function composeMaps(maps) {
   return remapping(present.slice().reverse(), () => null);
 }
 function createBabelPluginResolver(projectRoot) {
-  const req = createRequire2(join4(projectRoot, "package.json"));
-  return (name) => {
+  const anchors = [];
+  const seen = /* @__PURE__ */ new Set();
+  const addAnchor = (from, pkg) => {
     try {
-      return req.resolve(name);
+      const target = from.resolve(pkg);
+      if (seen.has(target)) return void 0;
+      seen.add(target);
+      const r = createRequire2(target);
+      anchors.push(r);
+      return r;
     } catch {
+      return void 0;
+    }
+  };
+  const appReq = createRequire2(join4(projectRoot, "package.json"));
+  anchors.push(appReq);
+  addAnchor(appReq, "babel-preset-expo/package.json");
+  const expoReq = addAnchor(appReq, "expo/package.json");
+  if (expoReq) addAnchor(expoReq, "babel-preset-expo/package.json");
+  const rnReq = addAnchor(appReq, "react-native/package.json");
+  if (rnReq) addAnchor(rnReq, "@react-native/babel-preset/package.json");
+  anchors.push(selfRequire);
+  return (name) => {
+    for (const req of anchors) {
       try {
-        return selfRequire.resolve(name);
+        return req.resolve(name);
       } catch {
-        return void 0;
       }
     }
+    return void 0;
   };
 }
 var babelCache = /* @__PURE__ */ new Map();
@@ -2879,7 +2911,7 @@ function createNativeTransformPlugins(options) {
         const id = rawId.split("?")[0] ?? rawId;
         if (!CODEGEN_CALL_RE.test(rawCode)) return null;
         const isTs = /\.tsx?$/.test(id);
-        const key = sha256Short("codegen-v1", id, rawCode);
+        const key = sha256Short("codegen-v2", rnCodegenPlugin, id, rawCode);
         const hit = readDiskCache(codegenCacheDir, key, options.resetCache);
         if (hit) {
           markStripped(id, hit.code);

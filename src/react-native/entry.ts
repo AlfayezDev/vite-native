@@ -146,11 +146,20 @@ export function resolveAppEntry(root: string, platform: NativePlatform, explicit
   );
 }
 
+function tryResolveOptional(root: string, specifier: string): string | undefined {
+  try {
+    return createRequire(join(resolve(root), "package.json")).resolve(specifier);
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Generates the virtual React Native entry module:
  * 1. `@react-native/js-polyfills` (console + error-guard)
  * 2. `react-native/Libraries/Core/InitializeCore.js` (installs timers, fetch, LogBox, AppRegistry, `global.__ReactRefresh`)
- * 3. User app entry (`index.js`, `expo-router/entry`, or pnpm-safe `expo/AppEntry`)
+ * 3. Expo runtime polyfills when installed (`expo/virtual/streams.js` for `ReadableStream`, `expo/build/winter`)
+ * 4. User app entry (`index.js`, `expo-router/entry`, or pnpm-safe `expo/AppEntry`)
  */
 export function generateReactNativeVirtualEntry(options: ResolvedNativeOptions): string {
   const entry = resolveAppEntry(options.root, options.platform, options.entryFile);
@@ -159,6 +168,15 @@ export function generateReactNativeVirtualEntry(options: ResolvedNativeOptions):
     `require("@react-native/js-polyfills/error-guard.js");`,
     `require("react-native/Libraries/Core/InitializeCore.js");`,
   ];
+
+  // Expo 58+ expects `expo/virtual/streams.js` (ReadableStream/WritableStream) and `expo/build/winter`
+  // before user modules run (in Metro these are injected by `@expo/metro-config`).
+  if (tryResolveOptional(options.root, "expo/virtual/streams.js")) {
+    lines.push(`require("expo/virtual/streams.js");`);
+  }
+  if (tryResolveOptional(options.root, "expo/build/winter")) {
+    lines.push(`require("expo/build/winter");`);
+  }
 
   if (entry.kind === "expo-app-entry") {
     lines.push(

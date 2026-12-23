@@ -5,6 +5,7 @@ import {
   extractStaticRequires,
   findTryGuardedRequires,
   patchEsbuildCopyPropsForHermes,
+  rewriteDynamicImportsForHermes,
 } from "../../src/core/dev-bundle.ts";
 import { patchRolldownCopyPropsForHermes } from "../../src/core/hermes.ts";
 import { isFlowFile, needsLoopBlockScoping } from "../../src/core/transform.ts";
@@ -118,5 +119,14 @@ describe("Unit: Hermes mutation oracles & require scanner", () => {
 
     const validJs = `export function ok(obj) { return fn({ key: Value }); }`;
     expect(isFlowFile("/app/node_modules/pkg/ok.js", validJs)).toBe(false);
+  });
+
+  test("rewriteDynamicImportsForHermes lowers ES import() to Hermes-safe Promise + require()", () => {
+    const src = `async function load() { const { foo } = await import("./lazy"); return foo; }`;
+    const out = rewriteDynamicImportsForHermes(src, "mod.js");
+    expect(out).not.toContain(`import("./lazy")`);
+    expect(out).toContain(`require("./lazy")`);
+    expect(out).toContain(`Promise.resolve().then`);
+    expect(extractStaticRequires(out)).toContain("./lazy");
   });
 });

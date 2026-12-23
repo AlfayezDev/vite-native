@@ -18,7 +18,8 @@ export declare function resolveAppEntry(root: string, platform: NativePlatform, 
  * Generates the virtual React Native entry module:
  * 1. `@react-native/js-polyfills` (console + error-guard)
  * 2. `react-native/Libraries/Core/InitializeCore.js` (installs timers, fetch, LogBox, AppRegistry, `global.__ReactRefresh`)
- * 3. User app entry (`index.js`, `expo-router/entry`, or pnpm-safe `expo/AppEntry`)
+ * 3. Expo runtime polyfills when installed (`expo/virtual/streams.js` for `ReadableStream`, `expo/build/winter`)
+ * 4. User app entry (`index.js`, `expo-router/entry`, or pnpm-safe `expo/AppEntry`)
  */
 export declare function generateReactNativeVirtualEntry(options: ResolvedNativeOptions): string;
 export declare function resolveMainModuleName(root: string, platform: NativePlatform, explicitEntry?: string): string;

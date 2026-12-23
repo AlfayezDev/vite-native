@@ -201,6 +201,45 @@ export function extractStaticRequires(code: string): string[] {
 }
 
 /**
+ * Rewrites static ES dynamic `import("...")` expressions into Hermes-compatible `Promise.resolve().then(...)`
+ * backed by `require("...")` so Hermes never throws `SyntaxError: Invalid expression encountered` in dev
+ * and `extractStaticRequires` automatically pulls dynamically imported modules into the dev graph.
+ */
+export function rewriteDynamicImportsForHermes(code: string, filename: string, projectRoot?: string): string {
+  if (!code.includes("import(") && !/\bimport\s*\(/.test(code)) return code;
+  const parsed = parseAstSync(code, filename, {
+    sourceType: "unambiguous",
+    allowReturnOutsideFunction: true,
+    projectRoot,
+  });
+  if (!parsed) return code;
+
+  const replacements: Array<{ start: number; end: number; text: string }> = [];
+  walkAst(parsed.program, (node) => {
+    if (node.type !== "ImportExpression" || node.start == null || node.end == null) return undefined;
+    const spec = readStringLiteral(node.source as AstNode | undefined);
+    if (!spec) return undefined;
+    replacements.push({
+      start: node.start,
+      end: node.end,
+      text: `Promise.resolve().then(function(){var __m=require(${JSON.stringify(spec)});return __m&&__m.__esModule?__m:Object.assign({default:__m},__m&&typeof __m==="object"?__m:{});})`,
+    });
+    return false;
+  });
+
+  if (replacements.length === 0) return code;
+  replacements.sort((a, b) => b.start - a.start || b.end - a.end);
+  let out = code;
+  let lastStart = Number.POSITIVE_INFINITY;
+  for (const rep of replacements) {
+    if (rep.end > lastStart) continue;
+    out = out.slice(0, rep.start) + rep.text + out.slice(rep.end);
+    lastStart = rep.start;
+  }
+  return out;
+}
+
+/**
  * Collects string-literal `require("...")` specifiers that appear inside a `try { ... }` block
  * so dev bundling emits a runtime-throwing optional module stub (matching Metro & Rolldown)
  * instead of failing the whole bundle when an optional peer is absent.
@@ -702,7 +741,7 @@ export class NativeDevBundler {
       keepNames: true,
     });
 
-    const cjsCode = patchEsbuildCopyPropsForHermes(cjs.code);
+    const cjsCode = rewriteDynamicImportsForHermes(patchEsbuildCopyPropsForHermes(cjs.code), id, this.options.root);
 
     let rawMap: SourceMapInput | null = null;
     if (transformMap && cjs.map) {

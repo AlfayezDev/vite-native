@@ -1,14 +1,14 @@
 import {
   attachNativeDevProtocol,
   createNativeEnvironmentSetup
-} from "./chunk-PETEV4O6.js";
+} from "./chunk-DGLWGYVE.js";
 import {
   buildNativeBundle
-} from "./chunk-HPVGLUHN.js";
+} from "./chunk-6ZKCCA3X.js";
 import {
   toTransformResult,
   validatePort
-} from "./chunk-FZ75FJZB.js";
+} from "./chunk-IOVD4PA6.js";
 
 // src/plugins/vite.ts
 import { createServer as createHttpServer } from "node:http";

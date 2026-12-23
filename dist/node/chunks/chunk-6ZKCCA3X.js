@@ -9,7 +9,7 @@ import {
   platformExtensions,
   resolveNativeOptions,
   writeReleaseAssets
-} from "./chunk-FZ75FJZB.js";
+} from "./chunk-IOVD4PA6.js";
 
 // src/core/hermes.ts
 import { spawnSync } from "node:child_process";

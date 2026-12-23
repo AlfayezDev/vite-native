@@ -64,17 +64,38 @@ export function composeMaps(maps: readonly (SourceMapInput | null | undefined)[]
 }
 
 export function createBabelPluginResolver(projectRoot: string): (name: string) => string | undefined {
-  const req = createRequire(join(projectRoot, "package.json"));
-  return (name: string): string | undefined => {
+  const anchors: NodeRequire[] = [];
+  const seen = new Set<string>();
+  const addAnchor = (from: NodeRequire, pkg: string): NodeRequire | undefined => {
     try {
-      return req.resolve(name);
+      const target = from.resolve(pkg);
+      if (seen.has(target)) return undefined;
+      seen.add(target);
+      const r = createRequire(target);
+      anchors.push(r);
+      return r;
     } catch {
+      return undefined;
+    }
+  };
+  const appReq = createRequire(join(projectRoot, "package.json"));
+  anchors.push(appReq);
+  addAnchor(appReq, "babel-preset-expo/package.json");
+  const expoReq = addAnchor(appReq, "expo/package.json");
+  if (expoReq) addAnchor(expoReq, "babel-preset-expo/package.json");
+  const rnReq = addAnchor(appReq, "react-native/package.json");
+  if (rnReq) addAnchor(rnReq, "@react-native/babel-preset/package.json");
+  anchors.push(selfRequire);
+
+  return (name: string): string | undefined => {
+    for (const req of anchors) {
       try {
-        return selfRequire.resolve(name);
+        return req.resolve(name);
       } catch {
-        return undefined;
+        /* try next anchor */
       }
     }
+    return undefined;
   };
 }
 

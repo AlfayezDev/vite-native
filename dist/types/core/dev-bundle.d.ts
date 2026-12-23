@@ -34,6 +34,12 @@ export type HmrPatchResult = {
 };
 export declare function extractStaticRequires(code: string): string[];
 /**
+ * Rewrites static ES dynamic `import("...")` expressions into Hermes-compatible `Promise.resolve().then(...)`
+ * backed by `require("...")` so Hermes never throws `SyntaxError: Invalid expression encountered` in dev
+ * and `extractStaticRequires` automatically pulls dynamically imported modules into the dev graph.
+ */
+export declare function rewriteDynamicImportsForHermes(code: string, filename: string, projectRoot?: string): string;
+/**
  * Collects string-literal `require("...")` specifiers that appear inside a `try { ... }` block
  * so dev bundling emits a runtime-throwing optional module stub (matching Metro & Rolldown)
  * instead of failing the whole bundle when an optional peer is absent.

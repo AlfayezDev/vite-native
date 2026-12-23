@@ -17,7 +17,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-FZ75FJZB.js";
+} from "./chunk-IOVD4PA6.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -174,6 +174,37 @@ function extractStaticRequires(code) {
     i++;
   }
   return [...found];
+}
+function rewriteDynamicImportsForHermes(code, filename, projectRoot) {
+  if (!code.includes("import(") && !/\bimport\s*\(/.test(code)) return code;
+  const parsed = parseAstSync(code, filename, {
+    sourceType: "unambiguous",
+    allowReturnOutsideFunction: true,
+    projectRoot
+  });
+  if (!parsed) return code;
+  const replacements = [];
+  walkAst(parsed.program, (node) => {
+    if (node.type !== "ImportExpression" || node.start == null || node.end == null) return void 0;
+    const spec = readStringLiteral(node.source);
+    if (!spec) return void 0;
+    replacements.push({
+      start: node.start,
+      end: node.end,
+      text: `Promise.resolve().then(function(){var __m=require(${JSON.stringify(spec)});return __m&&__m.__esModule?__m:Object.assign({default:__m},__m&&typeof __m==="object"?__m:{});})`
+    });
+    return false;
+  });
+  if (replacements.length === 0) return code;
+  replacements.sort((a, b) => b.start - a.start || b.end - a.end);
+  let out = code;
+  let lastStart = Number.POSITIVE_INFINITY;
+  for (const rep of replacements) {
+    if (rep.end > lastStart) continue;
+    out = out.slice(0, rep.start) + rep.text + out.slice(rep.end);
+    lastStart = rep.start;
+  }
+  return out;
 }
 function findTryGuardedRequires(code, filename, projectRoot) {
   const guarded = /* @__PURE__ */ new Set();
@@ -637,7 +668,7 @@ var NativeDevBundler = class {
       define: this.define,
       keepNames: true
     });
-    const cjsCode = patchEsbuildCopyPropsForHermes(cjs.code);
+    const cjsCode = rewriteDynamicImportsForHermes(patchEsbuildCopyPropsForHermes(cjs.code), id, this.options.root);
     let rawMap = null;
     if (transformMap && cjs.map) {
       rawMap = remapping([cjs.map, transformMap], () => null);

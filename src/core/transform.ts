@@ -139,7 +139,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
             const id = rawId.split("?")[0] ?? rawId;
             if (!CODEGEN_CALL_RE.test(rawCode)) return null;
             const isTs = /\.tsx?$/.test(id);
-            const key = sha256Short("codegen-v1", id, rawCode);
+            const key = sha256Short("codegen-v2", rnCodegenPlugin, id, rawCode);
             const hit = readDiskCache(codegenCacheDir, key, options.resetCache);
             if (hit) {
               markStripped(id, hit.code);
