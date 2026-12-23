@@ -1,0 +1,22 @@
+import type { ResolvedNativeOptions, ViteNativeOptions } from "./adapter.js";
+export type UserViteNativeConfig = Partial<Pick<ViteNativeOptions, "entryFile" | "assetExtensions" | "treeShakeReactNativeImports" | "fastRefresh" | "worklets" | "reactCompiler" | "babel" | "routerRoot" | "routerImportMode" | "css" | "stubbedPackages" | "stubbedFiles" | "stubbedDirectories" | "singletons" | "adapter">> & {
+    alias: Record<string, string>;
+    define: Record<string, string>;
+};
+declare const SHARED_OPTION_KEYS: readonly ["entryFile", "assetExtensions", "treeShakeReactNativeImports", "fastRefresh", "worklets", "reactCompiler", "babel", "routerRoot", "routerImportMode", "css", "stubbedPackages", "stubbedFiles", "stubbedDirectories", "singletons", "adapter"];
+type SharedKey = (typeof SHARED_OPTION_KEYS)[number];
+type SharedOptions = Pick<UserViteNativeConfig, SharedKey>;
+export declare const DEFAULT_SINGLETONS: readonly string[];
+/**
+ * Guards `Error.captureStackTrace` / `Error.prepareStackTrace` around Vite operations in Bun/JSC
+ * after `@babel/core` installs `Error.prepareStackTrace`.
+ */
+export declare function withViteSafeErrorCapture<T>(fn: () => Promise<T>): Promise<T>;
+export declare function loadVite(root: string): Promise<typeof import("vite")>;
+export declare function mergeUserViteConfig<T extends Partial<SharedOptions>>(input: T, userConfig: Partial<SharedOptions>): T & SharedOptions;
+export declare function buildNativeDefines(options: Pick<ResolvedNativeOptions, "dev" | "platform" | "publicEnv">, extraDefine?: Readonly<Record<string, string>>): Record<string, string>;
+/** Patches esbuild/Rolldown's `__copyProps` helper for Hermes single-slot `for (let ...)` safety. */
+export declare function patchCopyPropsForHermes(code: string, bundler: string): string;
+export declare function loadUserViteNativeConfig(root: string, command: "serve" | "build"): Promise<UserViteNativeConfig>;
+export declare function resolveNativeOptions(options: ViteNativeOptions): ResolvedNativeOptions;
+export {};

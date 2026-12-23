@@ -1,0 +1,23 @@
+import type { NativePlatform } from "./adapter.js";
+export declare const DEFAULT_ASSET_EXTENSIONS: ReadonlySet<string>;
+export type DiscoveredAsset = {
+    canonicalPath: string;
+    name: string;
+    type: string;
+    httpServerLocation: string;
+    scales: number[];
+    filesByScale: Map<number, string>;
+    hash: string;
+    width?: number;
+    height?: number;
+};
+export declare function createAssetExtensionSet(extra?: readonly string[]): ReadonlySet<string>;
+export declare function isAssetPath(filePath: string, extensions?: ReadonlySet<string>): boolean;
+export declare function readImageDimensions(buffer: Buffer, ext: string): {
+    width: number;
+    height: number;
+} | undefined;
+export declare function discoverAsset(requestedPath: string, projectRoot: string, platform: NativePlatform): DiscoveredAsset | undefined;
+export declare function assetModuleSource(asset: DiscoveredAsset): string;
+export declare function androidResourceIdentifier(asset: DiscoveredAsset): string;
+export declare function writeReleaseAssets(assets: Iterable<DiscoveredAsset>, destDir: string, platform: NativePlatform): string[];

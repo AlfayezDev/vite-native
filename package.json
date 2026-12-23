@@ -1,0 +1,138 @@
+{
+  "name": "vite-native",
+  "version": "0.1.0",
+  "description": "Vite 8 / Rolldown dev server, React Fast Refresh, and Hermes bundler for Expo and React Native (zero Metro).",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "vite",
+    "rolldown",
+    "react-native",
+    "expo",
+    "hermes",
+    "fast-refresh",
+    "bundler",
+    "metro"
+  ],
+  "exports": {
+    ".": {
+      "vite-native-source": "./src/index.ts",
+      "types": "./dist/types/index.d.ts",
+      "default": "./dist/node/index.js"
+    },
+    "./vite": {
+      "vite-native-source": "./src/plugins/vite.ts",
+      "types": "./dist/types/plugins/vite.d.ts",
+      "default": "./dist/node/vite-plugin.js"
+    },
+    "./expo": {
+      "vite-native-source": "./src/plugins/expo.ts",
+      "types": "./dist/types/plugins/expo.d.ts",
+      "default": "./dist/node/expo-plugin.cjs"
+    },
+    "./app.plugin": {
+      "vite-native-source": "./src/plugins/expo.ts",
+      "types": "./dist/types/plugins/expo.d.ts",
+      "default": "./app.plugin.js"
+    },
+    "./app.plugin.js": "./app.plugin.js",
+    "./server": {
+      "vite-native-source": "./src/core/dev-server.ts",
+      "types": "./dist/types/core/dev-server.d.ts",
+      "default": "./dist/node/server.js"
+    },
+    "./bundler": {
+      "vite-native-source": "./src/core/hermes.ts",
+      "types": "./dist/types/core/hermes.d.ts",
+      "default": "./dist/node/bundler.js"
+    },
+    "./adapter": {
+      "vite-native-source": "./src/core/adapter.ts",
+      "types": "./dist/types/core/adapter.d.ts",
+      "default": "./dist/node/adapter.js"
+    },
+    "./protocol": {
+      "vite-native-source": "./src/types/protocol.ts",
+      "types": "./dist/types/types/protocol.d.ts",
+      "default": "./dist/node/protocol.js"
+    },
+    "./hmr-client": {
+      "vite-native-source": "./src/react-native/hmr-client.ts",
+      "types": "./dist/types/react-native/hmr-client.d.ts",
+      "default": "./src/react-native/hmr-client.ts"
+    },
+    "./react-native.config": "./react-native.config.js",
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "vite-native": "./dist/node/cli.js"
+  },
+  "files": [
+    "src/react-native/hmr-client.ts",
+    "dist/node",
+    "dist/types",
+    "app.plugin.js",
+    "react-native.config.js",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "build": "node scripts/build.ts",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check .",
+    "test": "bun test --timeout 60000",
+    "check": "pnpm lint && pnpm typecheck && pnpm build && pnpm test"
+  },
+  "dependencies": {
+    "@babel/parser": "^7.29.0",
+    "@babel/plugin-transform-async-generator-functions": "^7.28.0",
+    "@babel/plugin-transform-block-scoping": "^7.28.0",
+    "@babel/plugin-transform-class-static-block": "^7.28.0",
+    "@babel/plugin-transform-flow-strip-types": "^7.28.0",
+    "@babel/plugin-transform-typescript": "^7.28.0",
+    "@babel/types": "^7.29.0",
+    "@jridgewell/remapping": "^2.3.5",
+    "@jridgewell/trace-mapping": "^0.3.31",
+    "esbuild": "^0.28.2",
+    "ws": "^8.18.0"
+  },
+  "peerDependencies": {
+    "@babel/core": "*",
+    "expo": ">=52.0.0",
+    "react": ">=18.0.0",
+    "react-native": ">=0.76.0",
+    "react-refresh": ">=0.14.0",
+    "vite": "^8.0.0"
+  },
+  "peerDependenciesMeta": {
+    "@babel/core": {
+      "optional": true
+    },
+    "expo": {
+      "optional": true
+    },
+    "react": {
+      "optional": true
+    },
+    "react-refresh": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@babel/core": "^7.29.7",
+    "@biomejs/biome": "^2.4.0",
+    "@react-native/babel-plugin-codegen": "0.89.0",
+    "@types/node": "^25.0.0",
+    "babel-plugin-syntax-hermes-parser": "^0.36.0",
+    "babel-plugin-transform-flow-enums": "^0.0.2",
+    "expo": "~59.0.1",
+    "react": "19.3.1",
+    "react-native": "0.89.0",
+    "react-refresh": "^0.14.2",
+    "typescript": "^6.0.3",
+    "vite": "^8.4.2"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  }
+}

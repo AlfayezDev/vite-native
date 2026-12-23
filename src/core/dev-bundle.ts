@@ -1,0 +1,906 @@
+import { readFileSync } from "node:fs";
+import { extname, relative, resolve } from "node:path";
+import remapping, { type SourceMapInput } from "@jridgewell/remapping";
+import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
+import { transformSync as esbuildTransformSync, type Loader } from "esbuild";
+import type { DevEnvironment } from "vite";
+import type { HmrPatchModule, SymbolicateInputFrame, SymbolicateOutputFrame } from "../types/protocol.ts";
+import type { ResolvedNativeOptions } from "./adapter.ts";
+import type { DiscoveredAsset } from "./assets.ts";
+import { buildNativeDefines, patchCopyPropsForHermes } from "./options.ts";
+import { type NativeResolverContext, VIRTUAL_EMPTY, VIRTUAL_ENTRY } from "./resolve.ts";
+
+export { VIRTUAL_EMPTY };
+
+const VIRTUAL_OPTIONAL_PREFIX = "\0vite-native:optional:";
+
+export type CompiledDevModule = {
+  id: string;
+  code: string;
+  deps: Record<string, string>;
+  map: TraceMap | null;
+  rawMap: SourceMapInput | null;
+  lineCount: number;
+};
+
+export type DevBundleOutput = {
+  code: string;
+  map: string;
+  moduleCount: number;
+  buildMs: number;
+  lineTable: Array<{ id: string; startLine: number; endLine: number }>;
+};
+
+export type HmrPatchResult = {
+  modules: HmrPatchModule[];
+  changedIds: string[];
+  inverseDeps: Record<string, string[]>;
+  changeId: string;
+  elapsedMs: number;
+};
+
+const REGEX_PREV_KEYWORDS = new Set([
+  "return",
+  "case",
+  "throw",
+  "in",
+  "of",
+  "typeof",
+  "void",
+  "delete",
+  "new",
+  "else",
+  "do",
+  "yield",
+  "await",
+]);
+
+function isIdentCharCode(c: number): boolean {
+  return (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36;
+}
+
+export function extractStaticRequires(code: string): string[] {
+  const found = new Set<string>();
+  const len = code.length;
+  let i = 0;
+  let canStartRegex = true;
+  while (i < len) {
+    const ch = code.charCodeAt(i);
+    if (ch === 32 || ch === 9 || ch === 10 || ch === 13) {
+      i++;
+      continue;
+    }
+    if (ch === 47 && code.charCodeAt(i + 1) === 47) {
+      i += 2;
+      while (i < len && code.charCodeAt(i) !== 10) i++;
+      continue;
+    }
+    if (ch === 47 && code.charCodeAt(i + 1) === 42) {
+      i += 2;
+      while (i + 1 < len && !(code.charCodeAt(i) === 42 && code.charCodeAt(i + 1) === 47)) i++;
+      i += 2;
+      continue;
+    }
+    if (ch === 47 && canStartRegex) {
+      i++;
+      let inClass = false;
+      while (i < len) {
+        const c = code.charCodeAt(i);
+        if (c === 92) {
+          i += 2;
+          continue;
+        }
+        if (c === 10 || c === 13) break;
+        if (c === 91) inClass = true;
+        else if (c === 93) inClass = false;
+        else if (c === 47 && !inClass) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      while (i < len && isIdentCharCode(code.charCodeAt(i))) i++;
+      canStartRegex = false;
+      continue;
+    }
+    if (ch === 34 || ch === 39 || ch === 96) {
+      const quote = ch;
+      i++;
+      while (i < len) {
+        const c = code.charCodeAt(i);
+        if (c === 92) {
+          i += 2;
+          continue;
+        }
+        if (c === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      canStartRegex = false;
+      continue;
+    }
+    if (ch === 114 && code.startsWith("require", i)) {
+      const prev = i > 0 ? code.charCodeAt(i - 1) : 0;
+      const isSpread = prev === 46 && i >= 3 && code.charCodeAt(i - 2) === 46 && code.charCodeAt(i - 3) === 46;
+      const isIdentPrev = isIdentCharCode(prev) || (prev === 46 && !isSpread);
+      const after = i + 7;
+      const next = after < len ? code.charCodeAt(after) : 0;
+      if (!isIdentPrev && !isIdentCharCode(next)) {
+        let j = after;
+        while (
+          j < len &&
+          (code.charCodeAt(j) === 32 ||
+            code.charCodeAt(j) === 9 ||
+            code.charCodeAt(j) === 10 ||
+            code.charCodeAt(j) === 13)
+        )
+          j++;
+        if (code.charCodeAt(j) === 40) {
+          j++;
+          while (
+            j < len &&
+            (code.charCodeAt(j) === 32 ||
+              code.charCodeAt(j) === 9 ||
+              code.charCodeAt(j) === 10 ||
+              code.charCodeAt(j) === 13)
+          )
+            j++;
+          const q = code.charCodeAt(j);
+          if (q === 34 || q === 39) {
+            const start = j + 1;
+            j++;
+            while (j < len && code.charCodeAt(j) !== q) {
+              if (code.charCodeAt(j) === 92) j += 2;
+              else j++;
+            }
+            if (code.charCodeAt(j) === q) {
+              const rawSpec = code.slice(start, j);
+              j++;
+              while (
+                j < len &&
+                (code.charCodeAt(j) === 32 ||
+                  code.charCodeAt(j) === 9 ||
+                  code.charCodeAt(j) === 10 ||
+                  code.charCodeAt(j) === 13)
+              )
+                j++;
+              if (code.charCodeAt(j) === 41 && rawSpec.length > 0) {
+                let spec = rawSpec;
+                if (rawSpec.includes("\\")) {
+                  try {
+                    spec = JSON.parse(
+                      `"${rawSpec.replace(/\\0(?![0-7])/g, "\\u0000").replace(/"/g, '\\"')}"`,
+                    ) as string;
+                  } catch {
+                    /* keep raw */
+                  }
+                }
+                found.add(spec);
+              }
+            }
+            i = j;
+            canStartRegex = false;
+            continue;
+          }
+        }
+      }
+    }
+    if (isIdentCharCode(ch)) {
+      const start = i;
+      while (i < len && isIdentCharCode(code.charCodeAt(i))) i++;
+      canStartRegex = REGEX_PREV_KEYWORDS.has(code.slice(start, i));
+      continue;
+    }
+    canStartRegex = ch !== 41 && ch !== 93;
+    i++;
+  }
+  return [...found];
+}
+
+/**
+ * Hermes dev module registry + React Fast Refresh boundary runtime (zero `metro-runtime`).
+ * Supports both React Fast Refresh (`globalThis.__ReactRefresh`) and `import.meta.hot.accept`/`dispose`.
+ */
+export function devRuntimePrelude(dev: boolean, entryId: string, useReactFastRefresh: boolean): string {
+  return `var __BUNDLE_START_TIME__ = globalThis.nativePerformanceNow ? globalThis.nativePerformanceNow() : Date.now();
+var __DEV__ = ${dev ? "true" : "false"};
+var global = globalThis;
+(function () {
+  var registry = Object.create(null);
+  var cache = Object.create(null);
+  var inverseDeps = Object.create(null);
+  var acceptCallbacks = Object.create(null);
+  var disposeCallbacks = Object.create(null);
+  var ENTRY_ID = ${JSON.stringify(entryId)};
+  var USE_FAST_REFRESH = ${useReactFastRefresh ? "true" : "false"};
+  var refreshTimer = null;
+  var CYCLE = {};
+
+  function noopReg() {}
+  function noopSig() { return function (t) { return t; }; }
+
+  function getRefresh() {
+    if (!USE_FAST_REFRESH) return null;
+    return globalThis.__ReactRefresh || null;
+  }
+
+  function isNodeModule(id) {
+    return id.indexOf("/node_modules/") !== -1 || id.indexOf("\\\\node_modules\\\\") !== -1 || id.charCodeAt(0) === 0;
+  }
+
+  function isExportSafeToAccess(exportsObj, key) {
+    if (!exportsObj || typeof exportsObj !== "object") return false;
+    if (exportsObj.__esModule) return true;
+    var desc = Object.getOwnPropertyDescriptor(exportsObj, key);
+    return !desc || desc.get == null;
+  }
+
+  function isReactRefreshBoundary(Refresh, exportsObj) {
+    if (!Refresh) return false;
+    if (Refresh.isLikelyComponentType(exportsObj)) return true;
+    if (exportsObj == null || typeof exportsObj !== "object") return false;
+    var hasExports = false;
+    var allComponents = true;
+    for (var key in exportsObj) {
+      if (key === "__esModule") continue;
+      hasExports = true;
+      if (!isExportSafeToAccess(exportsObj, key)) return false;
+      if (!Refresh.isLikelyComponentType(exportsObj[key])) allComponents = false;
+    }
+    return hasExports && allComponents;
+  }
+
+  function getRefreshSignature(Refresh, exportsObj) {
+    var sig = [Refresh.getFamilyByType(exportsObj)];
+    if (exportsObj == null || typeof exportsObj !== "object") return sig;
+    for (var key in exportsObj) {
+      if (key === "__esModule" || !isExportSafeToAccess(exportsObj, key)) continue;
+      sig.push(key);
+      sig.push(Refresh.getFamilyByType(exportsObj[key]));
+    }
+    return sig;
+  }
+
+  function shouldInvalidateBoundary(Refresh, prevExports, nextExports) {
+    var a = getRefreshSignature(Refresh, prevExports);
+    var b = getRefreshSignature(Refresh, nextExports);
+    if (a.length !== b.length) return true;
+    for (var i = 0; i < b.length; i++) {
+      if (a[i] !== b[i]) return true;
+    }
+    return false;
+  }
+
+  function registerExportsForRefresh(Refresh, exportsObj, id) {
+    if (!Refresh || isNodeModule(id)) return;
+    Refresh.register(exportsObj, id + " %exports%");
+    if (exportsObj == null || typeof exportsObj !== "object") return;
+    for (var key in exportsObj) {
+      if (key === "__esModule" || !isExportSafeToAccess(exportsObj, key)) continue;
+      Refresh.register(exportsObj[key], id + " %exports% " + key);
+    }
+  }
+
+  function createHot(id) {
+    return {
+      accept: function (cb) {
+        acceptCallbacks[id] = typeof cb === "function" ? cb : true;
+      },
+      dispose: function (cb) {
+        if (typeof cb === "function") (disposeCallbacks[id] || (disposeCallbacks[id] = [])).push(cb);
+      },
+      invalidate: function () {},
+    };
+  }
+
+  function addInverse(childId, parentId) {
+    var list = inverseDeps[childId];
+    if (!list) inverseDeps[childId] = [parentId];
+    else if (list.indexOf(parentId) === -1) list.push(parentId);
+  }
+
+  function define(id, factory, deps) {
+    registry[id] = { factory: factory, deps: deps || {} };
+    if (deps) {
+      for (var k in deps) addInverse(deps[k], id);
+    }
+  }
+
+  function load(id) {
+    if (cache[id]) return cache[id].exports;
+    var entry = registry[id];
+    if (!entry) throw new Error("[vite-native] Module not found in dev bundle: " + id);
+    var mod = { exports: {}, id: id, hot: createHot(id) };
+    cache[id] = mod;
+    var localRequire = function (spec) {
+      var target = entry.deps[spec];
+      if (!target) throw new Error("[vite-native] Unresolved require(" + JSON.stringify(spec) + ") from " + id);
+      addInverse(target, id);
+      return load(target);
+    };
+    var slash = id.lastIndexOf("/");
+    var dir = slash >= 0 ? id.slice(0, slash) : ".";
+    var Refresh = getRefresh();
+    var reg = Refresh && !isNodeModule(id)
+      ? function (type, name) { Refresh.register(type, id + " " + name); }
+      : noopReg;
+    var sig = Refresh && !isNodeModule(id) ? Refresh.createSignatureFunctionForTransform : noopSig;
+    try {
+      entry.factory.call(mod.exports, localRequire, mod.exports, mod, id, dir, reg, sig);
+    } catch (err) {
+      delete cache[id];
+      throw err;
+    }
+    registerExportsForRefresh(Refresh, mod.exports, id);
+    return mod.exports;
+  }
+
+  function evalFactory(id, code) {
+    var wrapped = "(function(require, exports, module, __filename, __dirname, $RefreshReg$, $RefreshSig$) {\\n" + code + "\\n})";
+    if (typeof globalThis.globalEvalWithSourceUrl === "function") {
+      return globalThis.globalEvalWithSourceUrl(wrapped, id);
+    }
+    return (0, eval)(wrapped);
+  }
+
+  function scheduleReactRefresh(Refresh) {
+    if (typeof setTimeout === "function") {
+      if (refreshTimer !== null) return;
+      refreshTimer = setTimeout(function () {
+        refreshTimer = null;
+        Refresh.performReactRefresh();
+      }, 30);
+    } else {
+      Refresh.performReactRefresh();
+    }
+  }
+
+  function runDisposes(id) {
+    var list = disposeCallbacks[id];
+    if (list) {
+      for (var i = 0; i < list.length; i++) {
+        try { list[i](); } catch (_) {}
+      }
+      delete disposeCallbacks[id];
+    }
+  }
+
+  function apply(patches, changedIds, serverInverseDeps) {
+    for (var i = 0; i < patches.length; i++) {
+      var p = patches[i];
+      registry[p.id] = { factory: evalFactory(p.id, p.code), deps: p.deps || {} };
+      if (p.deps) {
+        for (var k in p.deps) addInverse(p.deps[k], p.id);
+      }
+    }
+    if (serverInverseDeps) {
+      for (var child in serverInverseDeps) {
+        var parents = serverInverseDeps[child];
+        if (Array.isArray(parents)) {
+          for (var pi = 0; pi < parents.length; pi++) addInverse(child, parents[pi]);
+        }
+      }
+    }
+
+    var Refresh = getRefresh();
+    var roots = [];
+    for (var ci = 0; ci < changedIds.length; ci++) {
+      if (cache[changedIds[ci]]) roots.push(changedIds[ci]);
+    }
+    if (roots.length === 0) return true;
+
+    var refreshBoundaries = Object.create(null);
+    var visited = Object.create(null);
+    var stack = Object.create(null);
+    var order = [];
+    var bailed = false;
+
+    function visit(id) {
+      if (bailed) return;
+      if (stack[id]) throw CYCLE;
+      if (visited[id]) return;
+      stack[id] = true;
+      var mod = cache[id];
+      var canAccept = Boolean(acceptCallbacks[id]);
+      if (!canAccept && Refresh && mod && isReactRefreshBoundary(Refresh, mod.exports)) {
+        canAccept = true;
+        refreshBoundaries[id] = true;
+      }
+      if (!canAccept) {
+        var parents = inverseDeps[id] || [];
+        var liveParents = [];
+        for (var pIdx = 0; pIdx < parents.length; pIdx++) {
+          if (cache[parents[pIdx]]) liveParents.push(parents[pIdx]);
+        }
+        if (liveParents.length === 0) {
+          bailed = true;
+          stack[id] = false;
+          return;
+        }
+        for (var lp = 0; lp < liveParents.length; lp++) {
+          visit(liveParents[lp]);
+        }
+      }
+      stack[id] = false;
+      visited[id] = true;
+      order.push(id);
+    }
+
+    try {
+      for (var r = 0; r < roots.length; r++) visit(roots[r]);
+    } catch (e) {
+      if (e === CYCLE) return false;
+      throw e;
+    }
+    if (bailed) return false;
+
+    order.reverse();
+    var seen = Object.create(null);
+    var didRefresh = false;
+
+    for (var u = 0; u < order.length; u++) {
+      var modId = order[u];
+      if (seen[modId]) continue;
+      seen[modId] = true;
+      var prevExports = cache[modId] ? cache[modId].exports : undefined;
+      var prevAccept = acceptCallbacks[modId];
+      runDisposes(modId);
+      delete cache[modId];
+      var nextExports = load(modId);
+      if (typeof prevAccept === "function") {
+        prevAccept(nextExports);
+      }
+      if (refreshBoundaries[modId] && Refresh) {
+        didRefresh = true;
+        var stillBoundary = isReactRefreshBoundary(Refresh, nextExports);
+        var invalidated = !stillBoundary || shouldInvalidateBoundary(Refresh, prevExports, nextExports);
+        if (invalidated) {
+          var parentList = inverseDeps[modId] || [];
+          var live = [];
+          for (var j = 0; j < parentList.length; j++) {
+            if (cache[parentList[j]]) live.push(parentList[j]);
+          }
+          if (live.length === 0) return false;
+          for (var m = 0; m < live.length; m++) {
+            var pid = live[m];
+            if (acceptCallbacks[pid] || isReactRefreshBoundary(Refresh, cache[pid].exports)) {
+              refreshBoundaries[pid] = true;
+              order.push(pid);
+            } else {
+              return false;
+            }
+          }
+        }
+      }
+    }
+
+    if (didRefresh && Refresh) {
+      scheduleReactRefresh(Refresh);
+    }
+    return true;
+  }
+
+  globalThis.__vn_define = define;
+  globalThis.__vn_require = load;
+  globalThis.__vn_apply = apply;
+})();
+`;
+}
+
+function esbuildLoaderFor(id: string): Loader {
+  const ext = extname(id).toLowerCase();
+  if (ext === ".ts" || ext === ".mts" || ext === ".cts") return "ts";
+  if (ext === ".tsx") return "tsx";
+  if (ext === ".jsx" || ext === ".js" || ext === ".mjs" || ext === ".cjs") return "jsx";
+  return "js";
+}
+
+function countLines(text: string): number {
+  let count = 1;
+  for (let i = 0; i < text.length; i++) {
+    if (text.charCodeAt(i) === 10) count++;
+  }
+  return count;
+}
+
+export function patchEsbuildCopyPropsForHermes(code: string): string {
+  return patchCopyPropsForHermes(code, "esbuild");
+}
+
+export class NativeDevBundler {
+  readonly options: ResolvedNativeOptions;
+  private readonly env: DevEnvironment;
+  private readonly resolveCtx: NativeResolverContext;
+  private readonly modules = new Map<string, CompiledDevModule>();
+  private readonly importers = new Map<string, Set<string>>();
+  private lastBundle: DevBundleOutput | null = null;
+  private readonly define: Record<string, string>;
+  private patchSeq = 0;
+
+  constructor(
+    options: ResolvedNativeOptions,
+    env: DevEnvironment,
+    resolveCtx: NativeResolverContext,
+    extraDefine: Record<string, string> = {},
+  ) {
+    this.options = options;
+    this.env = env;
+    this.resolveCtx = resolveCtx;
+    this.define = {
+      ...buildNativeDefines(options, extraDefine),
+      "import.meta.hot": "module.hot",
+    };
+  }
+
+  get assets(): Map<string, DiscoveredAsset> {
+    return this.resolveCtx.assets;
+  }
+
+  private async resolveDep(spec: string, importer: string): Promise<string> {
+    const resolved = await this.env.pluginContainer.resolveId(spec, importer);
+    if (!resolved) {
+      throw new Error(`[vite-native] Could not resolve ${JSON.stringify(spec)} from ${importer}`);
+    }
+    const clean = resolved.id.split("?")[0] ?? resolved.id;
+    if (clean === "\0__vite-browser-external" || clean.startsWith("__vite-browser-external")) {
+      return VIRTUAL_EMPTY;
+    }
+    if (clean.startsWith("__vite-optional-peer-dep:") || clean.startsWith("\0__vite-optional-peer-dep:")) {
+      return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
+    }
+    return clean;
+  }
+
+  private matchesIdFilter(filterId: unknown, id: string): boolean {
+    if (!filterId) return true;
+    if (filterId instanceof RegExp) return filterId.test(id);
+    if (typeof filterId === "object") {
+      const idObj = filterId as { include?: RegExp; exclude?: RegExp[] };
+      if (idObj.include && !idObj.include.test(id)) return false;
+      if (idObj.exclude?.some((re) => re.test(id))) return false;
+    }
+    return true;
+  }
+
+  private extractHookCode(out: unknown): string | null {
+    if (typeof out === "string") return out;
+    if (out && typeof out === "object" && "code" in out && typeof (out as { code: unknown }).code === "string") {
+      return (out as { code: string }).code;
+    }
+    return null;
+  }
+
+  private async runPluginLoad(id: string): Promise<string | null> {
+    for (const plugin of this.env.config.plugins) {
+      if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
+      const hook = plugin.load;
+      if (!hook) continue;
+      const filter = typeof hook === "function" ? undefined : hook.filter;
+      if (!this.matchesIdFilter(filter?.id, id)) continue;
+      const handler = typeof hook === "function" ? hook : hook.handler;
+      const code = this.extractHookCode(await (handler as (id: string) => unknown).call({}, id));
+      if (code !== null) return code;
+    }
+    if (id.startsWith("\0")) {
+      return this.extractHookCode(await this.env.pluginContainer.load(id));
+    }
+    return null;
+  }
+
+  private async runPluginTransform(rawCode: string, id: string): Promise<{ code: string; map: SourceMapInput | null }> {
+    let code = rawCode;
+    const maps: SourceMapInput[] = [];
+    for (const plugin of this.env.config.plugins) {
+      if (plugin.name.startsWith("vite:") || plugin.name.startsWith("builtin:")) continue;
+      const hook = plugin.transform;
+      if (!hook) continue;
+      const handler = typeof hook === "function" ? hook : hook.handler;
+      const filter = typeof hook === "function" ? undefined : hook.filter;
+      if (!this.matchesIdFilter(filter?.id, id)) continue;
+      if (filter?.code) {
+        const codeObj = filter.code as { include?: RegExp };
+        if (codeObj.include && !codeObj.include.test(code)) continue;
+      }
+      const out = await (handler as (code: string, id: string) => unknown).call({}, code, id);
+      if (typeof out === "string") {
+        code = out;
+      } else if (
+        out &&
+        typeof out === "object" &&
+        "code" in out &&
+        typeof (out as { code: unknown }).code === "string"
+      ) {
+        code = (out as { code: string }).code;
+        if ("map" in out && (out as { map?: SourceMapInput | null }).map) {
+          maps.push((out as { map: SourceMapInput }).map);
+        }
+      }
+    }
+    const composed =
+      maps.length === 0
+        ? null
+        : maps.length === 1
+          ? (maps[0] ?? null)
+          : (remapping(maps.slice().reverse(), () => null) as SourceMapInput);
+    return { code, map: composed };
+  }
+
+  private async compileModule(id: string): Promise<CompiledDevModule> {
+    if (id === VIRTUAL_EMPTY) {
+      return { id, code: "module.exports = {};", deps: {}, map: null, rawMap: null, lineCount: 1 };
+    }
+    if (id.startsWith(VIRTUAL_OPTIONAL_PREFIX)) {
+      const missing = id.slice(VIRTUAL_OPTIONAL_PREFIX.length);
+      return {
+        id,
+        code: `throw new Error(${JSON.stringify(`Cannot find optional module ${JSON.stringify(missing)}`)});`,
+        deps: {},
+        map: null,
+        rawMap: null,
+        lineCount: 1,
+      };
+    }
+    if (id.endsWith(".json") && !id.startsWith("\0")) {
+      const json = readFileSync(id, "utf8");
+      const code = `module.exports = ${json.trim()};`;
+      return { id, code, deps: {}, map: null, rawMap: null, lineCount: countLines(code) };
+    }
+
+    const rawCode = (await this.runPluginLoad(id)) ?? readFileSync(id, "utf8");
+    const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
+
+    const loader = id.startsWith("\0") ? (id.endsWith(".ts") ? "ts" : "js") : esbuildLoaderFor(id);
+    const cjs = esbuildTransformSync(transformedCode, {
+      loader,
+      format: "cjs",
+      target: "es2022",
+      jsx: "automatic",
+      jsxDev: this.options.dev,
+      sourcemap: "external",
+      sourcefile: id,
+      define: this.define,
+      keepNames: true,
+    });
+
+    const cjsCode = patchEsbuildCopyPropsForHermes(cjs.code);
+
+    let rawMap: SourceMapInput | null = null;
+    if (transformMap && cjs.map) {
+      rawMap = remapping([cjs.map, transformMap], () => null) as SourceMapInput;
+    } else if (cjs.map) {
+      rawMap = JSON.parse(cjs.map) as SourceMapInput;
+    }
+    const composedMap = rawMap ? new TraceMap(rawMap) : null;
+
+    const specs = extractStaticRequires(cjsCode);
+    const deps: Record<string, string> = {};
+    const resolvedList = await Promise.all(specs.map(async (spec) => [spec, await this.resolveDep(spec, id)] as const));
+    for (const [spec, target] of resolvedList) deps[spec] = target;
+
+    return {
+      id,
+      code: cjsCode,
+      deps,
+      map: composedMap,
+      rawMap,
+      lineCount: countLines(cjsCode),
+    };
+  }
+
+  private recordEdges(mod: CompiledDevModule): void {
+    for (const target of Object.values(mod.deps)) {
+      let set = this.importers.get(target);
+      if (!set) {
+        set = new Set();
+        this.importers.set(target, set);
+      }
+      set.add(mod.id);
+    }
+  }
+
+  private async ensureGraph(roots: readonly string[]): Promise<CompiledDevModule[]> {
+    const visited = new Set<string>();
+    const newlyCompiled: CompiledDevModule[] = [];
+    const queue = [...roots];
+
+    while (queue.length > 0) {
+      const wave: string[] = [];
+      while (queue.length > 0) {
+        const id = queue.shift()!;
+        if (visited.has(id)) continue;
+        visited.add(id);
+        wave.push(id);
+      }
+      if (wave.length === 0) break;
+
+      const compiledWave = await Promise.all(
+        wave.map(async (id) => {
+          const cached = this.modules.get(id);
+          if (cached) return { mod: cached, fresh: false };
+          const mod = await this.compileModule(id);
+          this.modules.set(id, mod);
+          this.recordEdges(mod);
+          return { mod, fresh: true };
+        }),
+      );
+
+      for (const { mod, fresh } of compiledWave) {
+        if (fresh) newlyCompiled.push(mod);
+        for (const depId of Object.values(mod.deps)) {
+          if (!visited.has(depId)) queue.push(depId);
+        }
+      }
+    }
+    return newlyCompiled;
+  }
+
+  async buildBundle(entryOverride?: string): Promise<DevBundleOutput> {
+    const t0 = performance.now();
+    const entryId = entryOverride ? resolve(this.options.root, entryOverride) : VIRTUAL_ENTRY;
+    await this.ensureGraph([entryId]);
+
+    const useFastRefresh = this.options.adapter.useReactFastRefresh?.(this.options) ?? false;
+    const prelude = devRuntimePrelude(this.options.dev, entryId, useFastRefresh);
+    const parts: string[] = [prelude];
+    const lineTable: Array<{ id: string; startLine: number; endLine: number }> = [];
+    const sections: Array<{ offset: { line: number; column: number }; map: SourceMapInput }> = [];
+    let currentLine = countLines(prelude);
+
+    for (const mod of this.modules.values()) {
+      const header = `__vn_define(${JSON.stringify(mod.id)}, function(require, exports, module, __filename, __dirname, $RefreshReg$, $RefreshSig$) {\n`;
+      const footer = `\n}, ${JSON.stringify(mod.deps)});\n`;
+      const startLine = currentLine + 1;
+      const endLine = startLine + mod.lineCount - 1;
+      lineTable.push({ id: mod.id, startLine, endLine });
+      if (mod.rawMap) {
+        sections.push({ offset: { line: startLine - 1, column: 0 }, map: mod.rawMap });
+      }
+      parts.push(header, mod.code, footer);
+      currentLine += mod.lineCount + 2;
+    }
+
+    parts.push(`__vn_require(${JSON.stringify(entryId)});\n`);
+    parts.push(`//# sourceMappingURL=/index.bundle.map?platform=${this.options.platform}\n`);
+    const code = parts.join("");
+    const map = JSON.stringify({ version: 3, file: "index.bundle", sections });
+    const out: DevBundleOutput = {
+      code,
+      map,
+      moduleCount: this.modules.size,
+      buildMs: performance.now() - t0,
+      lineTable,
+    };
+    this.lastBundle = out;
+    return out;
+  }
+
+  async handleFileEvent(event: "change" | "add" | "unlink", changedFile: string): Promise<HmrPatchResult | null> {
+    const t0 = performance.now();
+    const abs = resolve(changedFile);
+    const targets = new Set<string>();
+
+    if (event === "change" && this.modules.has(abs)) targets.add(abs);
+    if (event === "add" || event === "unlink") {
+      this.resolveCtx.invalidateCaches();
+      if (this.modules.has(abs)) targets.add(abs);
+    }
+
+    this.options.adapter.onFileEvent?.(event, abs, this.options, {
+      hasModule: (id) => this.modules.has(id),
+      invalidate: (id) => {
+        targets.add(id);
+      },
+      moduleIds: () => this.modules.keys(),
+    });
+
+    if (targets.size === 0) return null;
+
+    const patches: CompiledDevModule[] = [];
+    for (const id of targets) {
+      const fresh = await this.compileModule(id);
+      this.modules.set(id, fresh);
+      this.recordEdges(fresh);
+      patches.push(fresh);
+    }
+    const newDeps = await this.ensureGraph(patches.flatMap((m) => Object.values(m.deps)));
+    for (const dep of newDeps) patches.push(dep);
+
+    // Collect inverse dependency closure for the changed modules so the client Fast Refresh engine has exact parents.
+    const inverseDeps: Record<string, string[]> = {};
+    const visited = new Set<string>();
+    const walk = [...targets];
+    while (walk.length > 0) {
+      const cur = walk.pop()!;
+      if (visited.has(cur)) continue;
+      visited.add(cur);
+      const parents = this.importers.get(cur);
+      if (!parents || parents.size === 0) continue;
+      inverseDeps[cur] = [...parents];
+      for (const parent of parents) {
+        if (!visited.has(parent)) walk.push(parent);
+      }
+    }
+
+    return {
+      modules: patches.map((m) => ({ id: m.id, code: m.code, deps: m.deps })),
+      changedIds: [...targets],
+      inverseDeps,
+      changeId: `${this.options.platform}-${++this.patchSeq}`,
+      elapsedMs: performance.now() - t0,
+    };
+  }
+
+  symbolicate(frames: readonly SymbolicateInputFrame[]): SymbolicateOutputFrame[] {
+    const table = this.lastBundle?.lineTable ?? [];
+    return frames.map((frame) => {
+      const line = frame.lineNumber ?? null;
+      const col = frame.column ?? 0;
+      const file = frame.file ?? null;
+      if (line === null || !file) {
+        return {
+          file,
+          lineNumber: line,
+          column: frame.column ?? null,
+          methodName: frame.methodName ?? null,
+          collapse: false,
+        };
+      }
+      const directMod = this.modules.get(file);
+      if (directMod?.map) {
+        const orig = originalPositionFor(directMod.map, { line: Math.max(1, line - 1), column: Math.max(0, col) });
+        if (orig.line !== null) {
+          const mappedFile = orig.source ?? file;
+          return {
+            file: mappedFile,
+            lineNumber: orig.line,
+            column: orig.column ?? col,
+            methodName: orig.name ?? frame.methodName ?? null,
+            collapse: mappedFile.includes("/node_modules/"),
+          };
+        }
+      }
+      let lo = 0;
+      let hi = table.length - 1;
+      while (lo <= hi) {
+        const mid = (lo + hi) >> 1;
+        const span = table[mid];
+        if (!span) break;
+        if (line < span.startLine) hi = mid - 1;
+        else if (line > span.endLine) lo = mid + 1;
+        else {
+          const mod = this.modules.get(span.id);
+          const localLine = line - span.startLine + 1;
+          if (mod?.map) {
+            const orig = originalPositionFor(mod.map, { line: localLine, column: Math.max(0, col) });
+            if (orig.line !== null) {
+              const mappedFile = orig.source ?? span.id;
+              return {
+                file: mappedFile,
+                lineNumber: orig.line,
+                column: orig.column ?? col,
+                methodName: orig.name ?? frame.methodName ?? null,
+                collapse: mappedFile.includes("/node_modules/"),
+              };
+            }
+          }
+          return {
+            file: span.id.startsWith("\0") ? span.id : relative(this.options.root, span.id),
+            lineNumber: localLine,
+            column: frame.column ?? null,
+            methodName: frame.methodName ?? null,
+            collapse: span.id.includes("/node_modules/"),
+          };
+        }
+      }
+      return {
+        file,
+        lineNumber: line,
+        column: frame.column ?? null,
+        methodName: frame.methodName ?? null,
+        collapse: false,
+      };
+    });
+  }
+}

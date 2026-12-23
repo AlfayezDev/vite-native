@@ -1,0 +1,165 @@
+import { describe, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
+import { runBundleCli } from "../../src/cli/bundle.ts";
+import { buildNativeBundle } from "../../src/core/hermes.ts";
+import type { NativeBundleManifest } from "../../src/types/protocol.ts";
+import { HERMES_MAGIC, PNG_2X2, symlinkWorkspacePackages } from "../support/fixtures.ts";
+
+export function createReleaseFixture(): string {
+  const dir = mkdtempSync(join(tmpdir(), "vn-release-hermes-"));
+  writeFileSync(
+    join(dir, "package.json"),
+    JSON.stringify({ name: "rn-release-fixture", private: true, main: "expo/AppEntry.js" }),
+  );
+  symlinkWorkspacePackages(dir, ["react", "react-native", "@react-native", "expo", "react-refresh", "vite"]);
+  mkdirSync(join(dir, "assets"), { recursive: true });
+  writeFileSync(join(dir, "assets/hero@2x.png"), PNG_2X2);
+  mkdirSync(join(dir, "app"), { recursive: true });
+  writeFileSync(join(dir, "app/index.tsx"), `export default function Home() { return "HOME_RELEASE_ROUTE"; }\n`);
+  writeFileSync(
+    join(dir, "App.tsx"),
+    `import { Platform, Text } from "react-native";
+import hero from "./assets/hero.png";
+
+class StaticInitCheck {
+  static ready = false;
+  static {
+    StaticInitCheck.ready = true;
+  }
+}
+
+const routes = require.context(process.env.EXPO_ROUTER_APP_ROOT, true, /^\\.\\/.*\\.tsx$/);
+const platformLabel = Platform.select({ ios: "RELEASE_IOS_ONLY", android: "RELEASE_ANDROID_ONLY", default: "OTHER" });
+
+export default function App() {
+  const fns: Array<() => number> = [];
+  for (let i = 0; i < 3; i++) fns.push(() => i);
+  return { Text, hero, ready: StaticInitCheck.ready, platformLabel, routes: routes.keys(), sum: fns.map((f) => f()) };
+}
+`,
+  );
+  return dir;
+}
+
+describe("Release: Rolldown + real hermesc bytecode, bundle CLI & custom adapter seam", () => {
+  test("compiles RN + Expo app to valid Hermes .hbc with composed .hbc.map, typed manifest, assets & Platform.select folding", async () => {
+    const root = createReleaseFixture();
+    try {
+      const res = await buildNativeBundle({
+        root,
+        platform: "android",
+        dev: false,
+        bytecode: true,
+        keepJs: true,
+        report: true,
+      });
+
+      expect(existsSync(res.bundlePath)).toBe(true);
+      expect(existsSync(res.sourcemapPath)).toBe(true);
+      expect(existsSync(res.manifestPath)).toBe(true);
+      expect(Boolean(res.reportPath && existsSync(res.reportPath))).toBe(true);
+
+      const hbcBytes = readFileSync(res.bundlePath);
+      expect(hbcBytes.subarray(0, 8).equals(HERMES_MAGIC)).toBe(true);
+      expect(res.hbcBytes).toBeGreaterThan(1000);
+      expect(res.assetCount).toBeGreaterThanOrEqual(1);
+      expect(existsSync(join(res.assetsDir, "drawable-xhdpi", "assets_hero.png"))).toBe(true);
+
+      const manifest = JSON.parse(readFileSync(res.manifestPath, "utf8")) as NativeBundleManifest;
+      expect(manifest.bundler).toBe("vite-native-rolldown");
+      expect(manifest.platform).toBe("android");
+      expect(manifest.bytecode).toBe(true);
+      expect(manifest.bundleSha256.length).toBe(64);
+
+      const jsText = readFileSync(`${res.bundlePath}.js`, "utf8");
+      expect(jsText).toContain("RELEASE_ANDROID_ONLY");
+      expect(jsText).not.toContain("RELEASE_IOS_ONLY");
+      expect(jsText).toContain("HOME_RELEASE_ROUTE");
+
+      const composedMap = JSON.parse(readFileSync(res.sourcemapPath, "utf8")) as { sources?: string[] };
+      expect(composedMap.sources?.some((s) => s.includes("App.tsx"))).toBe(true);
+      const trace = new AnyMap(composedMap as Parameters<typeof AnyMap>[0]);
+      expect(originalPositionFor(trace, { line: 1, column: 0 })).toBeDefined();
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test("runBundleCli handles exact Android Gradle & iOS react-native-xcode.sh flag sets", async () => {
+    const root = createReleaseFixture();
+    try {
+      const outBundle = join(root, "out/main.jsbundle");
+      const outMap = join(root, "out/main.jsbundle.map");
+      const outAssets = join(root, "out/ios-assets");
+      const exitCode = await runBundleCli(root, [
+        "--entry-file",
+        ".expo/.virtual-metro-entry.js",
+        "--platform",
+        "ios",
+        "--dev",
+        "false",
+        "--minify",
+        "false",
+        "--reset-cache",
+        "--bundle-output",
+        outBundle,
+        "--sourcemap-output",
+        outMap,
+        "--assets-dest",
+        outAssets,
+        "--asset-catalog-dest",
+        join(root, "out/xcassets"),
+        "--config-cmd",
+        "node cli.js config",
+      ]);
+      expect(exitCode).toBe(0);
+      expect(existsSync(outBundle)).toBe(true);
+      expect(existsSync(outMap)).toBe(true);
+      const jsText = readFileSync(outBundle, "utf8");
+      expect(jsText).toContain("RELEASE_IOS_ONLY");
+      expect(jsText).not.toContain("RELEASE_ANDROID_ONLY");
+      expect(existsSync(join(outAssets, "assets/assets/hero@2x.png"))).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test("custom NativeFrameworkAdapter seam allows non-React frameworks to plug into the bundler core", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vn-custom-adapter-"));
+    try {
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "custom-adapter-app", private: true }));
+      symlinkWorkspacePackages(dir, ["vite"]);
+      writeFileSync(join(dir, "main.custom"), `MAGIC_CUSTOM_TOKEN`);
+
+      const res = await buildNativeBundle({
+        root: dir,
+        platform: "android",
+        dev: false,
+        bytecode: false,
+        treeShakeReactNativeImports: false,
+        loadViteConfig: false,
+        adapter: {
+          name: "custom-test",
+          extensions: () => [".custom"],
+          virtualEntry: () => `import msg from "./main.custom"; globalThis.__CUSTOM = msg;\n`,
+          transformPlugins: () => [
+            {
+              name: "custom-compiler",
+              transform(code, id) {
+                if (!id.endsWith(".custom")) return null;
+                return { code: `export default ${JSON.stringify(`COMPILED:${code.trim()}`)};`, map: null };
+              },
+            },
+          ],
+        },
+      });
+      const js = readFileSync(res.bundlePath, "utf8");
+      expect(js).toContain("COMPILED:MAGIC_CUSTOM_TOKEN");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

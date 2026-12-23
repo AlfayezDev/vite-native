@@ -1,0 +1,202 @@
+import { describe, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { repoRoot, symlinkWorkspacePackages } from "../support/fixtures.ts";
+import { createReleaseFixture } from "./hermes-bundle.test.ts";
+
+describe("Release: Consumer E2E Type Safety (`dist/types/`) & Plain Node Packaging (`dist/node/`)", () => {
+  test("every public subpath export passes strict `tsc --noEmit` in a simulated consumer under BOTH bundler and node16 moduleResolution", () => {
+    const consumerDir = mkdtempSync(join(tmpdir(), "vn-consumer-types-"));
+    try {
+      writeFileSync(
+        join(consumerDir, "package.json"),
+        JSON.stringify({ name: "consumer-typecheck", private: true, type: "module" }),
+      );
+      symlinkWorkspacePackages(consumerDir, ["vite", "@jridgewell", "@types"]);
+      symlinkSync(repoRoot, join(consumerDir, "node_modules", "vite-native"));
+
+      writeFileSync(
+        join(consumerDir, "check.ts"),
+        `import viteNativeDefault, {
+  buildNativeBundle,
+  compileToHermesBytecode,
+  findHermesc,
+  reactNativeAdapter,
+  startNativeDevServer,
+  viteNative,
+  withViteNative,
+  type ExpoUpdatesManifest,
+  type HmrServerMessage,
+  type NativeFrameworkAdapter,
+  type ViteNativePluginOptions,
+} from "vite-native";
+import { viteNative as viteSub } from "vite-native/vite";
+import withExpo, { applyGradleViteBundler, applyXcodeViteEnv } from "vite-native/expo";
+import { startNativeDevServer as startSrv } from "vite-native/server";
+import { buildNativeBundle as buildSub } from "vite-native/bundler";
+import type { NativePlatform } from "vite-native/adapter";
+import { parseHmrServerMessage, assertNativePlatform } from "vite-native/protocol";
+
+const platform: NativePlatform = assertNativePlatform("ios", "consumer");
+const opts: ViteNativePluginOptions = { port: 8081, platforms: [platform], worklets: "auto" };
+const plugin = viteNative(opts);
+const plugin2 = viteNativeDefault(opts);
+const plugin3 = viteSub(opts);
+const adapter: NativeFrameworkAdapter = reactNativeAdapter();
+const gradle = applyGradleViteBundler("react {}", true);
+const xcode = applyXcodeViteEnv("", true);
+const msg: HmrServerMessage | null = parseHmrServerMessage('{"type":"connected"}');
+const manifestCheck = (m: ExpoUpdatesManifest) => m.launchAsset.url;
+const expoCfg = withViteNative({ name: "App", slug: "app" });
+const expoCfg2 = withExpo({ name: "App", slug: "app" });
+
+void [
+  plugin,
+  plugin2,
+  plugin3,
+  adapter,
+  gradle,
+  xcode,
+  msg,
+  manifestCheck,
+  expoCfg,
+  expoCfg2,
+  buildNativeBundle,
+  buildSub,
+  compileToHermesBytecode,
+  findHermesc,
+  startNativeDevServer,
+  startSrv,
+];
+`,
+      );
+
+      const tscBin = join(repoRoot, "node_modules", ".bin", "tsc");
+
+      for (const mode of [
+        { name: "bundler", module: "ESNext", moduleResolution: "Bundler" },
+        { name: "node16", module: "Node16", moduleResolution: "Node16" },
+      ]) {
+        const tsconfigPath = join(consumerDir, `tsconfig.${mode.name}.json`);
+        writeFileSync(
+          tsconfigPath,
+          JSON.stringify({
+            compilerOptions: {
+              target: "ES2023",
+              module: mode.module,
+              moduleResolution: mode.moduleResolution,
+              strict: true,
+              noUncheckedIndexedAccess: true,
+              noEmit: true,
+              skipLibCheck: true,
+              types: ["node"],
+            },
+            include: ["check.ts"],
+          }),
+        );
+        const res = spawnSync(tscBin, ["-p", tsconfigPath], { cwd: consumerDir, encoding: "utf8" });
+        if (res.status !== 0) {
+          throw new Error(`Consumer tsc (${mode.name}) failed:\n${res.stdout}\n${res.stderr}`);
+        }
+        expect(res.status).toBe(0);
+      }
+    } finally {
+      rmSync(consumerDir, { recursive: true, force: true });
+    }
+  });
+
+  test("built dist/node artifacts, app.plugin.js, react-native.config.js, and CLI load cleanly in plain Node", () => {
+    const check = spawnSync(
+      process.execPath,
+      [
+        "--input-type=module",
+        "-e",
+        `
+        import rootDefault, { viteNative as rootVite, withViteNative as rootExpo, reactNativeAdapter } from "./dist/node/index.js";
+        import plugin, { viteNative } from "./dist/node/vite-plugin.js";
+        import { startNativeDevServer } from "./dist/node/server.js";
+        import { buildNativeBundle } from "./dist/node/bundler.js";
+        import { parseHmrServerMessage } from "./dist/node/protocol.js";
+        import expoPlugin from "./app.plugin.js";
+        import rnConfig from "./react-native.config.js";
+        import { createRequire } from "node:module";
+        const req = createRequire(import.meta.url);
+        const expoCjs = req("./dist/node/expo-plugin.cjs");
+        if (typeof rootDefault !== "function" || typeof rootVite !== "function" || typeof rootExpo !== "function") throw new Error("root index");
+        if (typeof reactNativeAdapter !== "function") throw new Error("adapter");
+        if (typeof plugin !== "function" || typeof viteNative !== "function") throw new Error("vite-plugin export");
+        if (typeof startNativeDevServer !== "function") throw new Error("server export");
+        if (typeof buildNativeBundle !== "function") throw new Error("bundler export");
+        if (parseHmrServerMessage('{"type":"reload"}')?.type !== "reload") throw new Error("protocol export");
+        if (typeof expoPlugin !== "function") throw new Error("app.plugin.js default export");
+        if (typeof expoCjs.withViteNative !== "function") throw new Error("expo-plugin.cjs export");
+        if (!Array.isArray(rnConfig.commands) || rnConfig.commands.length !== 2) throw new Error("react-native.config.js");
+        console.log("NODE_EXPORTS_OK");
+        `,
+      ],
+      { cwd: repoRoot, encoding: "utf8" },
+    );
+    expect(check.status).toBe(0);
+    expect(check.stdout).toContain("NODE_EXPORTS_OK");
+
+    const cliHelp = spawnSync(process.execPath, ["./dist/node/cli.js", "--help"], {
+      cwd: repoRoot,
+      encoding: "utf8",
+    });
+    expect(cliHelp.status).toBe(0);
+    expect(cliHelp.stdout).toContain("vite-native <command>");
+  });
+
+  test("withViteNative composes through real expo/config-plugins and CLI init/doctor work end-to-end", () => {
+    const root = createReleaseFixture();
+    try {
+      writeFileSync(join(root, "app.json"), JSON.stringify({ expo: { name: "Demo", slug: "demo" } }));
+      mkdirSync(join(root, "android/app"), { recursive: true });
+      mkdirSync(join(root, "ios"), { recursive: true });
+      writeFileSync(join(root, "android/app/build.gradle"), `android {}\nreact {\n    autolinkLibrariesWithApp()\n}\n`);
+
+      const initRes = spawnSync(process.execPath, [resolve(repoRoot, "dist/node/cli.js"), "init"], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(initRes.status).toBe(0);
+      expect(readFileSync(join(root, "app.json"), "utf8")).toContain(`"vite-native"`);
+      expect(readFileSync(join(root, "android/app/build.gradle"), "utf8")).toContain(`bundleCommand = "bundle"`);
+      expect(readFileSync(join(root, "ios/.xcode.env.local"), "utf8")).toContain(`export BUNDLE_COMMAND="bundle"`);
+
+      const docRes = spawnSync(process.execPath, [resolve(repoRoot, "dist/node/cli.js"), "doctor"], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(docRes.status).toBe(0);
+      expect(docRes.stdout).toContain("[ok]   vite:");
+      expect(docRes.stdout).toContain("[ok]   react-native:");
+      expect(docRes.stdout).toContain("[ok]   hermesc:");
+      expect(docRes.stdout).toContain("[ok]   android/app/build.gradle: wired to vite-native");
+      expect(docRes.stdout).toContain("[ok]   ios/.xcode.env.local: wired to vite-native");
+
+      const pluginCheck = spawnSync(
+        process.execPath,
+        [
+          "--input-type=module",
+          "-e",
+          `
+          import withViteNative from "./app.plugin.js";
+          const out = withViteNative({ name: "Demo", slug: "demo", _internal: { projectRoot: ${JSON.stringify(root)} } });
+          if (!out.mods?.android?.appBuildGradle || !out.mods?.ios?.dangerous) {
+            throw new Error("Expected android.appBuildGradle and ios.dangerous mods");
+          }
+          console.log("EXPO_PLUGIN_MODS_OK");
+          `,
+        ],
+        { cwd: repoRoot, encoding: "utf8" },
+      );
+      expect(pluginCheck.status).toBe(0);
+      expect(pluginCheck.stdout).toContain("EXPO_PLUGIN_MODS_OK");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

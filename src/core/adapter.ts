@@ -1,0 +1,154 @@
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Plugin } from "vite";
+import type { NativeLoadResult } from "../types/rolldown.ts";
+
+export type NativePlatform = "ios" | "android";
+
+export type BabelPluginSpec = string | [string, Record<string, unknown>];
+
+export type WorkletsOption =
+  | boolean
+  | "auto"
+  | {
+      enabled?: boolean | "auto";
+      /** Extra regexes matching file paths or contents that must run the worklets/reanimated Babel plugin. */
+      include?: readonly RegExp[];
+      /** Run worklets plugin on every non-node_modules JS/TS file (slowest, guaranteed zero misses). */
+      all?: boolean;
+    };
+
+export type BabelEscapeHatch = {
+  plugins?: readonly BabelPluginSpec[];
+  /** File path or source regexes that should run `plugins`. Defaults to non-node_modules JS/TS files when `plugins` is set. */
+  include?: readonly RegExp[];
+  exclude?: readonly RegExp[];
+};
+
+export type ViteNativeOptions = {
+  /** Project root (defaults to Vite `config.root` or `process.cwd()`). */
+  root?: string;
+  /** Target platform for single-platform builds. */
+  platform: NativePlatform;
+  /** Development mode (`__DEV__ = true`) vs production release (`__DEV__ = false`). */
+  dev?: boolean;
+  /** Explicit entry file path relative to `root` (defaults to auto-detected RN/Expo entry). */
+  entryFile?: string;
+  /** Additional file extensions treated as React Native static assets (e.g. `[".db", ".wasm"]`). */
+  assetExtensions?: readonly string[];
+  /** Rewrite `import { View, ... } from "react-native"` to deep subpaths in production bundles (default `!dev`). */
+  treeShakeReactNativeImports?: boolean;
+  /** React Fast Refresh in dev builds (default `true`). */
+  fastRefresh?: boolean;
+  /** Auto-detect and selectively run `react-native-worklets/plugin` or `react-native-reanimated/plugin` (default `"auto"`). */
+  worklets?: WorkletsOption;
+  /** Enable `babel-plugin-react-compiler` (`"auto"` reads `app.config` `experiments.reactCompiler`, default `"auto"`). */
+  reactCompiler?: boolean | "auto" | Record<string, unknown>;
+  /** Custom Babel plugin escape hatch for libraries that require Babel transforms. */
+  babel?: BabelEscapeHatch;
+  /** Override `expo-router` app directory relative to `root` (auto-detected from `app/` or `src/app/` or `app.config`). */
+  routerRoot?: string;
+  /** `expo-router` import mode: `"sync"` (default) or `"lazy"`. */
+  routerImportMode?: "sync" | "lazy";
+  /** How to handle `.css` imports on native when no CSS plugin handles them (default `"ignore"`). */
+  css?: "ignore" | "error";
+  /** Packages replaced with runtime-throwing stubs in native bundles. */
+  stubbedPackages?: readonly string[];
+  /** Absolute file paths replaced with runtime-throwing stubs. */
+  stubbedFiles?: readonly string[];
+  /** Absolute directory paths whose files are replaced with runtime-throwing stubs. */
+  stubbedDirectories?: readonly string[];
+  /** Package names pinned to resolve from `root/package.json` to avoid duplicates in monorepos. */
+  singletons?: readonly string[];
+  /** Additional public env variables exposed on `process.env` and `import.meta.env`. */
+  env?: Record<string, string>;
+  /** Persistent disk cache directory (defaults to `<root>/.vite-native/cache`). */
+  cacheDir?: string;
+  /** Disable reading/writing persistent transform caches (`--reset-cache`). */
+  resetCache?: boolean;
+  /** Load `resolve.alias`, `define`, and `viteNative(...)` options from `vite.config.*` (default `true`). */
+  loadViteConfig?: boolean;
+  /** Framework adapter (defaults to built-in React Native + Expo adapter). */
+  adapter?: NativeFrameworkAdapter;
+};
+
+export type ResolvedNativeOptions = {
+  root: string;
+  platform: NativePlatform;
+  dev: boolean;
+  entryFile?: string;
+  assetExtensions: readonly string[];
+  treeShakeReactNativeImports: boolean;
+  fastRefresh: boolean;
+  worklets: WorkletsOption;
+  reactCompiler: boolean | "auto" | Record<string, unknown>;
+  babel?: BabelEscapeHatch;
+  routerRoot?: string;
+  routerImportMode: "sync" | "lazy";
+  css: "ignore" | "error";
+  stubbedPackages: readonly string[];
+  stubbedFiles: readonly string[];
+  stubbedDirectories: readonly string[];
+  singletons: readonly string[];
+  publicEnv: Record<string, string>;
+  cacheDir: string;
+  resetCache: boolean;
+  adapter: NativeFrameworkAdapter;
+};
+
+export type WatchInvalidationContext = {
+  /** Currently loaded module IDs in the dev graph. */
+  hasModule(id: string): boolean;
+  /** Marks a module ID (including virtual IDs) to be recompiled on this file event. */
+  invalidate(id: string): void;
+  /** All currently loaded module IDs. */
+  moduleIds(): Iterable<string>;
+};
+
+export type DevMiddlewareContext = {
+  root: string;
+  port: number;
+  platforms: readonly NativePlatform[];
+  entryFor(platform: NativePlatform): string;
+};
+
+/**
+ * Extension seam allowing non-React frameworks (such as `expo-svelte`) to reuse the core
+ * Vite 8 / Rolldown + Hermes bundler & dev server with custom compilation, virtual modules, and HMR.
+ */
+export interface NativeFrameworkAdapter {
+  readonly name: string;
+  /** Extra file extensions appended/prepended per platform tier (e.g. `.svelte`). */
+  extensions?(platform: NativePlatform): readonly string[];
+  /** Virtual entry source code loaded for `\0vite-native:entry`. */
+  virtualEntry(options: ResolvedNativeOptions): string;
+  /** Device-side HMR client file path replacing `react-native/Libraries/Utilities/HMRClient` in dev. */
+  hmrClientPath?(options: ResolvedNativeOptions): string | undefined;
+  /** Whether the dev runtime prelude should enable React Fast Refresh boundary semantics. */
+  useReactFastRefresh?(options: ResolvedNativeOptions): boolean;
+  /** Custom resolveId hook run inside the core native resolver. */
+  resolveId?(
+    source: string,
+    importer: string | undefined,
+    options: ResolvedNativeOptions,
+  ): string | null | undefined | Promise<string | null | undefined>;
+  /** Custom load hook for adapter-owned virtual module IDs. */
+  load?(
+    id: string,
+    options: ResolvedNativeOptions,
+  ): NativeLoadResult | null | undefined | Promise<NativeLoadResult | null | undefined>;
+  /** Additional transform plugins (run between Flow/Codegen and Hermes compat). */
+  transformPlugins?(options: ResolvedNativeOptions): Plugin[];
+  /** Extra HTTP middleware mounted on the dev server (e.g. Expo Go manifest endpoint). */
+  configureDevMiddleware?(
+    ctx: DevMiddlewareContext,
+  ): ((req: IncomingMessage, res: ServerResponse, next: () => void) => void | Promise<void>) | undefined;
+  /** Called on file change/add/unlink so the adapter can invalidate virtual modules (e.g. `require.context`). */
+  onFileEvent?(
+    event: "change" | "add" | "unlink",
+    absFilePath: string,
+    options: ResolvedNativeOptions,
+    ctx: WatchInvalidationContext,
+  ): void;
+  /** Clears any per-build caches inside the adapter when files change. */
+  invalidateCaches?(): void;
+}

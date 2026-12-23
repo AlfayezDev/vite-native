@@ -1,0 +1,5 @@
+node_modules/
+.vite-native/
+.claude/settings.local.json
+*.tgz
+.DS_Store

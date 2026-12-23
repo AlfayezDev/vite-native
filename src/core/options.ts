@@ -1,0 +1,319 @@
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { reactNativeAdapter } from "../react-native/adapter.ts";
+import { validateViteNativeOptions } from "../types/config.ts";
+import type { ResolvedNativeOptions, ViteNativeOptions } from "./adapter.ts";
+
+export type UserViteNativeConfig = Partial<
+  Pick<
+    ViteNativeOptions,
+    | "entryFile"
+    | "assetExtensions"
+    | "treeShakeReactNativeImports"
+    | "fastRefresh"
+    | "worklets"
+    | "reactCompiler"
+    | "babel"
+    | "routerRoot"
+    | "routerImportMode"
+    | "css"
+    | "stubbedPackages"
+    | "stubbedFiles"
+    | "stubbedDirectories"
+    | "singletons"
+    | "adapter"
+  >
+> & {
+  alias: Record<string, string>;
+  define: Record<string, string>;
+};
+
+const USER_VITE_CONFIG_FILES = [
+  "vite.config.ts",
+  "vite.config.mts",
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.cjs",
+] as const;
+
+const SHARED_OPTION_KEYS = [
+  "entryFile",
+  "assetExtensions",
+  "treeShakeReactNativeImports",
+  "fastRefresh",
+  "worklets",
+  "reactCompiler",
+  "babel",
+  "routerRoot",
+  "routerImportMode",
+  "css",
+  "stubbedPackages",
+  "stubbedFiles",
+  "stubbedDirectories",
+  "singletons",
+  "adapter",
+] as const;
+
+type SharedKey = (typeof SHARED_OPTION_KEYS)[number];
+type SharedOptions = Pick<UserViteNativeConfig, SharedKey>;
+
+export const DEFAULT_SINGLETONS: readonly string[] = [
+  "react",
+  "react-native",
+  "react/jsx-runtime",
+  "react/jsx-dev-runtime",
+  "expo",
+  "expo-router",
+  "expo-modules-core",
+];
+
+async function flattenPlugins(input: unknown, depth = 0): Promise<Array<Record<string, unknown>>> {
+  if (depth > 4 || input == null) return [];
+  const awaited = await input;
+  if (Array.isArray(awaited)) {
+    const out: Array<Record<string, unknown>> = [];
+    for (const item of awaited) out.push(...(await flattenPlugins(item, depth + 1)));
+    return out;
+  }
+  if (typeof awaited === "object") return [awaited as Record<string, unknown>];
+  return [];
+}
+
+/**
+ * Guards `Error.captureStackTrace` / `Error.prepareStackTrace` around Vite operations in Bun/JSC
+ * after `@babel/core` installs `Error.prepareStackTrace`.
+ */
+export async function withViteSafeErrorCapture<T>(fn: () => Promise<T>): Promise<T> {
+  const errCtor = Error as ErrorConstructor & {
+    prepareStackTrace?: unknown;
+    captureStackTrace?: (targetObject: object, constructorOpt?: unknown) => void;
+  };
+  const prevPrepare = errCtor.prepareStackTrace;
+  const origCapture = errCtor.captureStackTrace;
+  if (prevPrepare !== undefined) Reflect.deleteProperty(errCtor, "prepareStackTrace");
+  if (typeof origCapture === "function") {
+    errCtor.captureStackTrace = function safeCaptureStackTrace(targetObject: object, constructorOpt?: unknown) {
+      try {
+        origCapture.call(this, targetObject, constructorOpt);
+      } catch {
+        if (targetObject && typeof targetObject === "object") {
+          (targetObject as { stack?: string }).stack = new Error().stack;
+        }
+      }
+    };
+  }
+  try {
+    return await fn();
+  } finally {
+    if (typeof origCapture === "function") errCtor.captureStackTrace = origCapture;
+    if (prevPrepare !== undefined) errCtor.prepareStackTrace = prevPrepare;
+  }
+}
+
+export async function loadVite(root: string): Promise<typeof import("vite")> {
+  try {
+    const viteEntry = createRequire(join(resolve(root), "package.json")).resolve("vite");
+    return (await import(pathToFileURL(viteEntry).href)) as typeof import("vite");
+  } catch {
+    return await import("vite");
+  }
+}
+
+export function mergeUserViteConfig<T extends Partial<SharedOptions>>(
+  input: T,
+  userConfig: Partial<SharedOptions>,
+): T & SharedOptions {
+  const merged = { ...input } as T & SharedOptions;
+  for (const key of SHARED_OPTION_KEYS) {
+    if (merged[key] === undefined && userConfig[key] !== undefined) {
+      (merged as Record<string, unknown>)[key] = userConfig[key];
+    }
+  }
+  return merged;
+}
+
+export function buildNativeDefines(
+  options: Pick<ResolvedNativeOptions, "dev" | "platform" | "publicEnv">,
+  extraDefine?: Readonly<Record<string, string>>,
+): Record<string, string> {
+  const mode = options.dev ? "development" : "production";
+  const define: Record<string, string> = {
+    ...extraDefine,
+    __DEV__: JSON.stringify(options.dev),
+    "process.env.NODE_ENV": JSON.stringify(mode),
+    "process.env.EXPO_OS": JSON.stringify(options.platform),
+    global: "globalThis",
+  };
+  if (!options.dev) {
+    define["Platform.OS"] = JSON.stringify(options.platform);
+  }
+  for (const [key, value] of Object.entries(options.publicEnv)) {
+    const serialized = JSON.stringify(value);
+    define[`process.env.${key}`] = serialized;
+    define[`import.meta.env.${key}`] = serialized;
+  }
+  define["import.meta.env.DEV"] = JSON.stringify(options.dev);
+  define["import.meta.env.PROD"] = JSON.stringify(!options.dev);
+  define["import.meta.env.MODE"] = JSON.stringify(mode);
+  return define;
+}
+
+const COPY_PROPS_RE =
+  /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,300}?:\s*)\(\)\s*=>\s*\3\[\2\],/g;
+const UNSAFE_COPY_PROPS_RE =
+  /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,300}?:\s*\(\)\s*=>/;
+
+/** Patches esbuild/Rolldown's `__copyProps` helper for Hermes single-slot `for (let ...)` safety. */
+export function patchCopyPropsForHermes(code: string, bundler: string): string {
+  if (!code.includes("var __copyProps")) return code;
+  const patched = code.replace(COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),");
+  if (UNSAFE_COPY_PROPS_RE.test(patched)) {
+    throw new Error(`vite-native: failed to patch ${bundler} __copyProps for Hermes block-scoping safety`);
+  }
+  return patched;
+}
+
+export async function loadUserViteNativeConfig(
+  root: string,
+  command: "serve" | "build",
+): Promise<UserViteNativeConfig> {
+  const empty: UserViteNativeConfig = { alias: {}, define: {} };
+  const absRoot = resolve(root);
+  if (!USER_VITE_CONFIG_FILES.some((file) => existsSync(join(absRoot, file)))) return empty;
+
+  try {
+    return await withViteSafeErrorCapture(async () => {
+      const { loadConfigFromFile } = await loadVite(absRoot);
+      if (!loadConfigFromFile) return empty;
+      const result = await loadConfigFromFile(
+        { command, mode: command === "serve" ? "development" : "production" },
+        undefined,
+        absRoot,
+        "silent",
+      );
+      const config = result?.config;
+      if (!config) return empty;
+
+      const alias: Record<string, string> = {};
+      const rawAlias = config.resolve?.alias;
+      if (Array.isArray(rawAlias)) {
+        for (const entry of rawAlias) {
+          if (entry && typeof entry.find === "string" && typeof entry.replacement === "string") {
+            alias[entry.find] = entry.replacement;
+          }
+        }
+      } else if (rawAlias && typeof rawAlias === "object") {
+        for (const [k, v] of Object.entries(rawAlias)) {
+          if (typeof v === "string") alias[k] = v;
+        }
+      }
+
+      const define: Record<string, string> = {};
+      if (config.define && typeof config.define === "object") {
+        for (const [k, v] of Object.entries(config.define)) {
+          if (v !== undefined) define[k] = typeof v === "string" ? v : JSON.stringify(v);
+        }
+      }
+
+      const extracted: Partial<SharedOptions> = {};
+      const plugins = await flattenPlugins(config.plugins);
+      for (const plugin of plugins) {
+        const opts = plugin._viteNativeOptions as Partial<SharedOptions> | undefined;
+        if (opts && typeof opts === "object") {
+          for (const key of SHARED_OPTION_KEYS) {
+            if (opts[key] !== undefined) (extracted as Record<string, unknown>)[key] = opts[key];
+          }
+        }
+      }
+
+      return { ...extracted, alias, define };
+    });
+  } catch {
+    return empty;
+  }
+}
+
+function parseDotEnvFile(file: string): Record<string, string> {
+  if (!existsSync(file)) return {};
+  const out: Record<string, string> = {};
+  try {
+    for (const rawLine of readFileSync(file, "utf8").split(/\r?\n/)) {
+      const line = rawLine.trim();
+      if (!line || line.startsWith("#")) continue;
+      const eq = line.indexOf("=");
+      if (eq <= 0) continue;
+      const key = line.slice(0, eq).trim();
+      let val = line.slice(eq + 1).trim();
+      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+        val = val.slice(1, -1);
+      }
+      if (/^[A-Za-z_$][\w$]*$/.test(key)) out[key] = val;
+    }
+  } catch {
+    /* ignore */
+  }
+  return out;
+}
+
+function collectPublicEnv(root: string, extra: Record<string, string> | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  const isPublic = (key: string) =>
+    key.startsWith("EXPO_PUBLIC_") || key.startsWith("PUBLIC_") || key.startsWith("VITE_");
+  const dirs: string[] = [];
+  let cur = root;
+  for (let i = 0; i < 3; i++) {
+    dirs.unshift(cur);
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    cur = parent;
+  }
+  for (const dir of dirs) {
+    for (const name of [".env", ".env.local"]) {
+      for (const [key, value] of Object.entries(parseDotEnvFile(join(dir, name)))) {
+        if (isPublic(key)) out[key] = value;
+      }
+    }
+  }
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined && isPublic(key)) out[key] = value;
+  }
+  if (extra) {
+    for (const [key, value] of Object.entries(extra)) out[key] = value;
+  }
+  return out;
+}
+
+export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNativeOptions {
+  validateViteNativeOptions(options);
+  const root = resolve(options.root ?? process.cwd());
+  const dev = options.dev ?? false;
+  const singletons = options.singletons
+    ? [...new Set([...DEFAULT_SINGLETONS, ...options.singletons])]
+    : [...DEFAULT_SINGLETONS];
+
+  return {
+    root,
+    platform: options.platform,
+    dev,
+    entryFile: options.entryFile,
+    assetExtensions: options.assetExtensions ?? [],
+    treeShakeReactNativeImports: options.treeShakeReactNativeImports ?? !dev,
+    fastRefresh: options.fastRefresh ?? true,
+    worklets: options.worklets ?? "auto",
+    reactCompiler: options.reactCompiler ?? "auto",
+    babel: options.babel,
+    routerRoot: options.routerRoot,
+    routerImportMode: options.routerImportMode ?? "sync",
+    css: options.css ?? "ignore",
+    stubbedPackages: options.stubbedPackages ?? [],
+    stubbedFiles: options.stubbedFiles ?? [],
+    stubbedDirectories: options.stubbedDirectories ?? [],
+    singletons,
+    publicEnv: collectPublicEnv(root, options.env),
+    cacheDir: options.cacheDir ?? join(root, ".vite-native", "cache"),
+    resetCache: options.resetCache ?? false,
+    adapter: options.adapter ?? reactNativeAdapter(),
+  };
+}
