@@ -406,6 +406,112 @@ function createExpoUpdatesEmbeddedManifest(assets, platform) {
   };
 }
 
+// src/core/babel.ts
+import { createHash as createHash2 } from "node:crypto";
+import { existsSync as existsSync2, mkdirSync as mkdirSync2, readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { createRequire } from "node:module";
+import { join as join2 } from "node:path";
+import remapping from "@jridgewell/remapping";
+var selfRequire = createRequire(import.meta.url);
+var babelEnvName = (dev) => dev ? "development" : process.env.BABEL_ENV || "production";
+function setDefaultNodeEnv(dev) {
+  process.env.NODE_ENV ||= dev ? "development" : "production";
+}
+function sha256Short(...parts) {
+  const h = createHash2("sha256");
+  for (const part of parts) {
+    h.update(part);
+    h.update("\0");
+  }
+  return h.digest("hex").slice(0, 32);
+}
+function readDiskCache(dir, key, reset) {
+  if (reset) return void 0;
+  const file = join2(dir, `${key}.json`);
+  if (!existsSync2(file)) return void 0;
+  try {
+    return JSON.parse(readFileSync2(file, "utf8"));
+  } catch {
+    return void 0;
+  }
+}
+function writeDiskCache(dir, key, entry) {
+  try {
+    mkdirSync2(dir, { recursive: true });
+    writeFileSync2(join2(dir, `${key}.json`), JSON.stringify(entry));
+  } catch {
+  }
+}
+function composeMaps(maps) {
+  const present = maps.filter((m) => m != null);
+  if (present.length === 0) return null;
+  if (present.length === 1) return present[0] ?? null;
+  return remapping(present.slice().reverse(), () => null);
+}
+function createBabelPluginResolver(projectRoot) {
+  const anchors = [];
+  const seen = /* @__PURE__ */ new Set();
+  const addAnchor = (from, pkg) => {
+    try {
+      const target = from.resolve(pkg);
+      if (seen.has(target)) return void 0;
+      seen.add(target);
+      const r = createRequire(target);
+      anchors.push(r);
+      return r;
+    } catch {
+      return void 0;
+    }
+  };
+  const appReq = createRequire(join2(projectRoot, "package.json"));
+  anchors.push(appReq);
+  addAnchor(appReq, "babel-preset-expo/package.json");
+  const expoReq = addAnchor(appReq, "expo/package.json");
+  if (expoReq) addAnchor(expoReq, "babel-preset-expo/package.json");
+  const rnReq = addAnchor(appReq, "react-native/package.json");
+  if (rnReq) addAnchor(rnReq, "@react-native/babel-preset/package.json");
+  anchors.push(selfRequire);
+  return (name) => {
+    for (const req of anchors) {
+      try {
+        return req.resolve(name);
+      } catch {
+      }
+    }
+    return void 0;
+  };
+}
+var babelCache = /* @__PURE__ */ new Map();
+function loadBabelTransformSync(projectRoot) {
+  const cached = babelCache.get(projectRoot);
+  if (cached) return cached;
+  const tryLoad = (anchor) => {
+    try {
+      const mod = createRequire(anchor)("@babel/core");
+      return mod.transformSync;
+    } catch {
+      return void 0;
+    }
+  };
+  const fn = tryLoad(join2(projectRoot, "package.json")) ?? tryLoad(import.meta.url);
+  if (!fn) throw new Error("vite-native: `@babel/core` is required for Flow/Codegen/Worklets/Hermes native transforms");
+  babelCache.set(projectRoot, fn);
+  return fn;
+}
+function runBabelTransform(projectRoot, code, opts) {
+  const transformSync = loadBabelTransformSync(projectRoot);
+  const errCtor = Error;
+  const prevPrepare = errCtor.prepareStackTrace;
+  try {
+    return transformSync(code, opts);
+  } finally {
+    if (errCtor.prepareStackTrace !== prevPrepare) {
+      if (prevPrepare === void 0) Reflect.deleteProperty(errCtor, "prepareStackTrace");
+      else errCtor.prepareStackTrace = prevPrepare;
+    }
+  }
+}
+
 // src/core/options.ts
 import { existsSync as existsSync6, readFileSync as readFileSync5 } from "node:fs";
 import { createRequire as createRequire6 } from "node:module";
@@ -416,13 +522,13 @@ import { pathToFileURL } from "node:url";
 import { sep as sep3 } from "node:path";
 
 // src/core/package-root.ts
-import { existsSync as existsSync2 } from "node:fs";
-import { dirname as dirname2, join as join2, resolve as resolve2 } from "node:path";
+import { existsSync as existsSync3 } from "node:fs";
+import { dirname as dirname2, join as join3, resolve as resolve2 } from "node:path";
 import { fileURLToPath } from "node:url";
 function findPackageRoot(startDir) {
   let dir = startDir;
   for (let i = 0; i < 6; i++) {
-    if (existsSync2(join2(dir, "package.json"))) return dir;
+    if (existsSync3(join3(dir, "package.json"))) return dir;
     const parent = dirname2(dir);
     if (parent === dir) break;
     dir = parent;
@@ -473,108 +579,6 @@ function toLoadResult(code, moduleType) {
 
 // src/react-native/babel-compat.ts
 import { join as join6 } from "node:path";
-
-// src/core/babel.ts
-import { createHash as createHash2 } from "node:crypto";
-import { existsSync as existsSync3, mkdirSync as mkdirSync2, readFileSync as readFileSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { createRequire } from "node:module";
-import { join as join3 } from "node:path";
-import remapping from "@jridgewell/remapping";
-var selfRequire = createRequire(import.meta.url);
-function sha256Short(...parts) {
-  const h = createHash2("sha256");
-  for (const part of parts) {
-    h.update(part);
-    h.update("\0");
-  }
-  return h.digest("hex").slice(0, 32);
-}
-function readDiskCache(dir, key, reset) {
-  if (reset) return void 0;
-  const file = join3(dir, `${key}.json`);
-  if (!existsSync3(file)) return void 0;
-  try {
-    return JSON.parse(readFileSync2(file, "utf8"));
-  } catch {
-    return void 0;
-  }
-}
-function writeDiskCache(dir, key, entry) {
-  try {
-    mkdirSync2(dir, { recursive: true });
-    writeFileSync2(join3(dir, `${key}.json`), JSON.stringify(entry));
-  } catch {
-  }
-}
-function composeMaps(maps) {
-  const present = maps.filter((m) => m != null);
-  if (present.length === 0) return null;
-  if (present.length === 1) return present[0] ?? null;
-  return remapping(present.slice().reverse(), () => null);
-}
-function createBabelPluginResolver(projectRoot) {
-  const anchors = [];
-  const seen = /* @__PURE__ */ new Set();
-  const addAnchor = (from, pkg) => {
-    try {
-      const target = from.resolve(pkg);
-      if (seen.has(target)) return void 0;
-      seen.add(target);
-      const r = createRequire(target);
-      anchors.push(r);
-      return r;
-    } catch {
-      return void 0;
-    }
-  };
-  const appReq = createRequire(join3(projectRoot, "package.json"));
-  anchors.push(appReq);
-  addAnchor(appReq, "babel-preset-expo/package.json");
-  const expoReq = addAnchor(appReq, "expo/package.json");
-  if (expoReq) addAnchor(expoReq, "babel-preset-expo/package.json");
-  const rnReq = addAnchor(appReq, "react-native/package.json");
-  if (rnReq) addAnchor(rnReq, "@react-native/babel-preset/package.json");
-  anchors.push(selfRequire);
-  return (name) => {
-    for (const req of anchors) {
-      try {
-        return req.resolve(name);
-      } catch {
-      }
-    }
-    return void 0;
-  };
-}
-var babelCache = /* @__PURE__ */ new Map();
-function loadBabelTransformSync(projectRoot) {
-  const cached = babelCache.get(projectRoot);
-  if (cached) return cached;
-  const tryLoad = (anchor) => {
-    try {
-      const mod = createRequire(anchor)("@babel/core");
-      return mod.transformSync;
-    } catch {
-      return void 0;
-    }
-  };
-  const fn = tryLoad(join3(projectRoot, "package.json")) ?? tryLoad(import.meta.url);
-  if (!fn) throw new Error("vite-native: `@babel/core` is required for Flow/Codegen/Worklets/Hermes native transforms");
-  babelCache.set(projectRoot, fn);
-  return fn;
-}
-function runBabelTransform(projectRoot, code, opts) {
-  const transformSync = loadBabelTransformSync(projectRoot);
-  const errCtor = Error;
-  const prevPrepare = errCtor.prepareStackTrace;
-  try {
-    return transformSync(code, opts);
-  } finally {
-    if (errCtor.prepareStackTrace !== prevPrepare) {
-      if (prevPrepare === void 0) Reflect.deleteProperty(errCtor, "prepareStackTrace");
-      else errCtor.prepareStackTrace = prevPrepare;
-    }
-  }
-}
 
 // src/core/oxc.ts
 import { createRequire as createRequire2 } from "node:module";
@@ -1177,6 +1181,21 @@ function needsLoopBlockScoping(code, filename = "module.js", projectRoot) {
   return false;
 }
 
+// src/core/replacements.ts
+var countLines = (text) => text.split("\n").length - 1;
+function applyReplacements(code, replacements) {
+  const sorted = [...replacements].sort((a, b) => b.start - a.start || b.end - a.end);
+  let out = code;
+  let lastStart = Number.POSITIVE_INFINITY;
+  for (const { start, end, text } of sorted) {
+    if (end > lastStart) continue;
+    const missing = countLines(code.slice(start, end)) - countLines(text);
+    out = out.slice(0, start) + text + "\n".repeat(Math.max(0, missing)) + out.slice(end);
+    lastStart = start;
+  }
+  return out;
+}
+
 // src/react-native/expo-router.ts
 import { createHash as createHash3 } from "node:crypto";
 import { existsSync as existsSync4, readdirSync as readdirSync2, readFileSync as readFileSync3 } from "node:fs";
@@ -1269,7 +1288,6 @@ function transformExpoRouterAndRequireContext(code, filename, options, routerApp
     return null;
   };
   const replacements = [];
-  const coveredRanges = [];
   walkAst(parsed.program, (node) => {
     if (node.type === "CallExpression" && node.start != null && node.end != null) {
       const callee = node.callee;
@@ -1295,7 +1313,6 @@ function transformExpoRouterAndRequireContext(code, filename, options, routerApp
             platform: options.platform
           });
           replacements.push({ start: node.start, end: node.end, text: `require(${JSON.stringify(spec)})` });
-          coveredRanges.push({ start: node.start, end: node.end });
           return false;
         }
       }
@@ -1315,16 +1332,7 @@ function transformExpoRouterAndRequireContext(code, filename, options, routerApp
     return void 0;
   });
   if (replacements.length === 0) return null;
-  replacements.sort((a, b) => b.start - a.start || b.end - a.end);
-  let out = code;
-  let lastStart = Number.POSITIVE_INFINITY;
-  for (const rep of replacements) {
-    if (rep.end > lastStart) continue;
-    if (coveredRanges.some((r) => rep.start > r.start && rep.end <= r.end)) continue;
-    out = out.slice(0, rep.start) + rep.text + out.slice(rep.end);
-    lastStart = rep.start;
-  }
-  return out;
+  return applyReplacements(code, replacements);
 }
 var OTHER_PLATFORM_RE = {
   android: /\.(?:ios|web)\.[^.]+$/i,
@@ -1568,8 +1576,9 @@ function foldPlatformSelect(code, id, platform, projectRoot) {
           }
           if (canFold) {
             const picked = byKey.get(platform) ?? byKey.get("native") ?? byKey.get("default");
-            const replacementText = picked ? `(${code.slice(picked.start, picked.end)})` : "undefined";
-            replacements.push({ start: node.start, end: node.end, text: replacementText });
+            const linesBefore = picked ? "\n".repeat(countLines(code.slice(node.start, picked.start))) : "";
+            const text = picked ? `(${linesBefore}${code.slice(picked.start, picked.end)})` : "undefined";
+            replacements.push({ start: node.start, end: node.end, text });
             return;
           }
         }
@@ -1626,19 +1635,12 @@ function foldPlatformSelect(code, id, platform, projectRoot) {
   };
   visit(parsed.program, /* @__PURE__ */ new Set());
   if (replacements.length === 0) return null;
-  replacements.sort((a, b) => b.start - a.start || b.end - a.end);
-  let out = code;
-  let lastStart = Number.POSITIVE_INFINITY;
-  for (const rep of replacements) {
-    if (rep.end > lastStart) continue;
-    out = out.slice(0, rep.start) + rep.text + out.slice(rep.end);
-    lastStart = rep.start;
-  }
-  return out;
+  return applyReplacements(code, replacements);
 }
 function createReactBabelCompatPlugins(options) {
   const tryResolve = createBabelPluginResolver(options.root);
   const plugins = [];
+  const envName = babelEnvName(options.dev);
   const babelCacheDir = join6(options.cacheDir, "babel-compat");
   const reactCompiler = resolveReactCompilerConfig(options, tryResolve);
   const worklets = resolveWorkletsConfig(options.worklets, tryResolve);
@@ -1679,8 +1681,10 @@ function createReactBabelCompatPlugins(options) {
           }
           if (activePlugins.length === 0) return null;
           const key = sha256Short(
-            "babel-compat-v2",
+            "babel-compat-v3",
             options.dev ? "dev" : "prod",
+            envName,
+            process.env.NODE_ENV ?? "",
             options.platform,
             // Options may hold functions, such as React Compiler's `sources`.
             JSON.stringify(activePlugins, (_, v) => typeof v === "function" || v instanceof RegExp ? String(v) : v),
@@ -1702,9 +1706,11 @@ function createReactBabelCompatPlugins(options) {
           const parserPlugins = isTs ? [] : ["jsx"];
           const res = runBabelTransform(options.root, inputCode, {
             filename: id,
+            envName,
             babelrc: false,
             configFile: false,
-            compact: true,
+            // Release builds edit the result without a source map, which needs statements on their own lines.
+            compact: options.dev,
             sourceMaps: true,
             parserOpts: { plugins: parserPlugins },
             plugins: activePlugins
@@ -2028,6 +2034,7 @@ function createReactFastRefreshPlugin(options) {
         const isTs = /\.tsx?$/.test(id);
         const res = runBabelTransform(options.root, rawCode, {
           filename: id,
+          envName: "development",
           babelrc: false,
           configFile: false,
           sourceMaps: true,
@@ -3181,7 +3188,7 @@ function rewriteImportDecl(stmt, symbols) {
     lines.push(esmImportLine(local.name, target));
   }
   if (lines.length === 0) return null;
-  return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
+  return { start: stmt.start, end: stmt.end, text: lines.join(" ") };
 }
 function rewriteExportDecl(stmt, symbols) {
   const source = readStringLiteral(stmt.source);
@@ -3200,7 +3207,7 @@ function rewriteExportDecl(stmt, symbols) {
     lines.push(esmReexportLine(exportedName, target));
   }
   if (lines.length === 0) return null;
-  return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
+  return { start: stmt.start, end: stmt.end, text: lines.join(" ") };
 }
 function rewriteCjsDestructure(stmt, symbols) {
   const declarations = Array.isArray(stmt.declarations) ? stmt.declarations : [];
@@ -3226,7 +3233,7 @@ function rewriteCjsDestructure(stmt, symbols) {
     if (!target) return null;
     lines.push(`${String(stmt.kind)} ${value.name} = ${cjsRequireExpr(target)};`);
   }
-  return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
+  return { start: stmt.start, end: stmt.end, text: lines.join(" ") };
 }
 function rewriteMemberRequire(expr, symbols) {
   const property = expr.property;
@@ -3267,15 +3274,7 @@ function rewriteReactNativeImports(code, id, projectRoot) {
     }
   });
   if (replacements.length === 0) return null;
-  replacements.sort((a, b) => b.start - a.start || b.end - a.end);
-  let out = code;
-  let lastStart = Number.POSITIVE_INFINITY;
-  for (const rep of replacements) {
-    if (rep.end > lastStart) continue;
-    out = out.slice(0, rep.start) + rep.text + out.slice(rep.end);
-    lastStart = rep.start;
-  }
-  return out;
+  return applyReplacements(code, replacements);
 }
 
 // src/core/transform.ts
@@ -3697,6 +3696,7 @@ function runsLikeMetro(id) {
 }
 async function buildNativeBundle(input) {
   const tStart = performance.now();
+  setDefaultNodeEnv(Boolean(input.dev));
   const rootDir = resolve9(input.root ?? process.cwd());
   const userConfig = input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(rootDir, input.dev ? "serve" : "build");
   const options = resolveNativeOptions(mergeUserViteConfig({ ...input, root: rootDir }, userConfig));

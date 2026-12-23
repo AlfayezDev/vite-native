@@ -381,4 +381,61 @@ globalThis.__RESULT = {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("source maps keep the original lines, and Babel plugins run as production", async () => {
+    const dir = createReleaseFixture();
+    const nodeEnv = process.env.NODE_ENV;
+    try {
+      writeFileSync(
+        join(dir, "env-plugin.cjs"),
+        `module.exports = ({ types: t }) => ({ visitor: { Identifier(path, state) {
+  if (path.node.name === "BABEL_ENV_NAME") path.replaceWith(t.stringLiteral(state.file.opts.envName));
+} } });`,
+      );
+      writeFileSync(
+        join(dir, "App.tsx"),
+        `import {
+  Platform,
+  Text,
+  View,
+} from "react-native";
+
+const label = Platform.select({
+  ios: "IOS",
+  android: "ANDROID",
+  default: "OTHER",
+});
+
+export default function App() {
+  if (globalThis.broken) throw new Error("MARKED_LINE");
+  return ["ENV", BABEL_ENV_NAME, label, Text, View];
+}
+`,
+      );
+      const line =
+        readFileSync(join(dir, "App.tsx"), "utf8")
+          .split("\n")
+          .findIndex((l) => l.includes("MARKED_LINE")) + 1;
+      Reflect.deleteProperty(process.env, "NODE_ENV");
+      for (const plugins of [[], [join(dir, "env-plugin.cjs")]]) {
+        const res = await buildNativeBundle({
+          root: dir,
+          platform: "android",
+          dev: false,
+          bytecode: false,
+          babel: { plugins },
+        });
+        const js = readFileSync(res.bundlePath, "utf8").split("\n");
+        const at = js.findIndex((l) => l.includes("MARKED_LINE"));
+        const trace = new AnyMap(JSON.parse(readFileSync(res.sourcemapPath, "utf8")));
+        const original = originalPositionFor(trace, { line: at + 1, column: js[at]!.indexOf("MARKED_LINE") });
+        expect([original.source?.split("/").pop(), original.line]).toEqual(["App.tsx", line]);
+        if (plugins.length > 0) expect(js.join("\n")).toMatch(/.ENV.,.production./);
+      }
+      expect(process.env.NODE_ENV).toBe("production");
+    } finally {
+      if (nodeEnv !== undefined) process.env.NODE_ENV = nodeEnv;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

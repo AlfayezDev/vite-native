@@ -30,6 +30,7 @@ export function createReactFastRefreshPlugin(options: ResolvedNativeOptions): Pl
         const isTs = /\.tsx?$/.test(id);
         const res = runBabelTransform(options.root, rawCode, {
           filename: id,
+          envName: "development",
           babelrc: false,
           configFile: false,
           sourceMaps: true,

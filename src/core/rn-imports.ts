@@ -2,6 +2,7 @@ import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { type AstNode, isObjectPropertyNode, parseAstSync, readKeyName, readStringLiteral, walkAst } from "./oxc.ts";
+import { applyReplacements, type Replacement } from "./replacements.ts";
 
 export type RnSymbolTarget = {
   readonly path: string;
@@ -96,8 +97,6 @@ export const RN_SYMBOL_IMPORTS: Readonly<Record<string, RnSymbolTarget>> = {
   Vibration: def("react-native/Libraries/Vibration/Vibration"),
 };
 
-type Replacement = { start: number; end: number; text: string };
-
 function esmImportLine(local: string, target: RnSymbolTarget): string {
   const path = JSON.stringify(target.path);
   if (target.exportKind === "default") return `import ${local} from ${path};`;
@@ -173,7 +172,7 @@ function rewriteImportDecl(stmt: AstNode, symbols: Readonly<Record<string, RnSym
     lines.push(esmImportLine(local.name, target));
   }
   if (lines.length === 0) return null;
-  return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
+  return { start: stmt.start, end: stmt.end, text: lines.join(" ") };
 }
 
 function rewriteExportDecl(stmt: AstNode, symbols: Readonly<Record<string, RnSymbolTarget>>): Replacement | null {
@@ -193,7 +192,7 @@ function rewriteExportDecl(stmt: AstNode, symbols: Readonly<Record<string, RnSym
     lines.push(esmReexportLine(exportedName, target));
   }
   if (lines.length === 0) return null;
-  return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
+  return { start: stmt.start, end: stmt.end, text: lines.join(" ") };
 }
 
 function rewriteCjsDestructure(stmt: AstNode, symbols: Readonly<Record<string, RnSymbolTarget>>): Replacement | null {
@@ -221,7 +220,7 @@ function rewriteCjsDestructure(stmt: AstNode, symbols: Readonly<Record<string, R
     if (!target) return null;
     lines.push(`${String(stmt.kind)} ${value.name} = ${cjsRequireExpr(target)};`);
   }
-  return { start: stmt.start, end: stmt.end, text: lines.join("\n") };
+  return { start: stmt.start, end: stmt.end, text: lines.join(" ") };
 }
 
 function rewriteMemberRequire(expr: AstNode, symbols: Readonly<Record<string, RnSymbolTarget>>): Replacement | null {
@@ -265,14 +264,5 @@ export function rewriteReactNativeImports(code: string, id: string, projectRoot?
     }
   });
   if (replacements.length === 0) return null;
-
-  replacements.sort((a, b) => b.start - a.start || b.end - a.end);
-  let out = code;
-  let lastStart = Number.POSITIVE_INFINITY;
-  for (const rep of replacements) {
-    if (rep.end > lastStart) continue;
-    out = out.slice(0, rep.start) + rep.text + out.slice(rep.end);
-    lastStart = rep.start;
-  }
-  return out;
+  return applyReplacements(code, replacements);
 }

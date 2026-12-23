@@ -10,6 +10,7 @@ import type { NativeBundleManifest } from "../types/protocol.ts";
 import type { RolldownFn, RolldownOutputChunk } from "../types/rolldown.ts";
 import type { NativePlatform, ViteNativeOptions } from "./adapter.ts";
 import { type DiscoveredAsset, writeReleaseAssets } from "./assets.ts";
+import { setDefaultNodeEnv } from "./babel.ts";
 import {
   buildNativeDefines,
   loadUserViteNativeConfig,
@@ -228,6 +229,7 @@ function runsLikeMetro(id: string): true | undefined {
 
 export async function buildNativeBundle(input: NativeBuildOptions): Promise<NativeBuildResult> {
   const tStart = performance.now();
+  setDefaultNodeEnv(Boolean(input.dev));
   const rootDir = resolve(input.root ?? process.cwd());
   const userConfig: UserViteNativeConfig =
     input.loadViteConfig === false

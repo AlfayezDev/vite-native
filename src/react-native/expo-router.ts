@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { NativePlatform, ResolvedNativeOptions } from "../core/adapter.ts";
 import { type AstNode, parseAstSync, readStringLiteral, walkAst } from "../core/oxc.ts";
+import { applyReplacements, type Replacement } from "../core/replacements.ts";
 
 export const VIRTUAL_CONTEXT_PREFIX = "\0vite-native:context:";
 export const VIRTUAL_CONTEXT_SPEC_PREFIX = "virtual:vite-native/context/";
@@ -52,8 +53,6 @@ export function detectExpoRouterAppRoot(root: string, explicitRoot?: string): st
   }
   return undefined;
 }
-
-type Replacement = { start: number; end: number; text: string };
 
 function readRegexArg(node: AstNode | undefined): { source: string; flags: string } | undefined {
   if (!node) return undefined;
@@ -134,7 +133,6 @@ export function transformExpoRouterAndRequireContext(
   };
 
   const replacements: Replacement[] = [];
-  const coveredRanges: Array<{ start: number; end: number }> = [];
 
   walkAst(parsed.program, (node) => {
     if (node.type === "CallExpression" && node.start != null && node.end != null) {
@@ -171,7 +169,6 @@ export function transformExpoRouterAndRequireContext(
             platform: options.platform,
           });
           replacements.push({ start: node.start, end: node.end, text: `require(${JSON.stringify(spec)})` });
-          coveredRanges.push({ start: node.start, end: node.end });
           return false;
         }
       }
@@ -193,16 +190,7 @@ export function transformExpoRouterAndRequireContext(
   });
 
   if (replacements.length === 0) return null;
-  replacements.sort((a, b) => b.start - a.start || b.end - a.end);
-  let out = code;
-  let lastStart = Number.POSITIVE_INFINITY;
-  for (const rep of replacements) {
-    if (rep.end > lastStart) continue;
-    if (coveredRanges.some((r) => rep.start > r.start && rep.end <= r.end)) continue;
-    out = out.slice(0, rep.start) + rep.text + out.slice(rep.end);
-    lastStart = rep.start;
-  }
-  return out;
+  return applyReplacements(code, replacements);
 }
 
 const OTHER_PLATFORM_RE: Record<NativePlatform, RegExp> = {

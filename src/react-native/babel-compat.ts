@@ -3,6 +3,7 @@ import type { SourceMapInput } from "@jridgewell/remapping";
 import type { Plugin } from "vite";
 import type { NativePlatform, ResolvedNativeOptions, WorkletsOption } from "../core/adapter.ts";
 import {
+  babelEnvName,
   composeMaps,
   createBabelPluginResolver,
   readDiskCache,
@@ -18,6 +19,7 @@ import {
   readStringLiteral,
   stripTypeScriptFast,
 } from "../core/oxc.ts";
+import { applyReplacements, countLines, type Replacement } from "../core/replacements.ts";
 import { toTransformResult } from "../types/rolldown.ts";
 import { readExpoAppConfigSafe } from "./expo-router.ts";
 
@@ -197,7 +199,7 @@ export function foldPlatformSelect(
   const platformNames = collectRnPlatformBindings(parsed.program);
   if (platformNames.size === 0) return null;
 
-  const replacements: Array<{ start: number; end: number; text: string }> = [];
+  const replacements: Replacement[] = [];
 
   const visit = (node: AstNode, shadowed: Set<string>, parent?: AstNode, parentKey?: string): void => {
     if (!node || typeof node !== "object" || typeof node.type !== "string") return;
@@ -240,8 +242,9 @@ export function foldPlatformSelect(
           }
           if (canFold) {
             const picked = byKey.get(platform) ?? byKey.get("native") ?? byKey.get("default");
-            const replacementText = picked ? `(${code.slice(picked.start!, picked.end!)})` : "undefined";
-            replacements.push({ start: node.start, end: node.end, text: replacementText });
+            const linesBefore = picked ? "\n".repeat(countLines(code.slice(node.start, picked.start!))) : "";
+            const text = picked ? `(${linesBefore}${code.slice(picked.start!, picked.end!)})` : "undefined";
+            replacements.push({ start: node.start, end: node.end, text });
             return;
           }
         }
@@ -328,21 +331,14 @@ export function foldPlatformSelect(
   visit(parsed.program, new Set<string>());
 
   if (replacements.length === 0) return null;
-  replacements.sort((a, b) => b.start - a.start || b.end - a.end);
-  let out = code;
-  let lastStart = Number.POSITIVE_INFINITY;
-  for (const rep of replacements) {
-    if (rep.end > lastStart) continue;
-    out = out.slice(0, rep.start) + rep.text + out.slice(rep.end);
-    lastStart = rep.start;
-  }
-  return out;
+  return applyReplacements(code, replacements);
 }
 
 /** Creates selective Babel plugins for Worklets/Reanimated, React Compiler, user Babel plugins, and prod `Platform.select`. */
 export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): Plugin[] {
   const tryResolve = createBabelPluginResolver(options.root);
   const plugins: Plugin[] = [];
+  const envName = babelEnvName(options.dev);
   const babelCacheDir = join(options.cacheDir, "babel-compat");
 
   const reactCompiler = resolveReactCompilerConfig(options, tryResolve);
@@ -398,8 +394,10 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
           if (activePlugins.length === 0) return null;
 
           const key = sha256Short(
-            "babel-compat-v2",
+            "babel-compat-v3",
             options.dev ? "dev" : "prod",
+            envName,
+            process.env.NODE_ENV ?? "",
             options.platform,
             // Options may hold functions, such as React Compiler's `sources`.
             JSON.stringify(activePlugins, (_, v) => (typeof v === "function" || v instanceof RegExp ? String(v) : v)),
@@ -425,9 +423,11 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
           const parserPlugins: string[] = isTs ? [] : ["jsx"];
           const res = runBabelTransform(options.root, inputCode, {
             filename: id,
+            envName,
             babelrc: false,
             configFile: false,
-            compact: true,
+            // Release builds edit the result without a source map, which needs statements on their own lines.
+            compact: options.dev,
             sourceMaps: true,
             parserOpts: { plugins: parserPlugins },
             plugins: activePlugins,

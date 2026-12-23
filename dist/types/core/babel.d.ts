@@ -1,5 +1,6 @@
 import type { SourceMapInput } from "@jridgewell/remapping";
 export type BabelTransformOptions = {
+    envName?: string;
     filename?: string;
     babelrc?: boolean;
     configFile?: boolean;
@@ -14,6 +15,10 @@ export type BabelFileResult = {
     code?: string | null;
     map?: unknown;
 };
+/** As Metro does. Plugins leave debugging data in the output, such as local file paths, unless this is a release name. */
+export declare const babelEnvName: (dev: boolean) => string;
+/** As Vite and Expo do, for config files and plugins that read it. */
+export declare function setDefaultNodeEnv(dev: boolean): void;
 export type CachedTransform = {
     code: string;
     map: SourceMapInput | null;

@@ -148,6 +148,14 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
       `import { Platform } from "react-native";\nconst x = ("N");`,
     );
 
+    // These edits have no source map, so what follows must stay on its line.
+    const multiline = `import {\n  Platform,\n} from "react-native";\nconst a = Platform.select({\n  ios: 1,\n  android: call(\n    2,\n  ),\n});\nmark();`;
+    for (const platform of ["ios", "android"] as const) {
+      const lines = foldPlatformSelect(multiline, "a.ts", platform)!.split("\n");
+      expect(lines.indexOf("mark();")).toBe(multiline.split("\n").indexOf("mark();"));
+      if (platform === "android") expect(lines[6]).toBe("    2,");
+    }
+
     const dynamicSpread = `import { Platform } from "react-native";\nconst y = Platform.select({ ...extra, ios: 1 });`;
     expect(foldPlatformSelect(dynamicSpread, "a.ts", "ios")).toBeNull();
 
@@ -201,6 +209,17 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
     expect(out).toContain(`require("react-native/Libraries/Text/Text")`);
     expect(out).toContain(`require("react-native/Libraries/Utilities/Platform")`);
     expect(out).not.toContain(`from "react-native"`);
+
+    const lineOfMark = (code: string) => code.split("\n").indexOf("mark();");
+    for (const imports of [
+      `import { View, Text, Image } from "react-native";`,
+      `import {\n  View,\n  Text,\n} from "react-native";`,
+      `export {\n  View,\n  Text,\n} from "react-native";`,
+      `const {\n  View,\n  Text,\n} = require("react-native");`,
+    ]) {
+      const code = `${imports}\nmark();`;
+      expect(lineOfMark(rewriteReactNativeImports(code, "a.ts")!)).toBe(lineOfMark(code));
+    }
   });
 
   test("Expo config plugin Gradle & Xcode patchers are idempotent and cleanly reversible", () => {
