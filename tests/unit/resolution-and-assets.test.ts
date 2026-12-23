@@ -10,7 +10,7 @@ import {
   writeReleaseAssets,
 } from "../../src/core/assets.ts";
 import { resolveNativeOptions } from "../../src/core/options.ts";
-import { resolveWithPlatformExtensions } from "../../src/core/resolve.ts";
+import { createNativeResolvePlugin, resolveWithPlatformExtensions } from "../../src/core/resolve.ts";
 import { rewriteReactNativeImports } from "../../src/core/rn-imports.ts";
 import { applyGradleViteBundler, applyXcodeViteEnv } from "../../src/plugins/expo.ts";
 import { foldPlatformSelect } from "../../src/react-native/babel-compat.ts";
@@ -138,5 +138,33 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
     expect(xOnce).toContain(`export BUNDLE_COMMAND="bundle"`);
     expect(applyXcodeViteEnv(xOnce, true)).toBe(xOnce);
     expect(applyXcodeViteEnv(xOnce, false)).toBe(xcode);
+  });
+
+  test("aliased @3x-only assets resolve cleanly without requiring a 1x file on disk", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vn-alias-asset-"));
+    try {
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "alias-asset-test", private: true }));
+      mkdirSync(join(dir, "src/assets"), { recursive: true });
+      writeFileSync(join(dir, "src/assets/hero@3x.png"), PNG_2X2);
+
+      const opts = resolveNativeOptions({ root: dir, platform: "android", dev: false });
+      const { plugin, context } = createNativeResolvePlugin(opts, { "@app": join(dir, "src") });
+      const hook = plugin.resolveId;
+      const handler = typeof hook === "function" ? hook : hook!.handler;
+      const resolved = await (
+        handler as unknown as (
+          this: { resolve(): Promise<null> },
+          s: string,
+          i?: string,
+          o?: unknown,
+        ) => Promise<unknown>
+      ).call({ resolve: async () => null }, "@app/assets/hero.png", join(dir, "src/Screen.tsx"), {});
+
+      expect(typeof resolved).toBe("string");
+      expect(String(resolved)).toContain("\0vite-native:asset:");
+      expect(context.assets.size).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

@@ -322,7 +322,32 @@ export type NativeResolverContext = {
   invalidateCaches(): void;
 };
 
-export function createNativeResolvePlugin(options: ResolvedNativeOptions): {
+function applyFileAliasPrefix(spec: string, alias: Readonly<Record<string, string>>, root: string): string | undefined {
+  for (const [find, replacement] of Object.entries(alias)) {
+    if (!isAbsolute(replacement) && !replacement.startsWith(".")) continue;
+    const base = isAbsolute(replacement) ? replacement : resolve(root, replacement);
+    if (spec === find) return base;
+    const prefix = find.endsWith("/") ? find : `${find}/`;
+    if (spec.startsWith(prefix)) return join(base, spec.slice(prefix.length));
+  }
+  return undefined;
+}
+
+function applyPackageAlias(spec: string, alias: Readonly<Record<string, string>>): string | undefined {
+  const bare = spec.startsWith("node:") ? spec.slice(5) : spec;
+  for (const [find, replacement] of Object.entries(alias)) {
+    if (isAbsolute(replacement) || replacement.startsWith(".")) continue;
+    if (spec === find || bare === find) return replacement;
+    const prefix = find.endsWith("/") ? find : `${find}/`;
+    if (spec.startsWith(prefix)) return `${replacement}/${spec.slice(prefix.length)}`;
+  }
+  return undefined;
+}
+
+export function createNativeResolvePlugin(
+  options: ResolvedNativeOptions,
+  alias: Readonly<Record<string, string>> = {},
+): {
   plugin: Plugin;
   context: NativeResolverContext;
 } {
@@ -417,6 +442,10 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): {
       }
 
       let moduleName = source;
+      const aliasedPkg = applyPackageAlias(moduleName, alias);
+      if (aliasedPkg && (!importer || !importer.includes(`/node_modules/${aliasedPkg}/`))) {
+        moduleName = aliasedPkg;
+      }
       const pkgAlias = lookupPackageAliasField(moduleName, importer, options.platform, pkgAliasCache);
       if (pkgAlias?.kind === "empty") return VIRTUAL_EMPTY;
       if (pkgAlias?.kind === "file") return pkgAlias.path;
@@ -486,13 +515,13 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): {
         }
       }
 
-      // Static assets (including `@2x`/`@3x`-only assets where the 1x file does not exist).
+      // Static assets (including `@2x`/`@3x`-only assets reached directly or via `resolve.alias`).
       if (isAssetPath(moduleName, assetExts)) {
         const candidatePath = isAbsolute(moduleName)
           ? moduleName
           : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../"))
             ? resolve(dirname(importer), moduleName)
-            : undefined;
+            : applyFileAliasPrefix(moduleName, alias, options.root);
         if (candidatePath) {
           const discovered = discoverAsset(candidatePath, options.root, options.platform);
           if (discovered) {
@@ -530,7 +559,18 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): {
         resolved = await this.resolve(moduleName, importer, { ...resolveOpts, skipSelf: true });
       }
       if (!resolved) {
-        if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute(moduleName)) {
+        const aliasedPath = applyFileAliasPrefix(moduleName, alias, options.root);
+        if (aliasedPath) {
+          const platHit = resolveWithPlatformExtensions(
+            aliasedPath,
+            options.platform,
+            importer,
+            dirEntriesCache,
+            cachedRealOr,
+            extraExts,
+          );
+          if (platHit) resolved = { id: platHit, external: false };
+        } else if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute(moduleName)) {
           const base = isAbsolute(moduleName)
             ? moduleName
             : importer && !importer.startsWith("\0")
@@ -548,7 +588,8 @@ export function createNativeResolvePlugin(options: ResolvedNativeOptions): {
 
       // Vite `consumer: "server"` marks Node builtins external; resolve npm polyfills for Hermes instead.
       if ((!resolved || resolved.external) && isBare) {
-        for (const candidate of [`${moduleName}/`, moduleName]) {
+        const bareName = moduleName.startsWith("node:") ? moduleName.slice(5) : moduleName;
+        for (const candidate of [`${bareName}/`, bareName]) {
           for (const req of [
             ...(importer && !importer.startsWith("\0") ? [createRequire(importer)] : []),
             requireFromApp,

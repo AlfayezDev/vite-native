@@ -15,7 +15,7 @@ export type NativeResolverContext = {
     readonly assetExtensions: ReadonlySet<string>;
     invalidateCaches(): void;
 };
-export declare function createNativeResolvePlugin(options: ResolvedNativeOptions): {
+export declare function createNativeResolvePlugin(options: ResolvedNativeOptions, alias?: Readonly<Record<string, string>>): {
     plugin: Plugin;
     context: NativeResolverContext;
 };

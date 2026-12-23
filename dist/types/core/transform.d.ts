@@ -2,7 +2,7 @@ import type { Plugin } from "vite";
 import type { ResolvedNativeOptions } from "./adapter.js";
 import { needsLoopBlockScoping } from "./oxc.js";
 export { needsLoopBlockScoping };
-export declare function isFlowFile(id: string, code: string): boolean;
+export declare function isFlowFile(id: string, code: string, projectRoot?: string): boolean;
 export type TransformStats = {
     flowFiles: number;
     flowCacheHits: number;

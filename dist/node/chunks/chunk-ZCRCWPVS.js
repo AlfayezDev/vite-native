@@ -1,14 +1,14 @@
 import {
   attachNativeDevProtocol,
   createNativeEnvironmentSetup
-} from "./chunk-NUUEVL22.js";
+} from "./chunk-PETEV4O6.js";
 import {
   buildNativeBundle
-} from "./chunk-IMRWHIIO.js";
+} from "./chunk-HPVGLUHN.js";
 import {
   toTransformResult,
   validatePort
-} from "./chunk-ZWZ2TNZX.js";
+} from "./chunk-FZ75FJZB.js";
 
 // src/plugins/vite.ts
 import { createServer as createHttpServer } from "node:http";
@@ -116,7 +116,10 @@ function viteNative(options = {}) {
       userDefine = extractDefine(userConfig.define);
       if (env.command !== "serve") return void 0;
       const created = ensureSetup();
-      return { environments: created.environments };
+      return {
+        resolve: { tsconfigPaths: true },
+        environments: created.environments
+      };
     },
     configResolved(config) {
       root = config.root;

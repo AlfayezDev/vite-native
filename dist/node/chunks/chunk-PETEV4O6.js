@@ -8,13 +8,16 @@ import {
   loadUserViteNativeConfig,
   loadVite,
   mergeUserViteConfig,
+  parseAstSync,
   patchCopyPropsForHermes,
   platformExtensions,
+  readStringLiteral,
   resolveMainModuleName,
   resolveNativeOptions,
   validatePort,
+  walkAst,
   withViteSafeErrorCapture
-} from "./chunk-ZWZ2TNZX.js";
+} from "./chunk-FZ75FJZB.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -171,6 +174,33 @@ function extractStaticRequires(code) {
     i++;
   }
   return [...found];
+}
+function findTryGuardedRequires(code, filename, projectRoot) {
+  const guarded = /* @__PURE__ */ new Set();
+  if (!code.includes("try")) return guarded;
+  const parsed = parseAstSync(code, filename, {
+    sourceType: "unambiguous",
+    allowReturnOutsideFunction: true,
+    projectRoot
+  });
+  if (!parsed) return guarded;
+  walkAst(parsed.program, (node) => {
+    if (node.type !== "TryStatement") return void 0;
+    const block = node.block;
+    if (!block) return void 0;
+    walkAst(block, (inner) => {
+      if (inner.type !== "CallExpression") return void 0;
+      const callee = inner.callee;
+      const args = Array.isArray(inner.arguments) ? inner.arguments : [];
+      if (callee?.type === "Identifier" && callee.name === "require" && args.length === 1) {
+        const spec = readStringLiteral(args[0]);
+        if (spec) guarded.add(spec);
+      }
+      return void 0;
+    });
+    return void 0;
+  });
+  return guarded;
 }
 function devRuntimePrelude(dev, entryId, useReactFastRefresh) {
   return `var __BUNDLE_START_TIME__ = globalThis.nativePerformanceNow ? globalThis.nativePerformanceNow() : Date.now();
@@ -495,9 +525,10 @@ var NativeDevBundler = class {
   get assets() {
     return this.resolveCtx.assets;
   }
-  async resolveDep(spec, importer) {
+  async resolveDep(spec, importer, optional = false) {
     const resolved = await this.env.pluginContainer.resolveId(spec, importer);
     if (!resolved) {
+      if (optional) return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
       throw new Error(`[vite-native] Could not resolve ${JSON.stringify(spec)} from ${importer}`);
     }
     const clean = resolved.id.split("?")[0] ?? resolved.id;
@@ -506,6 +537,9 @@ var NativeDevBundler = class {
     }
     if (clean.startsWith("__vite-optional-peer-dep:") || clean.startsWith("\0__vite-optional-peer-dep:")) {
       return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
+    }
+    if (resolved.external) {
+      return optional ? `${VIRTUAL_OPTIONAL_PREFIX}${spec}` : VIRTUAL_EMPTY;
     }
     return clean;
   }
@@ -612,8 +646,11 @@ var NativeDevBundler = class {
     }
     const composedMap = rawMap ? new TraceMap(rawMap) : null;
     const specs = extractStaticRequires(cjsCode);
+    const optionalSpecs = specs.length > 0 && cjsCode.includes("try") ? findTryGuardedRequires(cjsCode, id, this.options.root) : null;
     const deps = {};
-    const resolvedList = await Promise.all(specs.map(async (spec) => [spec, await this.resolveDep(spec, id)]));
+    const resolvedList = await Promise.all(
+      specs.map(async (spec) => [spec, await this.resolveDep(spec, id, optionalSpecs?.has(spec) ?? false)])
+    );
     for (const [spec, target] of resolvedList) deps[spec] = target;
     return {
       id,
@@ -929,7 +966,7 @@ function createNativeEnvironmentSetup(input, platforms, userConfig) {
   for (const platform of platforms) {
     const resolved = resolveNativeOptions({ ...input, root, platform, dev: true });
     optsByPlatform.set(platform, resolved);
-    const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(resolved);
+    const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(resolved, userConfig.alias);
     const { plugins: transformPlugins } = createNativeTransformPlugins(resolved);
     ctxByPlatform.set(platform, resolveCtx);
     pluginsByPlatform.set(platform, { resolve: resolvePlugin, transforms: transformPlugins });
@@ -1296,6 +1333,7 @@ async function startNativeDevServer(input = {}) {
       root,
       configFile: false,
       logLevel: "warn",
+      resolve: { tsconfigPaths: true },
       server: {
         port,
         strictPort: true,

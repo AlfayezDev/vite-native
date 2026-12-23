@@ -3,13 +3,21 @@ import type { SourceMapInput } from "@jridgewell/remapping";
 import type { Plugin } from "vite";
 import type { NativePlatform, ResolvedNativeOptions, WorkletsOption } from "../core/adapter.ts";
 import {
+  composeMaps,
   createBabelPluginResolver,
   readDiskCache,
   runBabelTransform,
   sha256Short,
   writeDiskCache,
 } from "../core/babel.ts";
-import { type AstNode, isObjectPropertyNode, parseAstSync, readKeyName, walkAst } from "../core/oxc.ts";
+import {
+  type AstNode,
+  isObjectPropertyNode,
+  parseAstSync,
+  readKeyName,
+  stripTypeScriptFast,
+  walkAst,
+} from "../core/oxc.ts";
 import { toTransformResult } from "../types/rolldown.ts";
 import { readExpoAppConfigSafe } from "./expo-router.ts";
 
@@ -197,31 +205,45 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
           if (activePlugins.length === 0) return null;
 
           const key = sha256Short(
-            "babel-compat-v1",
+            "babel-compat-v2",
             options.dev ? "dev" : "prod",
             options.platform,
             JSON.stringify(activePlugins),
             id,
             rawCode,
           );
+          const isTs = /\.m?ts$/.test(id) || /\.cts$/.test(id);
+          const isTsx = id.endsWith(".tsx");
+          const outModuleType = isTsx ? ("jsx" as const) : isTs ? ("js" as const) : undefined;
           const cached = readDiskCache(babelCacheDir, key, options.resetCache);
-          if (cached) return toTransformResult(cached.code, cached.map);
+          if (cached) return toTransformResult(cached.code, cached.map, outModuleType);
 
-          const isTs = /\.tsx?$/.test(id);
-          const parserPlugins: string[] = ["jsx"];
-          if (isTs) parserPlugins.push("typescript");
-          const res = runBabelTransform(options.root, rawCode, {
+          // Strip TypeScript first via Rust Oxc so worklets/Babel never leaves dangling TS function overloads
+          // (`export function f(): T;` + `export const f = ...`) or trips on `.ts` angle-bracket casts (`<Type>{}`).
+          const maps: (SourceMapInput | null | undefined)[] = [];
+          let inputCode = rawCode;
+          if (isTs || isTsx) {
+            const stripped = stripTypeScriptFast(id, rawCode, options.root);
+            inputCode = stripped.code;
+            if (stripped.map) maps.push(stripped.map);
+          }
+
+          const parserPlugins: string[] = isTs ? [] : ["jsx"];
+          const res = runBabelTransform(options.root, inputCode, {
             filename: id,
             babelrc: false,
             configFile: false,
+            compact: true,
             sourceMaps: true,
             parserOpts: { plugins: parserPlugins },
             plugins: activePlugins,
           });
           if (res?.code == null) return null;
-          const entry = { code: res.code, map: (res.map as SourceMapInput | null) ?? null };
+          if (res.map) maps.push(res.map as SourceMapInput);
+          const composed = composeMaps(maps);
+          const entry = { code: res.code, map: composed };
           writeDiskCache(babelCacheDir, key, entry);
-          return toTransformResult(entry.code, entry.map);
+          return toTransformResult(entry.code, entry.map, outModuleType);
         },
       },
     });

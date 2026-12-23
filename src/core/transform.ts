@@ -13,7 +13,7 @@ import {
   sha256Short,
   writeDiskCache,
 } from "./babel.ts";
-import { lowerAsyncGeneratorsOxc, needsLoopBlockScoping, stripTypeScriptFast } from "./oxc.ts";
+import { loadOxc, lowerAsyncGeneratorsOxc, needsLoopBlockScoping, stripTypeScriptFast } from "./oxc.ts";
 import { rewriteReactNativeImports } from "./rn-imports.ts";
 
 export { needsLoopBlockScoping };
@@ -21,23 +21,37 @@ export { needsLoopBlockScoping };
 const selfRequire = createRequire(import.meta.url);
 
 const FLOW_CODE_RE =
-  /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(/;
+  /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(|\(\s*[A-Za-z_$][\w$]*\s*\??\s*:\s*[A-Za-z_$?{[]/;
 const FLOW_LINE_DECL_RE =
   /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
+const FLOW_PARAM_ANN_RE = /\(\s*[A-Za-z_$][\w$]*\s*\??\s*:\s*[A-Za-z_$?{[]/;
 const CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
 const ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]/;
 const STATIC_BLOCK_RE = /\bstatic\s*\{/;
 const HERMES_COMPAT_PREFILTER_RE =
   /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]|\bstatic\s*\{|\b(?:for|while|do)\b/;
 
-export function isFlowFile(id: string, code: string): boolean {
+export function isFlowFile(id: string, code: string, projectRoot?: string): boolean {
   const normalized = id.replaceAll("\\", "/");
   if (!/\.[cm]?jsx?$/.test(normalized)) return false;
   if (/@flow\b/.test(code.slice(0, 2048))) return true;
   if (normalized.includes("/node_modules/react-native/") || normalized.includes("/node_modules/@react-native/")) {
     return /\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bcomponent\s+[A-Z]\w*\s*\(/.test(code);
   }
-  return FLOW_LINE_DECL_RE.test(code);
+  if (FLOW_LINE_DECL_RE.test(code)) return true;
+  // Catch third-party RN `.js` files that omit `@flow` but still contain stray Flow parameter annotations:
+  // verify with fast Rust Oxc parse so valid JS (`fn({ a: B })`) never invokes Babel.
+  if (FLOW_PARAM_ANN_RE.test(code)) {
+    const oxc = loadOxc(projectRoot);
+    if (oxc) {
+      try {
+        return oxc.parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" }).errors.length > 0;
+      } catch {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 function resolveFlowPlugins(tryResolve: (name: string) => string | undefined): unknown[] {
@@ -166,7 +180,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
       },
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0] ?? rawId;
-        if (!isFlowFile(id, rawCode)) return null;
+        if (!isFlowFile(id, rawCode, options.root)) return null;
         stats.flowFiles++;
         const key = sha256Short("flow-v1", id, rawCode);
         const hit = readDiskCache(flowCacheDir, key, options.resetCache);
@@ -294,7 +308,23 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
     },
   };
 
-  // 6. Native CSS fallback when no styling plugin handles `.css` imports.
+  // 6. Cleanup for `react-native-quick-crypto/src/index.ts` mixing ESM `export` with trailing `module.exports`.
+  const quickCryptoCompatPlugin: Plugin = {
+    name: "vite-native:quick-crypto-esm-fix",
+    enforce: "pre",
+    transform: {
+      filter: {
+        id: { include: /react-native-quick-crypto[\\/]src[\\/]index\.ts$/ },
+        code: { include: /module\.exports/ },
+      },
+      handler(rawCode) {
+        const cleaned = rawCode.replace(/\/\/ Additional exports for CommonJS compatibility[\s\S]*$/m, "");
+        return cleaned === rawCode ? null : toTransformResult(cleaned, null);
+      },
+    },
+  };
+
+  // 7. Native CSS fallback when no styling plugin handles `.css` imports.
   const cssPlugin: Plugin = {
     name: "vite-native:css-fallback",
     transform: {
@@ -314,6 +344,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
   const plugins: Plugin[] = [
     ...(codegenPlugin ? [codegenPlugin] : []),
     flowPlugin,
+    quickCryptoCompatPlugin,
     ...adapterPlugins,
     ...(rnImportsPlugin ? [rnImportsPlugin] : []),
     hermesCompatPlugin,

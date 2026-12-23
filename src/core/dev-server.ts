@@ -192,7 +192,7 @@ export function createNativeEnvironmentSetup(
   for (const platform of platforms) {
     const resolved = resolveNativeOptions({ ...input, root, platform, dev: true });
     optsByPlatform.set(platform, resolved);
-    const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(resolved);
+    const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(resolved, userConfig.alias);
     const { plugins: transformPlugins } = createNativeTransformPlugins(resolved);
     ctxByPlatform.set(platform, resolveCtx);
     pluginsByPlatform.set(platform, { resolve: resolvePlugin, transforms: transformPlugins });
@@ -648,6 +648,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
       root,
       configFile: false,
       logLevel: "warn",
+      resolve: { tsconfigPaths: true },
       server: {
         port,
         strictPort: true,

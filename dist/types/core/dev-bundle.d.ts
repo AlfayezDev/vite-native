@@ -34,6 +34,12 @@ export type HmrPatchResult = {
 };
 export declare function extractStaticRequires(code: string): string[];
 /**
+ * Collects string-literal `require("...")` specifiers that appear inside a `try { ... }` block
+ * so dev bundling emits a runtime-throwing optional module stub (matching Metro & Rolldown)
+ * instead of failing the whole bundle when an optional peer is absent.
+ */
+export declare function findTryGuardedRequires(code: string, filename: string, projectRoot?: string): Set<string>;
+/**
  * Hermes dev module registry + React Fast Refresh boundary runtime (zero `metro-runtime`).
  * Supports both React Fast Refresh (`globalThis.__ReactRefresh`) and `import.meta.hot.accept`/`dispose`.
  */

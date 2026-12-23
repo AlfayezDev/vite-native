@@ -1495,30 +1495,41 @@ function createReactBabelCompatPlugins(options) {
           }
           if (activePlugins.length === 0) return null;
           const key = sha256Short(
-            "babel-compat-v1",
+            "babel-compat-v2",
             options.dev ? "dev" : "prod",
             options.platform,
             JSON.stringify(activePlugins),
             id,
             rawCode
           );
+          const isTs = /\.m?ts$/.test(id) || /\.cts$/.test(id);
+          const isTsx = id.endsWith(".tsx");
+          const outModuleType = isTsx ? "jsx" : isTs ? "js" : void 0;
           const cached = readDiskCache(babelCacheDir, key, options.resetCache);
-          if (cached) return toTransformResult(cached.code, cached.map);
-          const isTs = /\.tsx?$/.test(id);
-          const parserPlugins = ["jsx"];
-          if (isTs) parserPlugins.push("typescript");
-          const res = runBabelTransform(options.root, rawCode, {
+          if (cached) return toTransformResult(cached.code, cached.map, outModuleType);
+          const maps = [];
+          let inputCode = rawCode;
+          if (isTs || isTsx) {
+            const stripped = stripTypeScriptFast(id, rawCode, options.root);
+            inputCode = stripped.code;
+            if (stripped.map) maps.push(stripped.map);
+          }
+          const parserPlugins = isTs ? [] : ["jsx"];
+          const res = runBabelTransform(options.root, inputCode, {
             filename: id,
             babelrc: false,
             configFile: false,
+            compact: true,
             sourceMaps: true,
             parserOpts: { plugins: parserPlugins },
             plugins: activePlugins
           });
           if (res?.code == null) return null;
-          const entry = { code: res.code, map: res.map ?? null };
+          if (res.map) maps.push(res.map);
+          const composed = composeMaps(maps);
+          const entry = { code: res.code, map: composed };
           writeDiskCache(babelCacheDir, key, entry);
-          return toTransformResult(entry.code, entry.map);
+          return toTransformResult(entry.code, entry.map, outModuleType);
         }
       }
     });
@@ -2265,7 +2276,27 @@ function resolvePackageWithPlatformVariants(specifier, importer, appPkgAnchor, p
   }
   return void 0;
 }
-function createNativeResolvePlugin(options) {
+function applyFileAliasPrefix(spec, alias, root) {
+  for (const [find, replacement] of Object.entries(alias)) {
+    if (!isAbsolute2(replacement) && !replacement.startsWith(".")) continue;
+    const base = isAbsolute2(replacement) ? replacement : resolve7(root, replacement);
+    if (spec === find) return base;
+    const prefix = find.endsWith("/") ? find : `${find}/`;
+    if (spec.startsWith(prefix)) return join10(base, spec.slice(prefix.length));
+  }
+  return void 0;
+}
+function applyPackageAlias(spec, alias) {
+  const bare = spec.startsWith("node:") ? spec.slice(5) : spec;
+  for (const [find, replacement] of Object.entries(alias)) {
+    if (isAbsolute2(replacement) || replacement.startsWith(".")) continue;
+    if (spec === find || bare === find) return replacement;
+    const prefix = find.endsWith("/") ? find : `${find}/`;
+    if (spec.startsWith(prefix)) return `${replacement}/${spec.slice(prefix.length)}`;
+  }
+  return void 0;
+}
+function createNativeResolvePlugin(options, alias = {}) {
   const appPkgAnchor = join10(options.root, "package.json");
   const requireFromApp = createRequire7(appPkgAnchor);
   const requireFromPkg = createRequire7(join10(packageRoot, "package.json"));
@@ -2338,6 +2369,10 @@ function createNativeResolvePlugin(options) {
         }
       }
       let moduleName = source;
+      const aliasedPkg = applyPackageAlias(moduleName, alias);
+      if (aliasedPkg && (!importer || !importer.includes(`/node_modules/${aliasedPkg}/`))) {
+        moduleName = aliasedPkg;
+      }
       const pkgAlias = lookupPackageAliasField(moduleName, importer, options.platform, pkgAliasCache);
       if (pkgAlias?.kind === "empty") return VIRTUAL_EMPTY;
       if (pkgAlias?.kind === "file") return pkgAlias.path;
@@ -2392,7 +2427,7 @@ function createNativeResolvePlugin(options) {
         }
       }
       if (isAssetPath(moduleName, assetExts)) {
-        const candidatePath = isAbsolute2(moduleName) ? moduleName : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../")) ? resolve7(dirname6(importer), moduleName) : void 0;
+        const candidatePath = isAbsolute2(moduleName) ? moduleName : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../")) ? resolve7(dirname6(importer), moduleName) : applyFileAliasPrefix(moduleName, alias, options.root);
         if (candidatePath) {
           const discovered = discoverAsset(candidatePath, options.root, options.platform);
           if (discovered) {
@@ -2418,7 +2453,18 @@ function createNativeResolvePlugin(options) {
         resolved = await this.resolve(moduleName, importer, { ...resolveOpts, skipSelf: true });
       }
       if (!resolved) {
-        if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute2(moduleName)) {
+        const aliasedPath = applyFileAliasPrefix(moduleName, alias, options.root);
+        if (aliasedPath) {
+          const platHit = resolveWithPlatformExtensions(
+            aliasedPath,
+            options.platform,
+            importer,
+            dirEntriesCache,
+            cachedRealOr,
+            extraExts
+          );
+          if (platHit) resolved = { id: platHit, external: false };
+        } else if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute2(moduleName)) {
           const base = isAbsolute2(moduleName) ? moduleName : importer && !importer.startsWith("\0") ? resolve7(dirname6(importer), moduleName) : void 0;
           const platHit = base ? resolveWithPlatformExtensions(base, options.platform, importer, dirEntriesCache, cachedRealOr, extraExts) : void 0;
           if (platHit) resolved = { id: platHit, external: false };
@@ -2428,7 +2474,8 @@ function createNativeResolvePlugin(options) {
         }
       }
       if ((!resolved || resolved.external) && isBare) {
-        for (const candidate of [`${moduleName}/`, moduleName]) {
+        const bareName = moduleName.startsWith("node:") ? moduleName.slice(5) : moduleName;
+        for (const candidate of [`${bareName}/`, bareName]) {
           for (const req of [
             ...importer && !importer.startsWith("\0") ? [createRequire7(importer)] : [],
             requireFromApp,
@@ -2741,20 +2788,32 @@ function rewriteReactNativeImports(code, id, projectRoot) {
 
 // src/core/transform.ts
 var selfRequire2 = createRequire8(import.meta.url);
-var FLOW_CODE_RE = /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(/;
+var FLOW_CODE_RE = /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(|\(\s*[A-Za-z_$][\w$]*\s*\??\s*:\s*[A-Za-z_$?{[]/;
 var FLOW_LINE_DECL_RE = /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
+var FLOW_PARAM_ANN_RE = /\(\s*[A-Za-z_$][\w$]*\s*\??\s*:\s*[A-Za-z_$?{[]/;
 var CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
 var ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]/;
 var STATIC_BLOCK_RE = /\bstatic\s*\{/;
 var HERMES_COMPAT_PREFILTER_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]|\bstatic\s*\{|\b(?:for|while|do)\b/;
-function isFlowFile(id, code) {
+function isFlowFile(id, code, projectRoot) {
   const normalized = id.replaceAll("\\", "/");
   if (!/\.[cm]?jsx?$/.test(normalized)) return false;
   if (/@flow\b/.test(code.slice(0, 2048))) return true;
   if (normalized.includes("/node_modules/react-native/") || normalized.includes("/node_modules/@react-native/")) {
     return /\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bcomponent\s+[A-Z]\w*\s*\(/.test(code);
   }
-  return FLOW_LINE_DECL_RE.test(code);
+  if (FLOW_LINE_DECL_RE.test(code)) return true;
+  if (FLOW_PARAM_ANN_RE.test(code)) {
+    const oxc = loadOxc(projectRoot);
+    if (oxc) {
+      try {
+        return oxc.parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" }).errors.length > 0;
+      } catch {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 function resolveFlowPlugins(tryResolve) {
   const plugins = [];
@@ -2856,7 +2915,7 @@ function createNativeTransformPlugins(options) {
       },
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0] ?? rawId;
-        if (!isFlowFile(id, rawCode)) return null;
+        if (!isFlowFile(id, rawCode, options.root)) return null;
         stats.flowFiles++;
         const key = sha256Short("flow-v1", id, rawCode);
         const hit = readDiskCache(flowCacheDir, key, options.resetCache);
@@ -2968,6 +3027,20 @@ function createNativeTransformPlugins(options) {
       }
     }
   };
+  const quickCryptoCompatPlugin = {
+    name: "vite-native:quick-crypto-esm-fix",
+    enforce: "pre",
+    transform: {
+      filter: {
+        id: { include: /react-native-quick-crypto[\\/]src[\\/]index\.ts$/ },
+        code: { include: /module\.exports/ }
+      },
+      handler(rawCode) {
+        const cleaned = rawCode.replace(/\/\/ Additional exports for CommonJS compatibility[\s\S]*$/m, "");
+        return cleaned === rawCode ? null : toTransformResult(cleaned, null);
+      }
+    }
+  };
   const cssPlugin = {
     name: "vite-native:css-fallback",
     transform: {
@@ -2986,6 +3059,7 @@ function createNativeTransformPlugins(options) {
   const plugins = [
     ...codegenPlugin ? [codegenPlugin] : [],
     flowPlugin,
+    quickCryptoCompatPlugin,
     ...adapterPlugins,
     ...rnImportsPlugin ? [rnImportsPlugin] : [],
     hermesCompatPlugin,
@@ -3001,6 +3075,9 @@ export {
   discoverAsset,
   writeReleaseAssets,
   toTransformResult,
+  parseAstSync,
+  walkAst,
+  readStringLiteral,
   reactNativeAdapter,
   withViteSafeErrorCapture,
   loadVite,

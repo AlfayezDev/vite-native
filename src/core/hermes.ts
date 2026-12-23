@@ -179,11 +179,11 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   mkdirSync(dirname(bundlePath), { recursive: true });
   mkdirSync(dirname(sourcemapPath), { recursive: true });
 
-  const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options);
+  const mergedAlias = { ...userConfig.alias, ...(input.alias ?? {}) };
+  const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options, mergedAlias);
   const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
 
   const define = buildNativeDefines(options, userConfig.define);
-  const mergedAlias = { ...userConfig.alias, ...(input.alias ?? {}) };
   const minify = input.minify ?? !options.dev;
   const extraExts = options.adapter.extensions?.(options.platform) ?? [];
 

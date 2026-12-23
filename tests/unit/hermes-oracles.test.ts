@@ -1,9 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import vm from "node:vm";
 import { transformSync as esbuildTransformSync } from "esbuild";
-import { extractStaticRequires, patchEsbuildCopyPropsForHermes } from "../../src/core/dev-bundle.ts";
+import {
+  extractStaticRequires,
+  findTryGuardedRequires,
+  patchEsbuildCopyPropsForHermes,
+} from "../../src/core/dev-bundle.ts";
 import { patchRolldownCopyPropsForHermes } from "../../src/core/hermes.ts";
-import { needsLoopBlockScoping } from "../../src/core/transform.ts";
+import { isFlowFile, needsLoopBlockScoping } from "../../src/core/transform.ts";
 import { loadRolldownForTest } from "../support/fixtures.ts";
 
 function simulateHermesLegacyForLet(code: string): string {
@@ -90,5 +94,29 @@ describe("Unit: Hermes mutation oracles & require scanner", () => {
       const e = require("\\0virtual:mod");
     `;
     expect(extractStaticRequires(sample)).toEqual(["./a.ts", "./b.js", "\0virtual:mod"]);
+  });
+
+  test("findTryGuardedRequires marks only require() calls inside try blocks as optional", () => {
+    const code = `
+      const requiredPkg = require("always-present");
+      let opt;
+      try {
+        opt = require("optional-native-sdk").init;
+      } catch {
+        opt = () => {};
+      }
+      export { requiredPkg, opt };
+    `;
+    const guarded = findTryGuardedRequires(code, "t.js");
+    expect(guarded.has("optional-native-sdk")).toBe(true);
+    expect(guarded.has("always-present")).toBe(false);
+  });
+
+  test("isFlowFile catches stray Flow parameter annotations in .js without @flow while skipping valid JS", () => {
+    const strayFlow = `export class Modal { componentDidUpdate(prevProps: ModalPropsType) { return prevProps; } }`;
+    expect(isFlowFile("/app/node_modules/pkg/Modal.js", strayFlow)).toBe(true);
+
+    const validJs = `export function ok(obj) { return fn({ key: Value }); }`;
+    expect(isFlowFile("/app/node_modules/pkg/ok.js", validJs)).toBe(false);
   });
 });

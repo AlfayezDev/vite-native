@@ -9,7 +9,7 @@ import {
   platformExtensions,
   resolveNativeOptions,
   writeReleaseAssets
-} from "./chunk-ZWZ2TNZX.js";
+} from "./chunk-FZ75FJZB.js";
 
 // src/core/hermes.ts
 import { spawnSync } from "node:child_process";
@@ -121,10 +121,10 @@ async function buildNativeBundle(input) {
   const assetsDir = resolve(input.assetsDest ?? join(outDir, "assets"));
   mkdirSync(dirname(bundlePath), { recursive: true });
   mkdirSync(dirname(sourcemapPath), { recursive: true });
-  const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options);
+  const mergedAlias = { ...userConfig.alias, ...input.alias ?? {} };
+  const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options, mergedAlias);
   const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
   const define = buildNativeDefines(options, userConfig.define);
-  const mergedAlias = { ...userConfig.alias, ...input.alias ?? {} };
   const minify = input.minify ?? !options.dev;
   const extraExts = options.adapter.extensions?.(options.platform) ?? [];
   const tBundle0 = performance.now();

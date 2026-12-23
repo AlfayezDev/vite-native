@@ -8,6 +8,7 @@ import type { HmrPatchModule, SymbolicateInputFrame, SymbolicateOutputFrame } fr
 import type { ResolvedNativeOptions } from "./adapter.ts";
 import type { DiscoveredAsset } from "./assets.ts";
 import { buildNativeDefines, patchCopyPropsForHermes } from "./options.ts";
+import { type AstNode, parseAstSync, readStringLiteral, walkAst } from "./oxc.ts";
 import { type NativeResolverContext, VIRTUAL_EMPTY, VIRTUAL_ENTRY } from "./resolve.ts";
 
 export { VIRTUAL_EMPTY };
@@ -197,6 +198,39 @@ export function extractStaticRequires(code: string): string[] {
     i++;
   }
   return [...found];
+}
+
+/**
+ * Collects string-literal `require("...")` specifiers that appear inside a `try { ... }` block
+ * so dev bundling emits a runtime-throwing optional module stub (matching Metro & Rolldown)
+ * instead of failing the whole bundle when an optional peer is absent.
+ */
+export function findTryGuardedRequires(code: string, filename: string, projectRoot?: string): Set<string> {
+  const guarded = new Set<string>();
+  if (!code.includes("try")) return guarded;
+  const parsed = parseAstSync(code, filename, {
+    sourceType: "unambiguous",
+    allowReturnOutsideFunction: true,
+    projectRoot,
+  });
+  if (!parsed) return guarded;
+  walkAst(parsed.program, (node) => {
+    if (node.type !== "TryStatement") return undefined;
+    const block = node.block as AstNode | undefined;
+    if (!block) return undefined;
+    walkAst(block, (inner) => {
+      if (inner.type !== "CallExpression") return undefined;
+      const callee = inner.callee as AstNode | undefined;
+      const args = Array.isArray(inner.arguments) ? (inner.arguments as AstNode[]) : [];
+      if (callee?.type === "Identifier" && callee.name === "require" && args.length === 1) {
+        const spec = readStringLiteral(args[0]);
+        if (spec) guarded.add(spec);
+      }
+      return undefined;
+    });
+    return undefined;
+  });
+  return guarded;
 }
 
 /**
@@ -538,9 +572,10 @@ export class NativeDevBundler {
     return this.resolveCtx.assets;
   }
 
-  private async resolveDep(spec: string, importer: string): Promise<string> {
+  private async resolveDep(spec: string, importer: string, optional = false): Promise<string> {
     const resolved = await this.env.pluginContainer.resolveId(spec, importer);
     if (!resolved) {
+      if (optional) return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
       throw new Error(`[vite-native] Could not resolve ${JSON.stringify(spec)} from ${importer}`);
     }
     const clean = resolved.id.split("?")[0] ?? resolved.id;
@@ -549,6 +584,9 @@ export class NativeDevBundler {
     }
     if (clean.startsWith("__vite-optional-peer-dep:") || clean.startsWith("\0__vite-optional-peer-dep:")) {
       return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
+    }
+    if (resolved.external) {
+      return optional ? `${VIRTUAL_OPTIONAL_PREFIX}${spec}` : VIRTUAL_EMPTY;
     }
     return clean;
   }
@@ -675,8 +713,12 @@ export class NativeDevBundler {
     const composedMap = rawMap ? new TraceMap(rawMap) : null;
 
     const specs = extractStaticRequires(cjsCode);
+    const optionalSpecs =
+      specs.length > 0 && cjsCode.includes("try") ? findTryGuardedRequires(cjsCode, id, this.options.root) : null;
     const deps: Record<string, string> = {};
-    const resolvedList = await Promise.all(specs.map(async (spec) => [spec, await this.resolveDep(spec, id)] as const));
+    const resolvedList = await Promise.all(
+      specs.map(async (spec) => [spec, await this.resolveDep(spec, id, optionalSpecs?.has(spec) ?? false)] as const),
+    );
     for (const [spec, target] of resolvedList) deps[spec] = target;
 
     return {

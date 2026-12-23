@@ -160,7 +160,10 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
       if (env.command !== "serve") return undefined;
 
       const created = ensureSetup();
-      return { environments: created.environments };
+      return {
+        resolve: { tsconfigPaths: true },
+        environments: created.environments,
+      };
     },
 
     configResolved(config: ResolvedConfig) {
