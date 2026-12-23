@@ -123,6 +123,15 @@ function applyXcodeViteEnv(contents, enableVite = true, packageName = "vite-nati
     `VITE_NATIVE_HOOK="$(dirname "$CLI_PATH")/expo-updates-hook.cjs"`,
     `if [ -f "$VITE_NATIVE_HOOK" ]; then export NODE_OPTIONS="--require \\"$VITE_NATIVE_HOOK\\" $NODE_OPTIONS"; fi`,
     `export BUNDLE_COMMAND="bundle"`,
+    `# React Native has port 8081 compiled in. With another port, a debug app reads the server's address from ip.txt.`,
+    `if [ "$WRAPPER_EXTENSION" = "app" ]; then`,
+    `  case "$PLATFORM_NAME" in *simulator) VITE_NATIVE_HOST="localhost" ;; *) VITE_NATIVE_HOST="$VITE_NATIVE_LAN_IP" ;; esac`,
+    `  VITE_NATIVE_IP_FILE="$CONFIGURATION_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/ip.txt"`,
+    `  rm -f "$VITE_NATIVE_IP_FILE"`,
+    `  case "$CONFIGURATION:$VITE_NATIVE_PORT" in`,
+    `    *Debug*:[0-9]*) export SKIP_BUNDLING_METRO_IP=1; echo "$VITE_NATIVE_HOST:$VITE_NATIVE_PORT" > "$VITE_NATIVE_IP_FILE" ;;`,
+    `  esac`,
+    `fi`,
     XCODE_END,
     ""
   ].join("\n");

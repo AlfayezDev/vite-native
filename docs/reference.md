@@ -70,13 +70,15 @@ plugins: [["vite-native", { enabled: true, packageName: "vite-native" }]]
 
 | Command | Description | Key Flags |
 |---|---|---|
-| `vite-native dev` (alias `start`) | Start `:8081` Vite 8 dev server for iOS, Android, Expo Go & Dev Client | `--port`, `-p`, `--entry-file`, `--reset-cache` |
+| `vite-native dev` (alias `start`) | Start `:8081` Vite 8 dev server for iOS, Android, Expo Go & Dev Client | `--port`, `-p`, `--host` (default: all interfaces), `--entry-file`, `--reset-cache` |
 | `vite-native bundle` | Drop-in React Native Gradle (`BundleHermesCTask`) & Xcode (`react-native-xcode.sh`) bundle hook | `--platform`, `--dev`, `--entry-file`, `--bundle-output`, `--sourcemap-output`, `--assets-dest`, `--asset-catalog-dest`, `--minify`, `--bytecode`, `--keep-js`, `--reset-cache`, `--report` |
 | `vite-native build` | Standalone Hermes `.hbc` release build + `manifest.json` | `--platform android\|ios`, `--dev`, `--no-bytecode`, `--entry-file`, `--out-dir`, `--report`, `--keep-js`, `--reset-cache` |
 | `vite-native export` | Export Expo Updates / OTA-compatible bundles (`metadata.json`, `.hbc`, hashed `assets/`, optional `app.manifest`) | `--platform android\|ios\|all`, `--output-dir`, `--entry-file`, `--no-bytecode`, `--embedded-manifest`, `--reset-cache` |
-| `vite-native android` / `vite-native ios` | Start Vite dev server and launch `expo run:*` or `react-native run-*` | `--port`, `--entry-file`, `--reset-cache`, plus passthrough flags |
+| `vite-native android` / `vite-native ios` | Start Vite dev server and launch `expo run:*` or `react-native run-*` | `--port`, `--host`, `--entry-file`, `--reset-cache`, plus passthrough flags |
 | `vite-native init` | Wire `app.json`, `android/app/build.gradle`, and `ios/.xcode.env.local` | `--vite-config` |
 | `vite-native doctor` | Verify Vite 8, React Native, `hermesc`, entry resolution, native wiring & `metro.config.*` hints | — |
+
+**Using a port other than 8081:** React Native apps have port 8081 compiled in. `vite-native ios --port <port>` builds the port into the debug app. An app built without it keeps loading from 8081, even when `vite-native dev` runs on another port.
 
 ---
 

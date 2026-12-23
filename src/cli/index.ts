@@ -9,6 +9,7 @@ import { runBundleCli } from "./bundle.ts";
 import { hasInstalledPackage, runDoctor } from "./doctor.ts";
 import { runExportCli } from "./export.ts";
 import { runInit } from "./init.ts";
+import { launcherArgs, startsOwnServer } from "./launcher-args.ts";
 
 const [command = "dev", ...args] = process.argv.slice(2);
 const root = process.cwd();
@@ -37,13 +38,16 @@ function detectLanIp(): string | undefined {
   return undefined;
 }
 
+const isLocalHost = (host: string | undefined): boolean =>
+  host === "localhost" || host === "127.0.0.1" || host === "::1";
+
 async function startServer(rawArgs: readonly string[]) {
   const rawPort = flagValue(rawArgs, "--port") ?? flagValue(rawArgs, "-p");
   try {
     return await startNativeDevServer({
       root,
       port: rawPort ? validatePort(Number(rawPort), "--port") : 8081,
-      host: true,
+      host: flagValue(rawArgs, "--host") ?? true,
       entryFile: flagValue(rawArgs, "--entry-file"),
       resetCache: rawArgs.includes("--reset-cache"),
     });
@@ -56,10 +60,12 @@ async function startServer(rawArgs: readonly string[]) {
 
 function runNativeLauncher(projectRoot: string, platform: "android" | "ios", extraArgs: readonly string[]) {
   const isExpo = hasInstalledPackage(projectRoot, "expo");
-  const cliArgs = isExpo
-    ? ["expo", `run:${platform}`, ...extraArgs]
-    : ["react-native", `run-${platform}`, ...extraArgs];
-  return spawn("npx", cliArgs, { cwd: projectRoot, stdio: "inherit" });
+  const cliArgs = isExpo ? ["expo", `run:${platform}`] : ["react-native", `run-${platform}`];
+  cliArgs.push(...launcherArgs(extraArgs, isExpo));
+  const env = { ...process.env };
+  const port = flagValue(extraArgs, "--port") ?? flagValue(extraArgs, "-p");
+  if (port && port !== "8081") Object.assign(env, { VITE_NATIVE_PORT: port, VITE_NATIVE_LAN_IP: detectLanIp() ?? "" });
+  return spawn("npx", cliArgs, { cwd: projectRoot, stdio: "inherit", env });
 }
 
 const wantsHelp = args.includes("--help") || args.includes("-h");
@@ -114,16 +120,13 @@ if (command === "build") {
 }
 
 if (command === "android" || command === "ios") {
-  const passthrough = [...args];
-  const noBundlerFlag = hasInstalledPackage(root, "expo") ? "--no-bundler" : "--no-packager";
   let viteServer: { close(): Promise<void> } | undefined;
-  if (!passthrough.includes("--no-bundler") && !passthrough.includes("--no-packager")) {
+  if (startsOwnServer(args)) {
     const srv = await startServer(args);
     viteServer = srv;
     console.log(`vite-native: Vite 8 native dev server listening on ${srv.url}`);
-    passthrough.push(noBundlerFlag);
   }
-  const child = runNativeLauncher(root, command, passthrough);
+  const child = runNativeLauncher(root, command, args);
   const stop = () => {
     child.kill("SIGINT");
     void viteServer?.close();
@@ -144,7 +147,7 @@ if (command === "android" || command === "ios") {
   });
 } else if (command === "dev" || command === "start") {
   const srv = await startServer(args);
-  const lanIp = detectLanIp();
+  const lanIp = isLocalHost(flagValue(args, "--host")) ? undefined : detectLanIp();
   const isExpo = hasInstalledPackage(root, "expo");
   console.log(`\n  vite-native (Vite 8 · Rolldown + Hermes)\n`);
   console.log(`  Local:   http://localhost:${srv.port}`);

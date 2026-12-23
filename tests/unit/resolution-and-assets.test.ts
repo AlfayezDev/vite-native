@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { launcherArgs } from "../../src/cli/launcher-args.ts";
 import {
   androidResourceIdentifier,
   assetModuleSource,
@@ -36,6 +38,18 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  test("`vite-native ios|android` passes on only the flags that Expo and React Native accept", () => {
+    const own = ["--host", "localhost", "--entry-file=index.ts", "--reset-cache"];
+    expect(launcherArgs([...own, "--device", "X"], true)).toEqual(["--device", "X", "--no-bundler"]);
+    expect(launcherArgs([...own, "--port", "8190"], true)).toEqual(["--port", "8190"]);
+    expect(launcherArgs([...own, "--port", "8190"], false)).toEqual(["--port", "8190", "--no-packager"]);
+    expect(launcherArgs(["--no-bundler", "--variant", "release"], true)).toEqual([
+      "--no-bundler",
+      "--variant",
+      "release",
+    ]);
   });
 
   test("asset types cover Expo's Metro config, and image sizes match Metro's reader", () => {
@@ -204,6 +218,30 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
     expect(xOnce).toContain(`export BUNDLE_COMMAND="bundle"`);
     expect(applyXcodeViteEnv(xOnce, true)).toBe(xOnce);
     expect(applyXcodeViteEnv(xOnce, false)).toBe(xcode);
+
+    // Debug apps built for another port than 8081 are told so, and a later build for 8081 clears it.
+    const dir = mkdtempSync(join(tmpdir(), "vn-xcode-env-"));
+    try {
+      const ipFor = (env: Record<string, string>) => {
+        const base = { PATH: process.env.PATH ?? "", NODE_BINARY: "node", CONFIGURATION_BUILD_DIR: dir };
+        const app = { WRAPPER_EXTENSION: "app", UNLOCALIZED_RESOURCES_FOLDER_PATH: ".", CONFIGURATION: "Debug" };
+        const run = spawnSync("sh", ["-ec", xOnce], {
+          cwd: repoRoot,
+          env: { ...base, ...app, ...env },
+          encoding: "utf8",
+        });
+        if (run.status !== 0) throw new Error(run.stderr);
+        return existsSync(join(dir, "ip.txt")) ? readFileSync(join(dir, "ip.txt"), "utf8").trim() : null;
+      };
+      const port = { VITE_NATIVE_PORT: "8190", VITE_NATIVE_LAN_IP: "10.0.0.5" };
+      expect(ipFor({ ...port, PLATFORM_NAME: "iphonesimulator" })).toBe("localhost:8190");
+      expect(ipFor({ PLATFORM_NAME: "iphonesimulator" })).toBeNull();
+      expect(ipFor({ ...port, PLATFORM_NAME: "iphoneos" })).toBe("10.0.0.5:8190");
+      expect(ipFor({ ...port, PLATFORM_NAME: "iphoneos", CONFIGURATION: "Release" })).toBeNull();
+      expect(ipFor({ ...port, PLATFORM_NAME: "iphonesimulator", WRAPPER_EXTENSION: "bundle" })).toBeNull();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("aliased @3x-only assets resolve cleanly without requiring a 1x file on disk", async () => {

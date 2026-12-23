@@ -6,6 +6,7 @@ import { connect } from "node:net";
 import { extname, join, relative, resolve } from "node:path";
 import type { Duplex } from "node:stream";
 import type { EnvironmentOptions, Plugin, ViteDevServer } from "vite";
+import { hasInstalledPackage } from "../cli/doctor.ts";
 import { resolveMainModuleName } from "../react-native/entry.ts";
 import { validatePort } from "../types/config.ts";
 import {
@@ -694,8 +695,12 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
   const root = resolve(input.root ?? process.cwd());
   const port = validatePort(input.port ?? 8081, "startNativeDevServer({ port })");
   await assertPortFree(port);
-  const host = input.host ?? true;
+  // Node may bind `localhost` to `::1` only, where Expo's CLI doesn't look, so it would start Metro on the same port.
+  const host = input.host === "localhost" ? "127.0.0.1" : (input.host ?? true);
   const platforms = input.platforms ?? (["android", "ios"] as const);
+
+  // Set by Expo's CLI too. Tools such as Rozenite read it to recognize an Expo dev server.
+  if (hasInstalledPackage(root, "expo")) process.env.EXPO_DEV_SERVER_ORIGIN = `http://localhost:${port}`;
 
   const userConfig: UserViteNativeConfig =
     input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(root, "serve");

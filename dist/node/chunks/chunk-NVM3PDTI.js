@@ -7,6 +7,7 @@ import {
   createNativeTransformPlugins,
   discoverAsset,
   expectsJavaScript,
+  findHermesc,
   isUserNativePlugin,
   isWebOnlyPlugin,
   loadUserViteNativeConfig,
@@ -16,6 +17,7 @@ import {
   patchCopyPropsForHermes,
   platformExtensions,
   readStringLiteral,
+  resolveAppEntry,
   resolveMainModuleName,
   resolveNativeOptions,
   stripScriptQuery,
@@ -23,7 +25,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-5KSMBN7O.js";
+} from "./chunk-6XVEY4BU.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -32,23 +34,122 @@ import {
 
 // src/core/dev-server.ts
 import { spawn } from "node:child_process";
-import { existsSync as existsSync2, readFileSync as readFileSync4 } from "node:fs";
-import { createRequire } from "node:module";
+import { existsSync as existsSync3, readFileSync as readFileSync5 } from "node:fs";
+import { createRequire as createRequire2 } from "node:module";
 import { connect } from "node:net";
-import { extname as extname2, join as join2, relative as relative2, resolve as resolve3 } from "node:path";
+import { extname as extname2, join as join3, relative as relative2, resolve as resolve4 } from "node:path";
+
+// src/cli/doctor.ts
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { join, resolve } from "node:path";
+function hasInstalledPackage(projectRoot, pkgName) {
+  try {
+    createRequire(join(resolve(projectRoot), "package.json")).resolve(`${pkgName}/package.json`);
+    return true;
+  } catch {
+    return false;
+  }
+}
+function runDoctor(projectRoot) {
+  const absRoot = resolve(projectRoot);
+  const req = createRequire(join(absRoot, "package.json"));
+  let failures = 0;
+  const check = (label, fn) => {
+    try {
+      console.log(`  [ok]   ${label}: ${fn()}`);
+    } catch (error) {
+      failures++;
+      console.log(`  [fail] ${label}: ${error.message}`);
+    }
+  };
+  const warn = (label, msg) => console.log(`  [warn] ${label}: ${msg}`);
+  console.log(`vite-native doctor (${absRoot})
+`);
+  check("vite", () => {
+    const pkg = req("vite/package.json");
+    const major = Number(pkg.version.split(".")[0]);
+    if (major < 8) throw new Error(`found Vite ${pkg.version}, Vite 8+ is required`);
+    return `v${pkg.version}`;
+  });
+  check("react-native", () => {
+    const pkg = req("react-native/package.json");
+    return `v${pkg.version}`;
+  });
+  check("hermesc", () => findHermesc(absRoot));
+  check("entry (android)", () => {
+    const e = resolveAppEntry(absRoot, "android");
+    return e.kind === "expo-app-entry" ? `expo/AppEntry -> ${e.appComponentPath}` : e.path;
+  });
+  if (hasInstalledPackage(absRoot, "expo")) {
+    console.log("  [ok]   expo: installed");
+  } else {
+    console.log("  [info] expo: not installed (bare React Native mode)");
+  }
+  if (!hasInstalledPackage(absRoot, "@babel/core")) {
+    warn(
+      "@babel/core",
+      "not installed — Flow stripping, RN codegen, Worklets, and Hermes loop transforms require `@babel/core`"
+    );
+  }
+  if (!hasInstalledPackage(absRoot, "react-refresh")) {
+    warn("react-refresh", "not installed — React Fast Refresh requires `react-refresh` (bundled with Expo)");
+  }
+  for (const name of ["metro.config.js", "metro.config.cjs", "metro.config.ts"]) {
+    const metroPath = join(absRoot, name);
+    if (!existsSync(metroPath)) continue;
+    const text = readFileSync(metroPath, "utf8");
+    if (text.includes("react-native-svg-transformer")) {
+      warn(
+        name,
+        "uses `react-native-svg-transformer` -> add an SVG Vite plugin (e.g. `vite-plugin-svgr`) in `vite.config.ts`"
+      );
+    }
+    if (text.includes("withNativeWind")) {
+      warn(name, "uses `withNativeWind` -> NativeWind is not supported yet: it needs Metro");
+    }
+    if (text.includes("assetExts")) {
+      warn(
+        name,
+        "customizes `resolver.assetExts` -> pass custom extensions via `viteNative({ assetExtensions: [...] })`"
+      );
+    }
+  }
+  const gradlePath = join(absRoot, "android", "app", "build.gradle");
+  if (existsSync(gradlePath)) {
+    const text = readFileSync(gradlePath, "utf8");
+    if (text.includes("vite-native")) console.log("  [ok]   android/app/build.gradle: wired to vite-native");
+    else
+      warn(
+        "android/app/build.gradle",
+        "not wired yet — run `vite-native init` or `npx expo prebuild` with the Expo plugin"
+      );
+  }
+  const xcodeEnvPath = join(absRoot, "ios", ".xcode.env.local");
+  if (existsSync(join(absRoot, "ios"))) {
+    const text = existsSync(xcodeEnvPath) ? readFileSync(xcodeEnvPath, "utf8") : "";
+    if (text.includes("vite-native")) console.log("  [ok]   ios/.xcode.env.local: wired to vite-native");
+    else
+      warn(
+        "ios/.xcode.env.local",
+        "not wired yet — run `vite-native init` or `npx expo prebuild` with the Expo plugin"
+      );
+  }
+  return failures > 0 ? 1 : 0;
+}
 
 // src/core/dev-bundle.ts
-import { readFileSync as readFileSync2, statSync as statSync2 } from "node:fs";
-import { basename, dirname as dirname2, extname, relative, resolve as resolve2 } from "node:path";
+import { readFileSync as readFileSync3, statSync as statSync2 } from "node:fs";
+import { basename, dirname as dirname2, extname, relative, resolve as resolve3 } from "node:path";
 import remapping from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { transform as esbuildTransform } from "esbuild";
 
 // src/core/dev-cache.ts
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync as existsSync2, mkdirSync, readdirSync, readFileSync as readFileSync2, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join as join2, resolve as resolve2 } from "node:path";
 import { deserialize, serialize } from "node:v8";
 var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v4";
 var CONFIG_FILES = [
@@ -112,17 +213,17 @@ function computeDevCacheFingerprint(params) {
     })
   );
   for (const rel of /* @__PURE__ */ new Set([...CONFIG_FILES, ...configFiles])) {
-    const abs = resolve(options.root, rel);
-    if (!existsSync(abs)) continue;
+    const abs = resolve2(options.root, rel);
+    if (!existsSync2(abs)) continue;
     try {
       h.update(`\0cfg:${rel}:`);
-      h.update(readFileSync(abs));
+      h.update(readFileSync2(abs));
     } catch {
     }
   }
   for (const rel of LOCK_FILES) {
-    const abs = join(options.root, rel);
-    if (!existsSync(abs)) continue;
+    const abs = join2(options.root, rel);
+    if (!existsSync2(abs)) continue;
     try {
       const st = statSync(abs);
       h.update(`\0lock:${rel}:${st.mtimeMs}:${st.size}`);
@@ -157,8 +258,8 @@ var DevModuleDiskCache = class {
     this.platform = params.options.platform;
     this.cacheDir = params.options.cacheDir;
     this.fingerprint = computeDevCacheFingerprint(params);
-    this.cachePath = join(this.cacheDir, `dev-cjs-${this.platform}-${this.fingerprint}.v8`);
-    this.mapsPath = join(this.cacheDir, `dev-cjs-${this.platform}-${this.fingerprint}.maps.v8`);
+    this.cachePath = join2(this.cacheDir, `dev-cjs-${this.platform}-${this.fingerprint}.v8`);
+    this.mapsPath = join2(this.cacheDir, `dev-cjs-${this.platform}-${this.fingerprint}.maps.v8`);
     if (this.enabled && !params.options.resetCache) {
       this.load();
     } else {
@@ -172,12 +273,12 @@ var DevModuleDiskCache = class {
     return this.stats.misses;
   }
   load() {
-    if (!existsSync(this.cachePath)) {
+    if (!existsSync2(this.cachePath)) {
       this.mapsLoaded = true;
       return;
     }
     try {
-      const parsed = deserialize(readFileSync(this.cachePath));
+      const parsed = deserialize(readFileSync2(this.cachePath));
       if (parsed.version === DEV_CACHE_SCHEMA_VERSION && parsed.fingerprint === this.fingerprint && parsed.entries instanceof Map) {
         this.entries = parsed.entries;
         if (parsed.dirMtimes instanceof Map) {
@@ -227,9 +328,9 @@ var DevModuleDiskCache = class {
   ensureMapsLoaded() {
     if (this.mapsLoaded) return;
     this.mapsLoaded = true;
-    if (!existsSync(this.mapsPath)) return;
+    if (!existsSync2(this.mapsPath)) return;
     try {
-      const parsed = deserialize(readFileSync(this.mapsPath));
+      const parsed = deserialize(readFileSync2(this.mapsPath));
       if (parsed.version === DEV_CACHE_SCHEMA_VERSION && parsed.fingerprint === this.fingerprint && parsed.maps instanceof Map) {
         for (const [id, map] of parsed.maps) {
           if (!this.maps.has(id)) this.maps.set(id, map);
@@ -319,7 +420,7 @@ var DevModuleDiskCache = class {
       const keepMaps = `dev-cjs-${this.platform}-${this.fingerprint}.maps.v8`;
       for (const name of readdirSync(this.cacheDir)) {
         if (name.startsWith(prefix) && (name.endsWith(".v8") || name.endsWith(".json") || name.endsWith(".tmp")) && name !== keepEntries && name !== keepMaps) {
-          rmSync(join(this.cacheDir, name), { force: true });
+          rmSync(join2(this.cacheDir, name), { force: true });
         }
       }
     } catch {
@@ -1029,7 +1130,7 @@ var NativeDevBundler = class {
       meta: { ...pluginContainer.minimalContext.meta, watchMode: true },
       resolve: (spec, importer) => pluginContainer.resolveId(spec, importer ?? currentId),
       addWatchFile: (file) => {
-        const abs = resolve2(this.options.root, file);
+        const abs = resolve3(this.options.root, file);
         this.watchedBy.set(abs, (this.watchedBy.get(abs) ?? /* @__PURE__ */ new Set()).add(currentId));
       },
       warn: (msg) => {
@@ -1191,7 +1292,7 @@ var NativeDevBundler = class {
       };
     }
     if (id.endsWith(".json") && !id.startsWith("\0")) {
-      const json = readFileSync2(id, "utf8");
+      const json = readFileSync3(id, "utf8");
       const code = `module.exports = ${json.trim()};`;
       return { id, code, deps: {}, map: null, rawMap: null, lineCount: countLines(code) };
     }
@@ -1220,7 +1321,7 @@ var NativeDevBundler = class {
         }
       }
     }
-    const rawCode = await this.runPluginLoad(id) ?? readFileSync2(id, "utf8");
+    const rawCode = await this.runPluginLoad(id) ?? readFileSync3(id, "utf8");
     let rawHash = "";
     if (!isVirtual && this.diskCache.enabled) {
       rawHash = hashContent(rawCode);
@@ -1405,7 +1506,7 @@ var NativeDevBundler = class {
   }
   async buildBundle(entryOverride) {
     const t0 = performance.now();
-    const entryId = entryOverride ? resolve2(this.options.root, entryOverride) : VIRTUAL_ENTRY;
+    const entryId = entryOverride ? resolve3(this.options.root, entryOverride) : VIRTUAL_ENTRY;
     if (!this.bundleDirty && this.lastBundle && this.lastEntryId === entryId) {
       const cached = this.lastBundle;
       return {
@@ -1483,7 +1584,7 @@ var NativeDevBundler = class {
   }
   async handleFileEvent(event, changedFile) {
     const t0 = performance.now();
-    const abs = resolve2(changedFile);
+    const abs = resolve3(changedFile);
     const targets = /* @__PURE__ */ new Set();
     if (event === "change" && this.modules.has(abs)) targets.add(abs);
     if (event !== "unlink" && !SOURCE_FILE_RE.test(abs)) {
@@ -1615,7 +1716,7 @@ var NativeDevBundler = class {
 };
 
 // src/core/dev-errors.ts
-import { readFileSync as readFileSync3 } from "node:fs";
+import { readFileSync as readFileSync4 } from "node:fs";
 function codeFrame(source, line, column) {
   const lines = source.split("\n");
   const first = Math.max(1, line - 2);
@@ -1643,7 +1744,7 @@ function describeCompileError(error) {
   const text = (detail.text ?? detail.message ?? "").split("\n")[0]?.trim();
   let source;
   try {
-    source = readFileSync3(filename, "utf8");
+    source = readFileSync4(filename, "utf8");
   } catch {
   }
   const isOriginalLine = loc.lineText === void 0 || source?.split("\n")[line - 1] === loc.lineText;
@@ -1689,14 +1790,14 @@ function requireChain(root) {
       const target = from.resolve(pkg);
       if (seen.has(target)) return void 0;
       seen.add(target);
-      const r = createRequire(target);
+      const r = createRequire2(target);
       roots.push(r);
       return r;
     } catch {
       return void 0;
     }
   };
-  const appReq = createRequire(join2(root, "package.json"));
+  const appReq = createRequire2(join3(root, "package.json"));
   roots.push(appReq);
   const expoReq = addAnchor(appReq, "expo/package.json");
   if (expoReq) {
@@ -1709,7 +1810,7 @@ function requireChain(root) {
     if (cliPluginReq) addAnchor(cliPluginReq, "@react-native/dev-middleware/package.json");
   }
   addAnchor(appReq, "@react-native/dev-middleware/package.json");
-  roots.push(createRequire(import.meta.url));
+  roots.push(createRequire2(import.meta.url));
   return roots;
 }
 function loadWebSocketServer(root) {
@@ -1741,7 +1842,7 @@ async function readBody(req) {
 }
 function openFileInEditor(file, lineNumber) {
   const editor = process.env.REACT_EDITOR || process.env.VISUAL || process.env.EDITOR;
-  if (!editor || !existsSync2(file)) return;
+  if (!editor || !existsSync3(file)) return;
   const target = lineNumber ? `${file}:${lineNumber}` : file;
   const args = /code|cursor|windsurf/i.test(editor) ? ["-g", target] : [target];
   try {
@@ -1751,7 +1852,7 @@ function openFileInEditor(file, lineNumber) {
   }
 }
 function createNativeEnvironmentSetup(input, platforms, userConfig) {
-  const root = resolve3(input.root ?? process.cwd());
+  const root = resolve4(input.root ?? process.cwd());
   const hasUserAlias = Object.keys(userConfig.alias).length > 0;
   const optsByPlatform = /* @__PURE__ */ new Map();
   const ctxByPlatform = /* @__PURE__ */ new Map();
@@ -1760,7 +1861,7 @@ function createNativeEnvironmentSetup(input, platforms, userConfig) {
   const environments = {};
   let rnPackageEntry;
   try {
-    rnPackageEntry = createRequire(join2(root, "package.json")).resolve("react-native");
+    rnPackageEntry = createRequire2(join3(root, "package.json")).resolve("react-native");
   } catch {
   }
   for (const platform of platforms) {
@@ -2026,7 +2127,7 @@ ${info.message}`);
     }
     if (pathname === "/open-stack-frame" && req.method === "POST") {
       const frame = parseOpenStackFrameRequest(await readBody(req));
-      if (frame) openFileInEditor(resolve3(root, frame.file), frame.lineNumber);
+      if (frame) openFileInEditor(resolve4(root, frame.file), frame.lineNumber);
       res.statusCode = 200;
       res.end("OK");
       return;
@@ -2061,7 +2162,7 @@ ${info.message}`);
       const platform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
       const rawRel = pathname === "/assets" ? (parsed.searchParams.get("unstable_path") ?? "").replace(/^\/+/, "") : decodeURIComponent(pathname.slice("/assets/".length));
       const relPart = rawRel.split("/").map((seg) => seg === "_" ? ".." : seg).join("/");
-      const candidate = resolve3(root, relPart);
+      const candidate = resolve4(root, relPart);
       let fileToServe;
       const discovered = discoverAsset(candidate, root, platform);
       if (discovered) {
@@ -2069,15 +2170,15 @@ ${info.message}`);
         const wantedScale = scaleMatch ? Number(scaleMatch[1]) : 1;
         const index = discovered.scales.findIndex((scale) => scale >= wantedScale);
         fileToServe = discovered.files.at(index);
-      } else if (existsSync2(candidate)) {
+      } else if (existsSync3(candidate)) {
         fileToServe = candidate;
       }
-      if (fileToServe && existsSync2(fileToServe)) {
+      if (fileToServe && existsSync3(fileToServe)) {
         const ext = extname2(fileToServe).toLowerCase();
         res.statusCode = 200;
         res.setHeader("Content-Type", MIME_BY_EXT[ext] ?? "application/octet-stream");
         res.setHeader("Cache-Control", "no-cache");
-        res.end(readFileSync4(fileToServe));
+        res.end(readFileSync5(fileToServe));
         return;
       }
       res.statusCode = 404;
@@ -2161,11 +2262,12 @@ async function assertPortFree(port) {
   }
 }
 async function startNativeDevServer(input = {}) {
-  const root = resolve3(input.root ?? process.cwd());
+  const root = resolve4(input.root ?? process.cwd());
   const port = validatePort(input.port ?? 8081, "startNativeDevServer({ port })");
   await assertPortFree(port);
-  const host = input.host ?? true;
+  const host = input.host === "localhost" ? "127.0.0.1" : input.host ?? true;
   const platforms = input.platforms ?? ["android", "ios"];
+  if (hasInstalledPackage(root, "expo")) process.env.EXPO_DEV_SERVER_ORIGIN = `http://localhost:${port}`;
   const userConfig = input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(root, "serve");
   const mergedInput = mergeUserViteConfig({ ...input, root }, userConfig);
   const setup = createNativeEnvironmentSetup(mergedInput, platforms, userConfig);
@@ -2232,6 +2334,8 @@ async function startNativeDevServer(input = {}) {
 }
 
 export {
+  hasInstalledPackage,
+  runDoctor,
   createNativeEnvironmentSetup,
   attachNativeDevProtocol,
   assertPortFree,

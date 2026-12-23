@@ -9,11 +9,11 @@ This document explains **why** `vite-native` behaves differently from Metro at e
 | Stage | Metro (`@expo/metro` + `babel-preset-expo`) | `vite-native` (Vite 8 / Rolldown + Oxc) | Practical Effect |
 |---|---|---|---|
 | **Graph & resolution** | Upfront JS HasteMap crawl (`metro-file-map`) + JS resolver | Vite 8 Rust `oxc_resolver` + lazy parallel-wave BFS from entry | No HasteMap crawl stalls in monorepos; clean pnpm & `exports` handling |
-| **User code transforms (TS / JSX / Fast Refresh)** | Node worker pool runs **Babel** on **100%** of JS/TS/JSX files | **Rust Oxc** (`rolldown/experimental`) compiles TS + JSX + `$RefreshReg$`/`$RefreshSig$` + async generators in one native pass | **0% of user TS/TSX files hit Babel** by default; scales near-linearly as user code grows |
+| **User code transforms (TS / JSX / Fast Refresh)** | Node worker pool runs **Babel** on **100%** of JS/TS/JSX files | **Rust Oxc** (`rolldown/experimental`) compiles TS + JSX + `$RefreshReg$`/`$RefreshSig$` + async generators in one native pass | **0% of user TS/TSX files hit Babel** unless React Compiler is on; scales near-linearly as user code grows |
 | **Babel scope (Flow, Codegen, Worklets, Hermes loops)** | Runs across the entire graph | **Selective, prefiltered, SHA-256 disk-cached Babel**—only Flow-typed RN internals, `codegenNativeComponent`, worklet files, class static blocks, and loop-captured closures (2-stage linear scan + Oxc AST capture analysis) | Babel stays pinned to the fixed RN Flow core (~467 files) instead of growing with your app |
-| **Incremental HMR / Fast Refresh** | Graph diff + Babel worker IPC + Metro delta serializer + `metro-runtime` | Vite watcher → single-module Oxc + parallel async esbuild CJS wrap → direct WS JSON patch + client React Refresh boundary propagation (zero `metro-runtime`) | **9–10 ms** server-to-WS HMR patch latency vs **183–188 ms** in Metro (**19–20× faster**) |
-| **Warm dev server restart** | `metro-file-map` crawl + `FileStore` CJS disk cache | Binary V8 persistent dev CJS cache (`.vite-native/cache/dev-cjs-*.v8`) with stat/hash + directory-`mtime` resolution validation and lazy sidecar source maps (`.maps.v8`) | **74–123 ms** warm dev boot vs **873–932 ms** in Metro (**7.6–11.8× faster**) |
-| **Production bundling & tree-shaking** | CJS module concatenation; `import { View } from "react-native"` pulls in `react-native/index.js` | **Rust Rolldown** scope-hoisted IIFE + `rn-imports.ts` AST deep-subpath rewriter + `Platform.select` prod constant folding | **2.5–3.1× faster** cold JS builds, **1.4× faster** warm JS builds, **16–21% smaller** minified JS (and up to ~30% smaller `.hbc` on large multi-thousand-module apps) |
+| **Incremental HMR / Fast Refresh** | Graph diff + Babel worker IPC + Metro delta serializer + `metro-runtime` | Vite watcher → single-module Oxc + parallel async esbuild CJS wrap → direct WS JSON patch + client React Refresh boundary propagation (zero `metro-runtime`) | **7–14 ms** server-to-WS HMR patch latency vs **166–192 ms** in Metro (**13–27× faster**) |
+| **Warm dev server restart** | `metro-file-map` crawl + `FileStore` CJS disk cache | Binary V8 persistent dev CJS cache (`.vite-native/cache/dev-cjs-*.v8`) with stat/hash + directory-`mtime` resolution validation and lazy sidecar source maps (`.maps.v8`) | **76–148 ms** warm dev boot vs **890–1,170 ms** in Metro (**6–12× faster**) |
+| **Production bundling & tree-shaking** | CJS module concatenation; `import { View } from "react-native"` pulls in `react-native/index.js` | **Rust Rolldown** scope-hoisted IIFE + `rn-imports.ts` AST deep-subpath rewriter + `Platform.select` prod constant folding | About **2–3× faster** cold JS builds without React Compiler, warm builds about the same, **16–21% smaller** minified JS. `.hbc` is a few percent larger on small apps and smaller on large ones |
 | **Source maps & symbolication** | Flattened source map assembly | Dev: lazy ECMA-426 v3 `sections` index map (serialized only on `.map` fetch) + lazy per-module `TraceMap` binary-search `/symbolicate`; Prod: composed `.hbc.map` via `@jridgewell/remapping` | Zero source-map serialization cost on `/index.bundle` requests |
 | **Universal Web + Native** | Separate Metro server/config alongside Vite web | Single Vite 8 process via Environment API (`ios`, `android`, `client` web) sharing one watcher & config | Lower memory footprint & single config in web + mobile repos |
 
@@ -42,17 +42,16 @@ Raw machine-readable output is committed at [`benchmarks/results.json`](../bench
 
 | Benchmark | Metro | `vite-native` | Comparison |
 |---|---:|---:|---|
-| Release JS bundle — **cold cache** | 4,659 ms | **1,495 ms** | **3.12× faster** |
-| Release JS bundle — **warm cache (p50)** | 632 ms | **450 ms** | **1.40× faster** |
-| Release total — **cold (JS + `hermesc -O`)** | 6,257 ms | **3,579 ms** | **1.75× faster** |
-| Release total — **warm (JS p50 + `hermesc -O`)** | **2,230 ms** | 2,534 ms | Metro 1.14× faster (`hermesc` floor) |
-| Release JS size (minified) | 859 KB (879,676 B) | **721 KB (737,803 B)** | **-16.1%** |
-| Release `.hbc` bytecode size | **1,023 KB (1,048,048 B)** | 1,106 KB (1,132,256 B) | +8.0% on minimal RN core |
-| Release `.hbc` gzipped | **457 KB (468,118 B)** | 483 KB (494,870 B) | +5.7% |
-| Dev server cold boot + first bundle | 3,056 ms | **2,026 ms** | **1.51× faster** |
-| **Dev server warm restart + first bundle** | 873 ms | **74 ms** | **11.8× faster** |
-| **Dev leaf component HMR (p50 / p95)** | 183 ms / 188 ms | **9 ms / 10 ms** | **20.3× faster** |
-| Dev shared utility HMR (p50) | — | **6 ms** | — |
+| Release JS bundle, cold | 4,531 ms | 1,523 ms | **3.0× faster** |
+| Release JS bundle, warm (p50) | 695 ms | 557 ms | about the same |
+| Release total with `hermesc -O`, cold | 5,995 ms | 2,732 ms | **2.2× faster** |
+| Release total with `hermesc -O`, warm | 2,159 ms | 1,766 ms | about the same |
+| Release JS size (minified) | 859 KB | 722 KB | -16.0% |
+| Release `.hbc` size | 1,023 KB | 1,098 KB | +7.3% |
+| Release `.hbc` size, gzipped | 457 KB | 480 KB | +4.9% |
+| Dev server, cold start + first bundle | 3,717 ms | 2,123 ms | **1.8× faster** |
+| Dev server, warm start + first bundle | 890 ms | 78 ms | **11.4× faster** |
+| Fast Refresh, leaf component (p50) | 189 ms | 10 ms | **18.9× faster** |
 
 ---
 
@@ -62,17 +61,29 @@ Adds 100 screens, 150 stateful React components, 100 TypeScript utility modules,
 
 | Benchmark | Metro | `vite-native` | Comparison |
 |---|---:|---:|---|
-| Release JS bundle — **cold cache** | 3,985 ms | **1,625 ms** | **2.45× faster** |
-| Release JS bundle — **warm cache (p50)** | 710 ms | **505 ms** | **1.41× faster** |
-| Release total — **cold (JS + `hermesc -O`)** | 5,103 ms | **3,055 ms** | **1.67× faster** |
-| Release total — **warm (JS p50 + `hermesc -O`)** | **1,828 ms** | 1,935 ms | ~tie (`hermesc` floor) |
-| Release JS size (minified) | 1,025 KB (1,049,553 B) | **807 KB (826,852 B)** | **-21.2%** |
-| Release `.hbc` bytecode size | **1,237 KB (1,266,916 B)** | 1,294 KB (1,325,224 B) | +4.6% on minimal RN core |
-| Release `.hbc` gzipped | **482 KB (493,216 B)** | 506 KB (518,342 B) | +5.1% |
-| Dev server cold boot + first bundle | 3,546 ms | **2,245 ms** | **1.58× faster** |
-| **Dev server warm restart + first bundle** | 932 ms | **123 ms** | **7.58× faster** |
-| **Dev leaf component HMR (p50 / p95)** | 188 ms / 202 ms | **10 ms / 12 ms** | **18.8× faster** |
-| Dev shared utility HMR (p50) | — | **8 ms** | — |
+| Release JS bundle, cold | 4,573 ms | 1,777 ms | **2.6× faster** |
+| Release JS bundle, warm (p50) | 710 ms | 579 ms | about the same |
+| Release total with `hermesc -O`, cold | 6,113 ms | 3,295 ms | **1.9× faster** |
+| Release total with `hermesc -O`, warm | 2,250 ms | 2,097 ms | about the same |
+| Release JS size (minified) | 1,025 KB | 809 KB | -21.1% |
+| Release `.hbc` size | 1,237 KB | 1,282 KB | +3.6% |
+| Release `.hbc` size, gzipped | 482 KB | 501 KB | +4.0% |
+| Dev server, cold start + first bundle | 3,696 ms | 2,376 ms | **1.6× faster** |
+| Dev server, warm start + first bundle | 923 ms | 121 ms | **7.6× faster** |
+| Fast Refresh, leaf component (p50) | 186 ms | 14 ms | **13.3× faster** |
+
+Timings vary between runs. Over four runs of this tier, the cold JS bundle took 1,777–2,039 ms against 4,573–6,075 ms for Metro, and the warm one 579–849 ms against 710–793 ms, so treat warm release builds as a tie. The table shows the second of those runs.
+
+### A large production app (4,600 modules, Android)
+
+React Compiler runs Babel on every file of the app, in both bundlers. Expo's default template turns it on, and it removes the cold-build advantage:
+
+| Release build, React Compiler on in both | Metro | `vite-native` | Comparison |
+|---|---:|---:|---|
+| JS bundle, cold | 39.1 s | 40.0 s | about the same |
+| JS bundle, warm | 2.9 s | 6.3 s | Metro 2.2× faster |
+| JS size (minified) | 12.8 MB | 12.2 MB | -4.9% |
+| `.hbc` size | 17.1 MB | 15.0 MB | -12.6% |
 
 ---
 
@@ -90,7 +101,7 @@ From `buildNativeBundle().transformStats` on both tiers:
 | **User TS/TSX modules hitting Babel** | **0 / 15 (0%)** | **0 / 404 (0%)** | **100% compiled in Rust** |
 | Overall Babel share of graph | 91.3% | **52.4%** | Drops toward ~10–15% in multi-thousand-module apps |
 
-Because `react-native`'s 467 Flow files are a **fixed one-time constant** cached on disk by SHA-256, adding 389 user TypeScript/TSX modules barely moved `vite-native`'s release JS bundle time (cold JS grew only +130 ms; warm JS grew only +55 ms) while dev HMR stayed at **9–10 ms** and warm dev server restarts stayed at **74–123 ms**.
+Because `react-native`'s 467 Flow files are a **fixed one-time constant** cached on disk by SHA-256, adding 389 user TypeScript/TSX modules added about 250 ms to `vite-native`'s cold release JS bundle, and dev HMR stayed under 15 ms.
 
 ---
 
@@ -99,9 +110,10 @@ Because `react-native`'s 467 Flow files are a **fixed one-time constant** cached
 1. **`hermesc` bytecode size & time on tiny starter apps:**
    - Both Metro and `vite-native` invoke the exact same `hermesc -O` binary at the end of a release build, and `hermesc` accounts for ~65–75% of total warm release build time on both bundlers.
    - On minimal starter fixtures (where ~90% of bundled code is React Native core + `expo/virtual/streams.js` and almost nothing is dead code), `vite-native` produces **16–21% smaller minified JS**, while `hermesc -O` on the single-scope IIFE emits ~5–8% more `.hbc` bytes than on Metro's per-module `__d(...)` functions.
-   - On large real-world apps with barrel exports and third-party libraries (thousands of modules), Rolldown's cross-module tree-shaking removes hundreds of unused modules and significantly shrinks both JS and `.hbc` bytecode (by ~30% in multi-thousand-module testing).
+   - On large real-world apps with barrel exports and third-party libraries (thousands of modules), Rolldown's cross-module tree-shaking removes unused modules: `.hbc` was 12.6% smaller on the 4,600-module app above.
 
-2. **Apps where every user file invokes Babel:**
+2. **Apps where every user file invokes Babel, including any app with React Compiler on:**
+   - Cold release builds take about as long as Metro's, and warm ones are slower on large apps (6.3 s against 2.9 s above).
    - Enabling `worklets: { all: true }`, broad `babel.plugins`, or React Compiler across every file shifts cold transform work back into Babel. Keep `worklets: "auto"` (selective prefilter) and narrow `babel.include` regexes so most files stay on the Rust Oxc path.
 
 3. **OTA (`eas update` / `expo export`):**

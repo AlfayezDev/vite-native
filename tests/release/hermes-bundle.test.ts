@@ -244,9 +244,11 @@ export const output = { name: "output", generateBundle() { throw new Error("web 
       expect(release).toContain("BUILD_ONLY");
       expect(release).not.toContain("WEB_LEAK");
 
+      // `localhost` must answer on 127.0.0.1, where Expo's CLI looks for a running server.
       const server = await startNativeDevServer({
         root: dir,
         port: 8397,
+        host: "localhost",
         platforms: ["android"],
         devMiddleware: false,
       });

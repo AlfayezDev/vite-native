@@ -120,7 +120,7 @@ If you share components between Web and Native and import `.css` files:
 - **Hermes / React Native DevTools:** `@react-native/dev-middleware` is mounted automatically (`/open-debugger`, `/debugger-frontend`, `/json`, `WS /inspector/*`).
 - **Source maps & stack traces:** `GET /*.map` serves an ECMA-426 v3 index source map; `POST /symbolicate` maps Hermes frames back to original `.tsx`/`.ts` lines. Release builds compose `.hbc.map` back to original source via `@jridgewell/remapping`.
 - **Open stack frame in editor:** Click any frame in RedBox/LogBox with `REACT_EDITOR=code` (or `cursor`, `VISUAL`, `EDITOR`) set.
-- **Terminal shortcuts (`vite-native dev`):** `r` reloads all connected devices (works even during a RedBox crash via `WS /message`), `d` opens the native DevMenu, `c` clears the terminal, `q` quits.
+- **Terminal shortcuts (`vite-native dev`):** `r` reloads all connected devices (also after a crash). On iOS, React Native only starts listening for this once a bundle has loaded, so after a syntax error on the first load, use the **Reload** button or ⌘R on the error screen, `d` opens the native DevMenu, `c` clears the terminal, `q` quits.
 
 ---
 
@@ -152,5 +152,5 @@ Run `npx vite-native doctor` first—it scans your `metro.config.*` and flags Me
   eas update --skip-bundler               # publishes dist/
   ```
 
-  Updates exported this way are tested on an iOS simulator with `expo-updates` and a local update server. Publishing through EAS itself has not been tested yet.
+  Updates exported this way are tested on an iOS simulator and an Android emulator with `expo-updates` and a local update server. Publishing through EAS itself has not been tested yet.
 - **`expo-updates` in native builds:** release builds list their assets through `vite-native`, so Metro does not start.
