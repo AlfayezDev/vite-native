@@ -167,6 +167,15 @@ export function createNativeResolvePlugin(
   type ResolveIdHook = Extract<NonNullable<Plugin["resolveId"]>, (...args: never[]) => unknown>;
   type ResolveArgs = [...Parameters<ResolveIdHook>, request: { isRenamed: boolean }];
 
+  type ResolveAnswer = Awaited<ReturnType<ResolveIdHook>>;
+
+  const replaceFile = (answer: ResolveAnswer, importer: string | undefined): ResolveAnswer => {
+    if (!answer || !options.adapter.resolveFile || (typeof answer === "object" && answer.external)) return answer;
+    const file = (typeof answer === "string" ? answer : answer.id).split("?")[0]!;
+    if (file.startsWith("\0")) return answer;
+    return options.adapter.resolveFile(file, importer, options) ?? answer;
+  };
+
   const plugin: Plugin = {
     name: "vite-native:resolve",
     enforce: "pre",
@@ -174,18 +183,17 @@ export function createNativeResolvePlugin(
     resolveId(source, importer, resolveOpts) {
       const request = { isRenamed: false };
       const resolveIt = () => resolveModule.call(this, source, importer, resolveOpts, request);
-      if (!shared || !importer) return resolveIt();
       const { kind, attributes = {} } = resolveOpts as { kind?: string; attributes?: Record<string, string> };
       const isPlain = !resolveOpts.isEntry && !resolveOpts.custom && Object.keys(attributes).length === 0;
-      const key = isPlain ? shared.key(source, importer, kind) : undefined;
-      if (!key) return resolveIt();
+      const key = shared && importer && isPlain ? shared.key(source, importer, kind) : undefined;
+      if (!shared || !importer || !key) return resolveIt().then((result) => replaceFile(result, importer));
       const answer = shared.get(key, importer);
-      if (answer && !options.adapter.resolveId?.(source, importer, options)) return answer;
+      if (answer && !options.adapter.resolveId?.(source, importer, options)) return replaceFile(answer, importer);
       return resolveIt().then((result) => {
         // An earlier plugin has only seen the original name.
         if (result && !(request.isRenamed && otherResolvers.before))
           shared.set(key, importer, result as { id: string });
-        return result;
+        return replaceFile(result, importer);
       });
     },
 
@@ -217,7 +225,7 @@ export function createNativeResolvePlugin(
   async function resolveModule(
     this: ThisParameterType<ResolveIdHook>,
     ...[source, importer, resolveOpts, request]: ResolveArgs
-  ): Promise<Awaited<ReturnType<ResolveIdHook>>> {
+  ): Promise<ResolveAnswer> {
     if (source.startsWith("\0vite-native:")) return source;
     if (source === "virtual:vite-native/entry") return VIRTUAL_ENTRY;
 

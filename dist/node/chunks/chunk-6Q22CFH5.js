@@ -90,7 +90,7 @@ function computeDevCacheFingerprint(params) {
       singletons: options.singletons,
       resolve: options.resolve,
       sourceExtensions: options.sourceExtensions,
-      adapter: options.adapter.name,
+      adapter: [options.adapter.name, options.adapter.cacheKey],
       define: Object.entries(define).sort(([a], [b]) => a.localeCompare(b)),
       alias: Object.entries(alias).sort(([a], [b]) => a.localeCompare(b)),
       plugins: pluginNames
@@ -3091,6 +3091,10 @@ function isWebOnlyNativeAlias(key, replacement) {
   const normTarget = replacement.replaceAll("\\", "/");
   return (key === "react-native" || key.startsWith("react-native/")) && (normTarget === "react-native-web" || normTarget.startsWith("react-native-web/") || normTarget.includes("/react-native-web/"));
 }
+async function readUserConfig(loadViteConfig, root, command) {
+  if (loadViteConfig === void 0 || loadViteConfig === true) return loadUserViteNativeConfig(root, command);
+  return { alias: {}, define: {}, ...loadViteConfig || void 0 };
+}
 async function loadUserViteNativeConfig(root, command) {
   const empty = { alias: {}, define: {} };
   const absRoot = resolve7(root);
@@ -3624,23 +3628,28 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
     }
   };
   const shared = options.dev || otherResolvers.after ? void 0 : new SharedResolutions();
+  const replaceFile = (answer, importer) => {
+    if (!answer || !options.adapter.resolveFile || typeof answer === "object" && answer.external) return answer;
+    const file = (typeof answer === "string" ? answer : answer.id).split("?")[0];
+    if (file.startsWith("\0")) return answer;
+    return options.adapter.resolveFile(file, importer, options) ?? answer;
+  };
   const plugin = {
     name: "vite-native:resolve",
     enforce: "pre",
     resolveId(source, importer, resolveOpts) {
       const request = { isRenamed: false };
       const resolveIt = () => resolveModule.call(this, source, importer, resolveOpts, request);
-      if (!shared || !importer) return resolveIt();
       const { kind, attributes = {} } = resolveOpts;
       const isPlain = !resolveOpts.isEntry && !resolveOpts.custom && Object.keys(attributes).length === 0;
-      const key = isPlain ? shared.key(source, importer, kind) : void 0;
-      if (!key) return resolveIt();
+      const key = shared && importer && isPlain ? shared.key(source, importer, kind) : void 0;
+      if (!shared || !importer || !key) return resolveIt().then((result) => replaceFile(result, importer));
       const answer = shared.get(key, importer);
-      if (answer && !options.adapter.resolveId?.(source, importer, options)) return answer;
+      if (answer && !options.adapter.resolveId?.(source, importer, options)) return replaceFile(answer, importer);
       return resolveIt().then((result) => {
         if (result && !(request.isRenamed && otherResolvers.before))
           shared.set(key, importer, result);
-        return result;
+        return replaceFile(result, importer);
       });
     },
     load: {
@@ -4849,7 +4858,7 @@ async function buildNativeBundle(input) {
   const tStart = performance.now();
   setDefaultNodeEnv(Boolean(input.dev));
   const rootDir = resolve12(input.root ?? process.cwd());
-  const userConfig = input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(rootDir, input.dev ? "serve" : "build");
+  const userConfig = await readUserConfig(input.loadViteConfig, rootDir, input.dev ? "serve" : "build");
   const options = resolveNativeOptions(mergeUserViteConfig({ ...input, root: rootDir }, userConfig));
   const outDir = resolve12(input.outDir ?? join17(options.root, ".vite-native/dist", options.platform));
   mkdirSync4(outDir, { recursive: true });
@@ -5126,7 +5135,7 @@ export {
   mergeUserViteConfig,
   buildNativeDefines,
   isWebOnlyNativeAlias,
-  loadUserViteNativeConfig,
+  readUserConfig,
   readReactNativeVersion,
   resolveNativeOptions,
   VIRTUAL_ENTRY,

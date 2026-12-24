@@ -21,6 +21,8 @@ export declare function loadVite(root: string): Promise<typeof import("vite")>;
 export declare function mergeUserViteConfig<T extends Partial<SharedOptions>>(input: T, userConfig: Partial<SharedOptions>): T & SharedOptions;
 export declare function buildNativeDefines(options: Pick<ResolvedNativeOptions, "babelPreset" | "dev" | "platform" | "publicEnv">, extraDefine?: Readonly<Record<string, string>>): Record<string, string>;
 export declare function isWebOnlyNativeAlias(key: string, replacement: string): boolean;
+/** What `loadViteConfig` asks for. */
+export declare function readUserConfig(loadViteConfig: ViteNativeOptions["loadViteConfig"], root: string, command: "serve" | "build"): Promise<UserViteNativeConfig>;
 export declare function loadUserViteNativeConfig(root: string, command: "serve" | "build"): Promise<UserViteNativeConfig>;
 /** Before 0.84, React Native's Hermes had no classes or private fields, and could not run this output. */
 export declare function readReactNativeVersion(root: string): string | undefined;

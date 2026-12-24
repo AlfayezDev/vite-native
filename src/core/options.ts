@@ -183,6 +183,16 @@ export function isWebOnlyNativeAlias(key: string, replacement: string): boolean 
   );
 }
 
+/** What `loadViteConfig` asks for. */
+export async function readUserConfig(
+  loadViteConfig: ViteNativeOptions["loadViteConfig"],
+  root: string,
+  command: "serve" | "build",
+): Promise<UserViteNativeConfig> {
+  if (loadViteConfig === undefined || loadViteConfig === true) return loadUserViteNativeConfig(root, command);
+  return { alias: {}, define: {}, ...(loadViteConfig || undefined) };
+}
+
 export async function loadUserViteNativeConfig(
   root: string,
   command: "serve" | "build",

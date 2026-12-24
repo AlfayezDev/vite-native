@@ -19,13 +19,7 @@ import {
   type ModuleSyntax,
   readModuleSyntax,
 } from "./module-interop.ts";
-import {
-  buildNativeDefines,
-  loadUserViteNativeConfig,
-  mergeUserViteConfig,
-  resolveNativeOptions,
-  type UserViteNativeConfig,
-} from "./options.ts";
+import { buildNativeDefines, mergeUserViteConfig, readUserConfig, resolveNativeOptions } from "./options.ts";
 import { loadOxc } from "./oxc.ts";
 import { aliasFields } from "./packages.ts";
 import { createNativeResolvePlugin, VIRTUAL_ENTRY } from "./resolve.ts";
@@ -248,10 +242,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   const tStart = performance.now();
   setDefaultNodeEnv(Boolean(input.dev));
   const rootDir = resolve(input.root ?? process.cwd());
-  const userConfig: UserViteNativeConfig =
-    input.loadViteConfig === false
-      ? { alias: {}, define: {} }
-      : await loadUserViteNativeConfig(rootDir, input.dev ? "serve" : "build");
+  const userConfig = await readUserConfig(input.loadViteConfig, rootDir, input.dev ? "serve" : "build");
   const options = resolveNativeOptions(mergeUserViteConfig({ ...input, root: rootDir }, userConfig));
   const outDir = resolve(input.outDir ?? join(options.root, ".vite-native/dist", options.platform));
   mkdirSync(outDir, { recursive: true });

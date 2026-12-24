@@ -26,11 +26,10 @@ import { codeFrameOf, describeCompileError } from "./dev-errors.ts";
 import { createDeviceLogger } from "./device-log.ts";
 import { platformExtensions } from "./files.ts";
 import {
-  loadUserViteNativeConfig,
   loadVite,
   mergeUserViteConfig,
+  readUserConfig,
   resolveNativeOptions,
-  type UserViteNativeConfig,
   withViteSafeErrorCapture,
 } from "./options.ts";
 import { createNativeResolvePlugin, type NativeResolverContext } from "./resolve.ts";
@@ -704,8 +703,7 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
   // Set by Expo's CLI too. Tools such as Rozenite read it to recognize an Expo dev server.
   if (hasInstalledPackage(root, "expo")) process.env.EXPO_DEV_SERVER_ORIGIN = `http://localhost:${port}`;
 
-  const userConfig: UserViteNativeConfig =
-    input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(root, "serve");
+  const userConfig = await readUserConfig(input.loadViteConfig, root, "serve");
 
   const mergedInput = mergeUserViteConfig({ ...input, root }, userConfig);
   const setup = createNativeEnvironmentSetup(mergedInput, platforms, userConfig);

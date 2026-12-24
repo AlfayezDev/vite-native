@@ -3,6 +3,7 @@ export type { BabelEscapeHatch, BabelPluginSpec, DevMiddlewareContext, NativeFra
 export { createAndroidKeepXml, createExpoUpdatesEmbeddedManifest, type ExpoUpdatesEmbeddedAsset, type ExpoUpdatesEmbeddedManifest, filterPlatformAssetScales, } from "./core/assets.js";
 export { type NativeDevServerHandle, type NativeDevServerOptions, startNativeDevServer } from "./core/dev-server.js";
 export { buildNativeBundle, compileToHermesBytecode, findHermesc, type NativeBuildOptions, type NativeBuildResult, } from "./core/hermes.js";
+export type { UserViteNativeConfig } from "./core/options.js";
 export { type ViteNativeExpoPluginOptions, withViteNative } from "./plugins/expo.js";
 export { type ViteNativePluginOptions, viteNative, viteNative as default } from "./plugins/vite.js";
 export { reactNativeAdapter } from "./react-native/adapter.js";

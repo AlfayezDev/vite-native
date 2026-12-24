@@ -108,7 +108,7 @@ export function computeDevCacheFingerprint(params: {
       singletons: options.singletons,
       resolve: options.resolve,
       sourceExtensions: options.sourceExtensions,
-      adapter: options.adapter.name,
+      adapter: [options.adapter.name, options.adapter.cacheKey],
       define: Object.entries(define).sort(([a], [b]) => a.localeCompare(b)),
       alias: Object.entries(alias).sort(([a], [b]) => a.localeCompare(b)),
       plugins: pluginNames,

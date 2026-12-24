@@ -14,7 +14,6 @@ import {
   hashContent,
   isUserNativePlugin,
   isWebOnlyPlugin,
-  loadUserViteNativeConfig,
   loadVite,
   mergeUserViteConfig,
   parseAstSync,
@@ -22,6 +21,7 @@ import {
   readModuleSyntax,
   readReactNativeVersion,
   readStringLiteral,
+  readUserConfig,
   resolveAppEntry,
   resolveMainModuleName,
   resolveNativeOptions,
@@ -30,7 +30,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-I3HBUYYD.js";
+} from "./chunk-6Q22CFH5.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -2011,7 +2011,7 @@ async function startNativeDevServer(input = {}) {
   const host = input.host === "localhost" ? "127.0.0.1" : input.host ?? true;
   const platforms = input.platforms ?? ["android", "ios"];
   if (hasInstalledPackage(root, "expo")) process.env.EXPO_DEV_SERVER_ORIGIN = `http://localhost:${port}`;
-  const userConfig = input.loadViteConfig === false ? { alias: {}, define: {} } : await loadUserViteNativeConfig(root, "serve");
+  const userConfig = await readUserConfig(input.loadViteConfig, root, "serve");
   const mergedInput = mergeUserViteConfig({ ...input, root }, userConfig);
   const setup = createNativeEnvironmentSetup(mergedInput, platforms, userConfig);
   let protocol;

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Plugin } from "vite";
 import type { NativeLoadResult } from "../types/rolldown.ts";
+import type { UserViteNativeConfig } from "./options.ts";
 
 export type NativePlatform = "ios" | "android";
 
@@ -85,8 +86,11 @@ export type ViteNativeOptions = {
   cacheDir?: string;
   /** Disable reading/writing persistent transform caches (`--reset-cache`). */
   resetCache?: boolean;
-  /** Load `resolve.alias`, `define`, and `viteNative(...)` options from `vite.config.*` (default `true`). */
-  loadViteConfig?: boolean;
+  /**
+   * Load `resolve.alias`, `define`, plugins and `viteNative(...)` options from `vite.config.*` (default `true`),
+   * or the ones to use instead of loading it.
+   */
+  loadViteConfig?: boolean | Partial<UserViteNativeConfig>;
   /** Framework adapter (defaults to built-in React Native + Expo adapter). */
   adapter?: NativeFrameworkAdapter;
 };
@@ -153,6 +157,8 @@ export type DevMiddlewareContext = {
  */
 export interface NativeFrameworkAdapter {
   readonly name: string;
+  /** Anything that changes how the adapter compiles a file, such as its settings, so that the dev cache is not reused. */
+  readonly cacheKey?: string;
   /** Extra file extensions appended/prepended per platform tier (e.g. `.svelte`). */
   extensions?(platform: NativePlatform): readonly string[];
   /** Virtual entry source code loaded for `\0vite-native:entry`. */
@@ -167,6 +173,11 @@ export interface NativeFrameworkAdapter {
     importer: string | undefined,
     options: ResolvedNativeOptions,
   ): string | null | undefined | Promise<string | null | undefined>;
+  /**
+   * Another file to use instead of the one an import was resolved to, such as the framework's own renderer.
+   * It also gets what `resolveId` returned, but no virtual modules or assets. Throw to refuse the import.
+   */
+  resolveFile?(file: string, importer: string | undefined, options: ResolvedNativeOptions): string | null | undefined;
   /** Custom load hook for adapter-owned virtual module IDs. */
   load?(
     id: string,

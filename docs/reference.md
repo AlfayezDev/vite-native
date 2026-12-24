@@ -141,3 +141,8 @@ const customAdapter: NativeFrameworkAdapter = {
 
 await buildNativeBundle({ root: process.cwd(), platform: "android", adapter: customAdapter });
 ```
+
+Two more hooks matter for most frameworks:
+
+- `resolveFile(file, importer)` returns another file to use instead of the one an import was resolved to, such as your own renderer for React Native's. Throw an error to refuse a file.
+- `cacheKey` is a string that changes with everything that affects how the adapter compiles, such as its settings and the compiler's version. Without it, the dev server reuses files that were compiled with the old settings.
