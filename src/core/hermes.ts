@@ -20,7 +20,9 @@ import {
   resolveNativeOptions,
   type UserViteNativeConfig,
 } from "./options.ts";
+import { loadOxc } from "./oxc.ts";
 import { createNativeResolvePlugin, platformExtensions, VIRTUAL_ENTRY } from "./resolve.ts";
+import { isStrictModule, separateStrictModules } from "./strict-mode.ts";
 import { createNativeTransformPlugins, type TransformStats } from "./transform.ts";
 import { createUserBuildPlugins, resolveUserPlugins } from "./user-plugins.ts";
 
@@ -204,6 +206,19 @@ async function loadRolldown(projectRoot: string): Promise<RolldownFn> {
   throw new Error("vite-native: could not resolve `rolldown` (expected via Vite 8)");
 }
 
+function minifyBundle(code: string, map: object, projectRoot: string): { code: string; map: object } {
+  const oxc = loadOxc(projectRoot);
+  if (!oxc) throw new Error("vite-native: could not load Rolldown's minifier");
+  const result = oxc.minifySync("index.js", code, {
+    compress: { target: "es2022" },
+    mangle: true,
+    sourcemap: true,
+    inputMap: map,
+  });
+  if (result.errors.length > 0) throw new Error(`vite-native: minifying failed: ${result.errors[0]!.message}`);
+  return { code: result.code, map: result.map as object };
+}
+
 const listsSideEffects = new Map<string, boolean>();
 
 /**
@@ -268,6 +283,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
 
   const tBundle0 = performance.now();
   const rolldown = await loadRolldown(options.root);
+  const isStrict = new Map<string, () => boolean>();
   const bundle = await rolldown({
     input: VIRTUAL_ENTRY,
     cwd: options.root,
@@ -279,7 +295,9 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
     transform: {
       target: "es2022",
       define,
-      jsx: { runtime: "automatic", development: options.dev },
+      // Set explicitly, so that `tsconfig.json` does not decide: Metro and `vite-native dev` do not read them from it.
+      jsx: { runtime: "automatic", development: options.dev, importSource: "react" },
+      typescript: { onlyRemoveTypeImports: false },
     },
     resolve: {
       extensions: [...platformExtensions(options.platform, extraExts)],
@@ -296,18 +314,26 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
       ...userPlugins.normal,
       {
         name: "vite-native:hermes-copy-props",
-        renderChunk(code: string) {
+        renderChunk(code, { modules }) {
+          for (const id of Object.keys(modules)) {
+            // The comment Rolldown writes above each module.
+            const marker = id.startsWith("\0")
+              ? id.replaceAll("\0", "\\0")
+              : relative(options.root, id).replaceAll("\\", "/");
+            isStrict.set(marker, () => isStrictModule(this.getModuleInfo(id)?.code ?? "", id, options.root));
+          }
           const patched = patchRolldownCopyPropsForHermes(code);
           return patched === code ? null : { code: patched, map: null };
         },
-      },
+      } satisfies Plugin,
     ],
     onwarn(warning, defaultHandler) {
       if (
         warning.code === "CIRCULAR_DEPENDENCY" ||
         warning.code === "EVAL" ||
         warning.code === "THIS_IS_UNDEFINED" ||
-        warning.code === "MODULE_LEVEL_DIRECTIVE"
+        warning.code === "MODULE_LEVEL_DIRECTIVE" ||
+        warning.code === "CONFIGURATION_FIELD_CONFLICT"
       )
         return;
       if (warning.code === "SHIMMED_EXPORT" && warning.message?.includes("node_modules/")) return;
@@ -340,40 +366,49 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   // UMD/CJS wrappers (e.g. `moment/locale/*`) guard their CJS branch with `typeof require === "function"`.
   // Rolldown rewrites static `require(...)` calls inside `__commonJSMin`, so bind a module-scoped fallback
   // `require` inside the IIFE without polluting `globalThis.require`.
-  const intro = `var require = typeof globalThis.require === "function" ? globalThis.require : function(id) { throw new Error("Cannot find module '" + id + "'"); };`;
+  // Metro also gives ES modules a `module`, which code such as `if (module.hot)` reads.
+  const intro = `var module = { exports: {} }, exports = module.exports; var require = typeof globalThis.require === "function" ? globalThis.require : function(id) { throw new Error("Cannot find module '" + id + "'"); };`;
 
   const { output } = await bundle.generate({
     format: "iife",
     codeSplitting: false,
     sourcemap: true,
-    minify,
+    minify: false,
     banner,
     intro,
   });
-  await bundle.close();
-  saveAnalysisCache(options);
-  const bundleMs = performance.now() - tBundle0;
-
   const chunk = output.find((item): item is RolldownOutputChunk => item.type === "chunk");
   if (!chunk) {
     throw new Error("vite-native: Rolldown produced no output chunk");
   }
+  // `chunk.map` holds the same map, but parses all of it.
+  const mapFile = output.find((item) => item.type === "asset" && item.fileName === chunk.sourcemapFileName);
+  if (mapFile?.type !== "asset") throw new Error("vite-native: Rolldown produced no source map");
+  const map = JSON.parse(String(mapFile.source)) as { mappings: string };
+  const separated = separateStrictModules(
+    chunk.code.replace(/\n\/\/# sourceMappingURL=.*\s*$/, "\n"),
+    map.mappings,
+    isStrict,
+  );
+  map.mappings = separated.mappings;
+  const bundled = minify ? minifyBundle(separated.code, map, options.root) : { code: separated.code, map };
+  await bundle.close();
+  saveAnalysisCache(options);
+  const bundleMs = performance.now() - tBundle0;
 
   let debugId: string | undefined;
-  let finalJsCode = chunk.code;
+  let finalJsCode = bundled.code;
   if (wantDebugId) {
     debugId =
       typeof debugIdSetting === "string" && debugIdSetting !== "auto"
         ? debugIdSetting
-        : deterministicDebugId(chunk.code);
-    finalJsCode = `${chunk.code.replaceAll(DEBUG_ID_PLACEHOLDER, debugId)}\n//# debugId=${debugId}\n`;
+        : deterministicDebugId(bundled.code);
+    finalJsCode = `${bundled.code.replaceAll(DEBUG_ID_PLACEHOLDER, debugId)}\n//# debugId=${debugId}\n`;
   }
 
   const jsBytes = Buffer.byteLength(finalJsCode, "utf8");
-  // `chunk.map` holds the same map, but parses all of it.
-  const mapFile = output.find((item) => item.type === "asset" && item.fileName === chunk.sourcemapFileName);
-  const rawJsMapJson = mapFile?.type === "asset" ? String(mapFile.source) : undefined;
-  const jsMapJson = rawJsMapJson && debugId ? attachDebugIdToMapJson(rawJsMapJson, debugId) : rawJsMapJson;
+  const rawJsMapJson = JSON.stringify(bundled.map);
+  const jsMapJson = debugId ? attachDebugIdToMapJson(rawJsMapJson, debugId) : rawJsMapJson;
   const modules = Object.entries(chunk.modules ?? {})
     .map(([id, mod]) => ({
       id: id.startsWith("\0") ? id : relative(options.root, id),

@@ -14,6 +14,7 @@ import {
   writeDiskCache,
 } from "./babel.ts";
 import { transformWithBabel } from "./babel-pool.ts";
+import { analyzeClassFields } from "./class-fields.ts";
 import { loadOxc, lowerAsyncGeneratorsOxc, needsLoopBlockScoping, stripTypeScriptFast } from "./oxc.ts";
 import { applyReplacements } from "./replacements.ts";
 import { findReactNativeImports, reactNativeSymbolsKey } from "./rn-imports.ts";
@@ -27,6 +28,8 @@ const FLOW_CODE_RE =
 const FLOW_LINE_DECL_RE =
   /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
 const FLOW_PARAM_ANN_RE = /\(\s*[A-Za-z_$][\w$]*\s*\??\s*:\s*[A-Za-z_$?{[]/;
+const TYPESCRIPT_FILE_RE = /\.[cm]?tsx?$/;
+const CLASS_BODY_RE = /\bclass\b[^;]*?\{/;
 const CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
 const ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]/;
 const STATIC_BLOCK_RE = /\bstatic\s*\{/;
@@ -207,10 +210,34 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
     },
   };
 
-  // 3. Framework adapter transforms (React Fast Refresh, Expo Router, Worklets/Reanimated, React Compiler, etc.).
+  // 3. Class fields, before Rolldown compiles them the way `tsconfig.json` asks for.
+  const classFieldsPlugin: Plugin = {
+    name: "vite-native:transform-class-fields",
+    transform: {
+      filter: {
+        id: { include: /\.[cm]?[jt]sx?(?:\?|$)/, exclude: [/^\0/] },
+        code: { include: CLASS_BODY_RE },
+      },
+      handler(rawCode, rawId) {
+        const id = rawId.split("?")[0] ?? rawId;
+        const { hasClass, edits } = cachedAnalysis(options, "class-fields", rawCode, id, () =>
+          analyzeClassFields(rawCode, id, options.root),
+        );
+        const code = edits.length > 0 ? applyReplacements(rawCode, edits) : rawCode;
+        if (hasClass && TYPESCRIPT_FILE_RE.test(id)) {
+          const stripped = stripTypeScriptFast(id, code, options.root);
+          markStripped(id, stripped.code);
+          return toTransformResult(stripped.code, stripped.map ?? null, "jsx");
+        }
+        return edits.length > 0 ? { code, map: null } : null;
+      },
+    },
+  };
+
+  // 4. Framework adapter transforms (React Fast Refresh, Expo Router, Worklets/Reanimated, React Compiler, etc.).
   const adapterPlugins = options.adapter.transformPlugins?.(options) ?? [];
 
-  // 4. Optional `react-native` barrel import tree-shaker (default ON in prod, OFF in dev).
+  // 5. Optional `react-native` barrel import tree-shaker (default ON in prod, OFF in dev).
   const symbolsKey = options.treeShakeReactNativeImports ? reactNativeSymbolsKey(options.root) : "";
   const rnImportsPlugin: Plugin | null = options.treeShakeReactNativeImports
     ? {
@@ -233,7 +260,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
       }
     : null;
 
-  // 5. Selective Hermes compatibility pass (async generators, loop block-scoping, class static blocks).
+  // 6. Selective Hermes compatibility pass (async generators, loop block-scoping, class static blocks).
   const hermesCompatPlugin: Plugin = {
     name: "vite-native:transform-hermes-compat",
     transform: {
@@ -252,7 +279,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
 
         const alreadyStripped = isAlreadyStripped(id, rawCode) ? "1" : "0";
         const mode = `${doAsyncGen ? "ag" : ""}${doBlockScoping ? "bs" : ""}${doStaticBlock ? "sb" : ""}`;
-        const key = sha256Short("hermes-compat-v1", mode, alreadyStripped, id, rawCode);
+        const key = sha256Short("hermes-compat-v2", mode, alreadyStripped, id, rawCode);
         const hit = readDiskCache(hermesCompatCacheDir, key, options.resetCache);
         if (hit) {
           if (doAsyncGen) stats.asyncGenFiles++;
@@ -318,7 +345,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
     },
   };
 
-  // 6. Cleanup for `react-native-quick-crypto/src/index.ts` mixing ESM `export` with trailing `module.exports`.
+  // 7. Cleanup for `react-native-quick-crypto/src/index.ts` mixing ESM `export` with trailing `module.exports`.
   const quickCryptoCompatPlugin: Plugin = {
     name: "vite-native:quick-crypto-esm-fix",
     enforce: "pre",
@@ -334,7 +361,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
     },
   };
 
-  // 7. Native CSS fallback when no styling plugin handles `.css` imports.
+  // 8. Native CSS fallback when no styling plugin handles `.css` imports.
   const cssPlugin: Plugin = {
     name: "vite-native:css-fallback",
     transform: {
@@ -355,6 +382,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
     ...(codegenPlugin ? [codegenPlugin] : []),
     flowPlugin,
     quickCryptoCompatPlugin,
+    classFieldsPlugin,
     ...adapterPlugins,
     ...(rnImportsPlugin ? [rnImportsPlugin] : []),
     hermesCompatPlugin,

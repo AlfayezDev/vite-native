@@ -405,7 +405,7 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
       if (activePlugins.length === 0) return null;
 
       const key = sha256Short(
-        "babel-compat-v3",
+        "babel-compat-v4",
         options.dev ? "dev" : "prod",
         envName,
         process.env.NODE_ENV ?? "",

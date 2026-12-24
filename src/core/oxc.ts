@@ -14,6 +14,7 @@ export type AstNode = {
 
 type OxcParseResult = {
   program: AstNode;
+  module: { hasModuleSyntax: boolean };
   errors: readonly { message: string }[];
 };
 
@@ -32,10 +33,12 @@ type OxcExperimentalApi = {
   transformSync: (
     filename: string,
     sourceText: string,
-    options?: {
+    options: {
       lang?: "js" | "jsx" | "ts" | "tsx";
       target?: string | string[];
       sourcemap?: boolean;
+      /** Metro does not read it, and an old `target` in it changes how class fields behave. */
+      tsconfig: false;
       jsx?:
         | "preserve"
         | {
@@ -45,6 +48,11 @@ type OxcExperimentalApi = {
             importSource?: string;
           };
     },
+  ) => OxcTransformResult;
+  minifySync: (
+    filename: string,
+    sourceText: string,
+    options: { compress: { target: string }; mangle: boolean; sourcemap: boolean; inputMap: object },
   ) => OxcTransformResult;
 };
 
@@ -262,6 +270,7 @@ export function stripTypeScriptFast(
         jsx: "preserve",
         target: "es2022",
         sourcemap: true,
+        tsconfig: false,
       });
       if (res.errors.length === 0) return { code: res.code, map: res.map ?? undefined };
     } catch {
@@ -294,6 +303,7 @@ export function transformReactFastRefreshOxc(
       lang: inferOxcLang(id),
       target: "es2022",
       sourcemap: true,
+      tsconfig: false,
       jsx: {
         runtime: "automatic",
         development: options.dev,
@@ -322,6 +332,7 @@ export function lowerAsyncGeneratorsOxc(
       jsx: "preserve",
       target: "es2017",
       sourcemap: true,
+      tsconfig: false,
     });
     if (res.errors.length === 0) return { code: res.code, map: res.map ?? null };
   } catch {

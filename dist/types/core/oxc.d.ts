@@ -13,6 +13,9 @@ export type AstNode = {
 };
 type OxcParseResult = {
     program: AstNode;
+    module: {
+        hasModuleSyntax: boolean;
+    };
     errors: readonly {
         message: string;
     }[];
@@ -29,16 +32,26 @@ type OxcExperimentalApi = {
         lang?: "js" | "jsx" | "ts" | "tsx";
         sourceType?: "module" | "script" | "unambiguous";
     }) => OxcParseResult;
-    transformSync: (filename: string, sourceText: string, options?: {
+    transformSync: (filename: string, sourceText: string, options: {
         lang?: "js" | "jsx" | "ts" | "tsx";
         target?: string | string[];
         sourcemap?: boolean;
+        /** Metro does not read it, and an old `target` in it changes how class fields behave. */
+        tsconfig: false;
         jsx?: "preserve" | {
             runtime?: "classic" | "automatic";
             development?: boolean;
             refresh?: boolean | Record<string, unknown>;
             importSource?: string;
         };
+    }) => OxcTransformResult;
+    minifySync: (filename: string, sourceText: string, options: {
+        compress: {
+            target: string;
+        };
+        mangle: boolean;
+        sourcemap: boolean;
+        inputMap: object;
     }) => OxcTransformResult;
 };
 export declare function loadOxc(projectRoot?: string): OxcExperimentalApi | null;

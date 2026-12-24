@@ -246,6 +246,8 @@ export function Greeting() {
       const imageUpdate = await nextMsg();
       expect(imageUpdate.type === "update" && imageUpdate.changedIds).toEqual([logoId]);
       expect(imageUpdate.type === "update" && imageUpdate.inverseDeps[logoId]).toContain(greetingId);
+      // Under Bun, the watcher misses a deletion right after a change.
+      await new Promise((r) => setTimeout(r, 50));
       rmSync(logoPath);
       expect((await nextMsg()).type).toBe("error");
       writeFileSync(logoPath, PNG_2X2);
@@ -279,6 +281,7 @@ export function Greeting() {
       // Deleting an imported file is an error in its importer, and creating it again recovers.
       const tagId = join(root, "src/platform-tag.android.ts");
       const tagSource = readFileSync(tagId, "utf8");
+      await new Promise((r) => setTimeout(r, 50));
       rmSync(tagId);
       const missing = await nextMsg();
       expect(missing.type === "error" && missing.message).toContain("platform-tag");

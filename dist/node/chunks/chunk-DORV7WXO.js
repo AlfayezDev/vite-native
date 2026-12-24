@@ -10,6 +10,7 @@ import {
   expectsJavaScript,
   findHermesc,
   hashContent,
+  isStrictModule,
   isUserNativePlugin,
   isWebOnlyPlugin,
   loadUserViteNativeConfig,
@@ -28,7 +29,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-HWV7AVIU.js";
+} from "./chunk-YAV63MQV.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -306,7 +307,7 @@ function rewriteDynamicImportsForHermes(code, filename, projectRoot) {
     replacements.push({
       start: node.start,
       end: node.end,
-      text: `Promise.resolve().then(function(){var __m=require(${JSON.stringify(spec)});return __m&&__m.__esModule?__m:Object.assign({default:__m},__m&&typeof __m==="object"?__m:{});})`
+      text: `Promise.resolve().then(function(){var __m=require(${JSON.stringify(spec)});return __m&&__m.__esModule?__m:Object.assign({},__m,{default:__m});})`
     });
     return false;
   });
@@ -478,7 +479,9 @@ if (!globalThis.__ExpoImportMetaRegistry) globalThis.__ExpoImportMetaRegistry = 
       : noopReg;
     var sig = Refresh && !isNodeModule(id) ? Refresh.createSignatureFunctionForTransform : noopSig;
     try {
-      entry.factory.call(mod.exports, localRequire, mod.exports, mod, id, dir, reg, sig);
+      var factory = entry.factory;
+      // Called without an object, so that \`this\` is the global one, as in Metro.
+      factory(localRequire, mod.exports, mod, id, dir, reg, sig);
     } catch (err) {
       delete cache[id];
       throw err;
@@ -991,6 +994,7 @@ var NativeDevBundler = class {
     }
     const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
     const loader = isVirtual ? id.endsWith(".ts") ? "ts" : "js" : esbuildLoaderFor(id);
+    const strict = isStrictModule(transformedCode, id, this.options.root);
     const cjs = await esbuildTransform(transformedCode, {
       loader,
       format: "cjs",
@@ -1000,10 +1004,13 @@ var NativeDevBundler = class {
       sourcemap: "external",
       sourcesContent: !isNodeModule,
       sourcefile: id,
-      define: this.define,
+      // esbuild would make a top-level `this` mean `exports`. In Metro it is the global object, or nothing if strict.
+      define: { ...this.define, this: strict ? "undefined" : "globalThis" },
       keepNames: true
     });
-    const cjsCode = rewriteDynamicImportsForHermes(patchEsbuildCopyPropsForHermes(cjs.code), id, this.options.root);
+    const compiled = rewriteDynamicImportsForHermes(patchEsbuildCopyPropsForHermes(cjs.code), id, this.options.root);
+    const cjsCode = strict ? `"use strict";
+${compiled}` : compiled;
     let rawMap = null;
     if (transformMap && cjs.map) {
       rawMap = remapping([cjs.map, transformMap], () => null);
@@ -1012,6 +1019,9 @@ var NativeDevBundler = class {
     }
     if (rawMap && typeof rawMap === "object" && "sources" in rawMap && rawMap.sources.length === 1) {
       rawMap.sources = [id];
+    }
+    if (strict && rawMap && typeof rawMap === "object" && "mappings" in rawMap) {
+      rawMap = { ...rawMap, mappings: `;${rawMap.mappings}` };
     }
     const specs = extractStaticRequires(cjsCode);
     const optionalSpecs = specs.length > 0 && TRY_BLOCK_RE.test(cjsCode) ? findTryGuardedRequires(cjsCode, id, this.options.root) : null;

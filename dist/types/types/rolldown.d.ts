@@ -71,6 +71,10 @@ export type RolldownInputOptions = {
         readonly jsx?: {
             readonly runtime?: "automatic" | "classic";
             readonly development?: boolean;
+            readonly importSource?: string;
+        };
+        readonly typescript?: {
+            readonly onlyRemoveTypeImports?: boolean;
         };
     };
     readonly resolve?: {

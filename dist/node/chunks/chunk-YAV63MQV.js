@@ -33,7 +33,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { deserialize, serialize } from "node:v8";
-var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v4";
+var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v5";
 var CONFIG_FILES = [
   "package.json",
   "tsconfig.json",
@@ -540,7 +540,8 @@ function stripTypeScriptFast(id, code, projectRoot) {
         lang: isTsx ? "tsx" : "ts",
         jsx: "preserve",
         target: "es2022",
-        sourcemap: true
+        sourcemap: true,
+        tsconfig: false
       });
       if (res.errors.length === 0) return { code: res.code, map: res.map ?? void 0 };
     } catch {
@@ -563,6 +564,7 @@ function transformReactFastRefreshOxc(id, code, options) {
       lang: inferOxcLang(id),
       target: "es2022",
       sourcemap: true,
+      tsconfig: false,
       jsx: {
         runtime: "automatic",
         development: options.dev,
@@ -584,7 +586,8 @@ function lowerAsyncGeneratorsOxc(id, code, projectRoot) {
       lang: inferOxcLang(id),
       jsx: "preserve",
       target: "es2017",
-      sourcemap: true
+      sourcemap: true,
+      tsconfig: false
     });
     if (res.errors.length === 0) return { code: res.code, map: res.map ?? null };
   } catch {
@@ -2111,7 +2114,7 @@ function createReactBabelCompatPlugins(options) {
       }
       if (activePlugins.length === 0) return null;
       const key = sha256Short(
-        "babel-compat-v3",
+        "babel-compat-v4",
         options.dev ? "dev" : "prod",
         envName,
         process.env.NODE_ENV ?? "",
@@ -3589,9 +3592,212 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
   return { plugin, context };
 }
 
+// src/core/strict-mode.ts
+var DIRECTIVE_RE = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|(["'])(?!use strict)[^\n"']*\1;?)*(["'])use strict\2/;
+function isStrictModule(code, id, projectRoot) {
+  if (DIRECTIVE_RE.test(code)) return true;
+  if (!/\b(?:import|export)\b/.test(code)) return false;
+  const oxc = loadOxc(projectRoot);
+  if (!oxc) return /^\s*(?:import|export)\b/m.test(code);
+  const lang = /\.[cm]?ts$/.test(id) ? "ts" : "tsx";
+  let result = oxc.parseSync(id, code, { lang, sourceType: "unambiguous" });
+  if (result.errors.length > 0) result = oxc.parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" });
+  return result.module.hasModuleSyntax;
+}
+var BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+var DIGITS = new Uint8Array(128);
+for (let i = 0; i < BASE64.length; i++) DIGITS[BASE64.charCodeAt(i)] = i;
+var COMMA = 44;
+var SEMICOLON = 59;
+function encodeVlq(value) {
+  let rest = value < 0 ? -value << 1 | 1 : value << 1;
+  let out = "";
+  do {
+    const digit = rest & 31;
+    rest >>>= 5;
+    out += BASE64[rest > 0 ? digit | 32 : digit];
+  } while (rest > 0);
+  return out;
+}
+function scanMappings(mappings, onLine) {
+  const state = [0, 0, 0, 0];
+  let field = 0;
+  let value = 0;
+  let shift = 0;
+  onLine(0, state);
+  for (let i = 0; i < mappings.length; i++) {
+    const char = mappings.charCodeAt(i);
+    if (char === SEMICOLON) {
+      field = 0;
+      onLine(i + 1, state);
+    } else if (char === COMMA) {
+      field = 0;
+    } else {
+      const digit = DIGITS[char];
+      value |= (digit & 31) << shift;
+      if (digit & 32) {
+        shift += 5;
+      } else {
+        if (field > 0) state[field - 1] += value & 1 ? -(value >>> 1) : value >>> 1;
+        field++;
+        value = 0;
+        shift = 0;
+      }
+    }
+  }
+  return state;
+}
+function shiftFirstSegment(text, changes) {
+  const needed = Math.max(...changes.keys());
+  for (const { 0: segment, index } of text.matchAll(/[^,;]+/g)) {
+    const fields = segment.match(/[g-z0-9+/]*[A-Za-f]/g);
+    if (fields.length <= needed) continue;
+    for (const [field, change] of changes) {
+      let value = 0;
+      for (let i = 0; i < fields[field].length; i++) value |= (DIGITS[fields[field].charCodeAt(i)] & 31) << 5 * i;
+      fields[field] = encodeVlq((value & 1 ? -(value >>> 1) : value >>> 1) + change);
+    }
+    return text.slice(0, index) + fields.join("") + text.slice(index + segment.length);
+  }
+  return void 0;
+}
+function moveMappings(mappings, order) {
+  const edges = new Set(order.flatMap((block) => block ? [block.from, block.to] : []));
+  const at = /* @__PURE__ */ new Map();
+  let line = 0;
+  const last = scanMappings(mappings, (start, state) => {
+    if (edges.has(line)) at.set(line, { start, state: [...state] });
+    line++;
+  });
+  const written = [0, 0, 0, 0];
+  const out = order.map((block) => {
+    const begin = block && at.get(block.from);
+    const end = block && at.get(block.to);
+    if (!block || !begin) return ";".repeat(block ? block.to - block.from - 1 : 0);
+    let text = mappings.slice(begin.start, end ? end.start - 1 : mappings.length);
+    const after = end?.state ?? last;
+    const change = (field) => begin.state[field] - written[field];
+    const moved = shiftFirstSegment(
+      text,
+      /* @__PURE__ */ new Map([
+        [1, change(0)],
+        [2, change(1)],
+        [3, change(2)]
+      ])
+    );
+    if (moved !== void 0) {
+      text = moved;
+      for (const field of [0, 1, 2]) written[field] = after[field];
+    }
+    const named2 = shiftFirstSegment(text, /* @__PURE__ */ new Map([[4, change(3)]]));
+    if (named2 !== void 0) {
+      text = named2;
+      written[3] = after[3];
+    }
+    return text;
+  });
+  return out.join(";");
+}
+var WRAPPED_CJS_RE = /^\tvar [\w$]+ = (?:\/\* @__PURE__ \*\/ )?__commonJSMin\(/;
+var SHARED_NAME_RE = /^\tvar ([\w$]+) = (?=(?:\/\* @__PURE__ \*\/ )?(?:__esmMin|__exportAll|__commonJSMin)\()/;
+function separateStrictModules(code, mappings, isStrict) {
+  const lines = code.split("\n");
+  const starts = [];
+  for (let i = 1; i < lines.length; i++) {
+    const text2 = lines[i];
+    if (text2.startsWith("// ") && lines[i - 1] === "" && isStrict.has(text2.slice(3))) {
+      starts.push({ line: i, marker: text2.slice(3) });
+    }
+  }
+  const end = lines.lastIndexOf("})();");
+  if (starts.length === 0 || end < 0) throw new Error("vite-native: could not find the modules in Rolldown's output");
+  const loose = [];
+  const strict = [];
+  starts.forEach(({ line, marker }, index) => {
+    const block = { from: line, to: starts[index + 1]?.line ?? end };
+    const isLoose = marker.startsWith("\\0rolldown/") || WRAPPED_CJS_RE.test(lines[line + 1] ?? "") && !isStrict.get(marker)();
+    (isLoose ? loose : strict).push(block);
+  });
+  const helper = lines.findIndex((line) => line.startsWith("	var __commonJSMin = "));
+  if (helper >= 0) lines[helper] = lines[helper].replace("mod, mod.exports)", "mod, globalThis)");
+  for (const { from } of strict) {
+    const self = WRAPPED_CJS_RE.test(lines[from + 1] ?? "") && /, (this\$\d+)\) => \{$/.exec(lines[from + 1])?.[1];
+    if (self) lines[from + 1] += ` ${self} = void 0;`;
+  }
+  const used = /* @__PURE__ */ new Set();
+  for (const { from, to } of loose) {
+    for (let i = from; i < to; i++) {
+      for (const [name] of lines[i].matchAll(/\b(?:require_|init_)[\w$]+|[\w$]+_exports\b(?:\$\d+)?/g)) used.add(name);
+    }
+  }
+  const shared = [];
+  for (const { from, to } of strict) {
+    for (let i = from; i < to; i++) {
+      const name = SHARED_NAME_RE.exec(lines[i])?.[1];
+      if (!name || !used.has(name)) continue;
+      shared.push(name);
+      lines[i] = lines[i].replace("var ", "    ");
+    }
+  }
+  const head = { from: 0, to: starts[0].line };
+  const open = `${shared.length > 0 ? `var ${shared.join(", ")};` : ""}(function() { "use strict";`;
+  const text = (block) => lines.slice(block.from, block.to).join("\n");
+  const tail = { from: end, to: lines.length };
+  return {
+    code: [text(head), ...loose.map(text), open, ...strict.map(text), "})();", text(tail)].join("\n"),
+    mappings: moveMappings(mappings, [head, ...loose, null, ...strict, null, tail])
+  };
+}
+
 // src/core/transform.ts
 import { createRequire as createRequire8 } from "node:module";
 import { join as join14 } from "node:path";
+
+// src/core/class-fields.ts
+var FIELD_TYPES = /* @__PURE__ */ new Set(["PropertyDefinition", "ClassProperty"]);
+function rewriteParameterProperties(classNode, code, edits) {
+  const members = classNode.body.body;
+  const method = members.find((member) => member.kind === "constructor" && member.value?.body);
+  const fn = method?.value;
+  const properties = (fn?.params ?? []).filter((param) => param.type === "TSParameterProperty");
+  if (!fn || properties.length === 0) return;
+  const body = fn.body;
+  let insertAt = body.start + 1;
+  if (classNode.superClass) {
+    const superCall = body.body.find((statement) => {
+      const call = statement.expression;
+      return call?.type === "CallExpression" && call.callee.type === "Super";
+    });
+    if (!superCall) return;
+    insertAt = superCall.end;
+  }
+  let assignments = "";
+  for (const property of properties) {
+    const parameter = property.parameter;
+    const target = parameter.type === "AssignmentPattern" ? parameter.left : parameter;
+    if (property.decorators?.length) return;
+    assignments += `this.${target.name} = ${target.name};`;
+  }
+  for (const property of properties) {
+    edits.push({ start: property.start, end: property.parameter.start, text: "" });
+  }
+  edits.push({ start: insertAt, end: insertAt, text: `;${assignments}`.slice(code[insertAt - 1] === "{" ? 1 : 0) });
+}
+function analyzeClassFields(code, id, projectRoot) {
+  const parsed = parseAstSync(code, id, { sourceType: "unambiguous", allowReturnOutsideFunction: true, projectRoot });
+  const result = { hasClass: false, edits: [] };
+  if (!parsed) return result;
+  walkAst(parsed.program, (node) => {
+    if (node.type === "ClassDeclaration" || node.type === "ClassExpression") {
+      result.hasClass = true;
+      if (parsed.engine === "oxc") rewriteParameterProperties(node, code, result.edits);
+    }
+    if (!FIELD_TYPES.has(node.type) || node.value || node.declare) return;
+    if (node.key.type.startsWith("Private") || node.decorators?.length) return;
+    result.edits.push({ start: node.start, end: node.end, text: ";" });
+  });
+  return result;
+}
 
 // src/core/rn-imports.ts
 import { existsSync as existsSync9 } from "node:fs";
@@ -3843,6 +4049,8 @@ var selfRequire = createRequire8(import.meta.url);
 var FLOW_CODE_RE = /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(|\(\s*[A-Za-z_$][\w$]*\s*\??\s*:\s*[A-Za-z_$?{[]/;
 var FLOW_LINE_DECL_RE = /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
 var FLOW_PARAM_ANN_RE = /\(\s*[A-Za-z_$][\w$]*\s*\??\s*:\s*[A-Za-z_$?{[]/;
+var TYPESCRIPT_FILE_RE = /\.[cm]?tsx?$/;
+var CLASS_BODY_RE = /\bclass\b[^;]*?\{/;
 var CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
 var ASYNC_GENERATOR_RE = /\basync\s+function\s*\*|\bfor\s+await\b|\basync\s*\*\s*[A-Za-z0-9_$[]/;
 var STATIC_BLOCK_RE = /\bstatic\s*\{/;
@@ -3991,6 +4199,32 @@ function createNativeTransformPlugins(options) {
       }
     }
   };
+  const classFieldsPlugin = {
+    name: "vite-native:transform-class-fields",
+    transform: {
+      filter: {
+        id: { include: /\.[cm]?[jt]sx?(?:\?|$)/, exclude: [/^\0/] },
+        code: { include: CLASS_BODY_RE }
+      },
+      handler(rawCode, rawId) {
+        const id = rawId.split("?")[0] ?? rawId;
+        const { hasClass, edits } = cachedAnalysis(
+          options,
+          "class-fields",
+          rawCode,
+          id,
+          () => analyzeClassFields(rawCode, id, options.root)
+        );
+        const code = edits.length > 0 ? applyReplacements(rawCode, edits) : rawCode;
+        if (hasClass && TYPESCRIPT_FILE_RE.test(id)) {
+          const stripped = stripTypeScriptFast(id, code, options.root);
+          markStripped(id, stripped.code);
+          return toTransformResult(stripped.code, stripped.map ?? null, "jsx");
+        }
+        return edits.length > 0 ? { code, map: null } : null;
+      }
+    }
+  };
   const adapterPlugins = options.adapter.transformPlugins?.(options) ?? [];
   const symbolsKey = options.treeShakeReactNativeImports ? reactNativeSymbolsKey(options.root) : "";
   const rnImportsPlugin = options.treeShakeReactNativeImports ? {
@@ -4036,7 +4270,7 @@ function createNativeTransformPlugins(options) {
         if (!doAsyncGen && !doBlockScoping && !doStaticBlock) return null;
         const alreadyStripped = isAlreadyStripped(id, rawCode) ? "1" : "0";
         const mode = `${doAsyncGen ? "ag" : ""}${doBlockScoping ? "bs" : ""}${doStaticBlock ? "sb" : ""}`;
-        const key = sha256Short("hermes-compat-v1", mode, alreadyStripped, id, rawCode);
+        const key = sha256Short("hermes-compat-v2", mode, alreadyStripped, id, rawCode);
         const hit = readDiskCache(hermesCompatCacheDir, key, options.resetCache);
         if (hit) {
           if (doAsyncGen) stats.asyncGenFiles++;
@@ -4128,6 +4362,7 @@ function createNativeTransformPlugins(options) {
     ...codegenPlugin ? [codegenPlugin] : [],
     flowPlugin,
     quickCryptoCompatPlugin,
+    classFieldsPlugin,
     ...adapterPlugins,
     ...rnImportsPlugin ? [rnImportsPlugin] : [],
     hermesCompatPlugin,
@@ -4251,6 +4486,18 @@ async function loadRolldown(projectRoot) {
   if (fromSelf) return fromSelf;
   throw new Error("vite-native: could not resolve `rolldown` (expected via Vite 8)");
 }
+function minifyBundle(code, map, projectRoot) {
+  const oxc = loadOxc(projectRoot);
+  if (!oxc) throw new Error("vite-native: could not load Rolldown's minifier");
+  const result = oxc.minifySync("index.js", code, {
+    compress: { target: "es2022" },
+    mangle: true,
+    sourcemap: true,
+    inputMap: map
+  });
+  if (result.errors.length > 0) throw new Error(`vite-native: minifying failed: ${result.errors[0].message}`);
+  return { code: result.code, map: result.map };
+}
 var listsSideEffects = /* @__PURE__ */ new Map();
 function runsLikeMetro(id) {
   const root = /^.*[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+/.exec(id)?.[0];
@@ -4296,6 +4543,7 @@ async function buildNativeBundle(input) {
   const extraExts = options.adapter.extensions?.(options.platform) ?? [];
   const tBundle0 = performance.now();
   const rolldown = await loadRolldown(options.root);
+  const isStrict = /* @__PURE__ */ new Map();
   const bundle = await rolldown({
     input: VIRTUAL_ENTRY,
     cwd: options.root,
@@ -4307,7 +4555,9 @@ async function buildNativeBundle(input) {
     transform: {
       target: "es2022",
       define,
-      jsx: { runtime: "automatic", development: options.dev }
+      // Set explicitly, so that `tsconfig.json` does not decide: Metro and `vite-native dev` do not read them from it.
+      jsx: { runtime: "automatic", development: options.dev, importSource: "react" },
+      typescript: { onlyRemoveTypeImports: false }
     },
     resolve: {
       extensions: [...platformExtensions(options.platform, extraExts)],
@@ -4324,14 +4574,18 @@ async function buildNativeBundle(input) {
       ...userPlugins.normal,
       {
         name: "vite-native:hermes-copy-props",
-        renderChunk(code) {
+        renderChunk(code, { modules: modules2 }) {
+          for (const id of Object.keys(modules2)) {
+            const marker = id.startsWith("\0") ? id.replaceAll("\0", "\\0") : relative5(options.root, id).replaceAll("\\", "/");
+            isStrict.set(marker, () => isStrictModule(this.getModuleInfo(id)?.code ?? "", id, options.root));
+          }
           const patched = patchRolldownCopyPropsForHermes(code);
           return patched === code ? null : { code: patched, map: null };
         }
       }
     ],
     onwarn(warning, defaultHandler) {
-      if (warning.code === "CIRCULAR_DEPENDENCY" || warning.code === "EVAL" || warning.code === "THIS_IS_UNDEFINED" || warning.code === "MODULE_LEVEL_DIRECTIVE")
+      if (warning.code === "CIRCULAR_DEPENDENCY" || warning.code === "EVAL" || warning.code === "THIS_IS_UNDEFINED" || warning.code === "MODULE_LEVEL_DIRECTIVE" || warning.code === "CONFIGURATION_FIELD_CONFLICT")
         return;
       if (warning.code === "SHIMMED_EXPORT" && warning.message?.includes("node_modules/")) return;
       defaultHandler(warning);
@@ -4355,34 +4609,43 @@ async function buildNativeBundle(input) {
     );
   }
   const banner = bannerParts.join(" ");
-  const intro = `var require = typeof globalThis.require === "function" ? globalThis.require : function(id) { throw new Error("Cannot find module '" + id + "'"); };`;
+  const intro = `var module = { exports: {} }, exports = module.exports; var require = typeof globalThis.require === "function" ? globalThis.require : function(id) { throw new Error("Cannot find module '" + id + "'"); };`;
   const { output } = await bundle.generate({
     format: "iife",
     codeSplitting: false,
     sourcemap: true,
-    minify,
+    minify: false,
     banner,
     intro
   });
-  await bundle.close();
-  saveAnalysisCache(options);
-  const bundleMs = performance.now() - tBundle0;
   const chunk = output.find((item) => item.type === "chunk");
   if (!chunk) {
     throw new Error("vite-native: Rolldown produced no output chunk");
   }
+  const mapFile = output.find((item) => item.type === "asset" && item.fileName === chunk.sourcemapFileName);
+  if (mapFile?.type !== "asset") throw new Error("vite-native: Rolldown produced no source map");
+  const map = JSON.parse(String(mapFile.source));
+  const separated = separateStrictModules(
+    chunk.code.replace(/\n\/\/# sourceMappingURL=.*\s*$/, "\n"),
+    map.mappings,
+    isStrict
+  );
+  map.mappings = separated.mappings;
+  const bundled = minify ? minifyBundle(separated.code, map, options.root) : { code: separated.code, map };
+  await bundle.close();
+  saveAnalysisCache(options);
+  const bundleMs = performance.now() - tBundle0;
   let debugId;
-  let finalJsCode = chunk.code;
+  let finalJsCode = bundled.code;
   if (wantDebugId) {
-    debugId = typeof debugIdSetting === "string" && debugIdSetting !== "auto" ? debugIdSetting : deterministicDebugId(chunk.code);
-    finalJsCode = `${chunk.code.replaceAll(DEBUG_ID_PLACEHOLDER, debugId)}
+    debugId = typeof debugIdSetting === "string" && debugIdSetting !== "auto" ? debugIdSetting : deterministicDebugId(bundled.code);
+    finalJsCode = `${bundled.code.replaceAll(DEBUG_ID_PLACEHOLDER, debugId)}
 //# debugId=${debugId}
 `;
   }
   const jsBytes = Buffer.byteLength(finalJsCode, "utf8");
-  const mapFile = output.find((item) => item.type === "asset" && item.fileName === chunk.sourcemapFileName);
-  const rawJsMapJson = mapFile?.type === "asset" ? String(mapFile.source) : void 0;
-  const jsMapJson = rawJsMapJson && debugId ? attachDebugIdToMapJson(rawJsMapJson, debugId) : rawJsMapJson;
+  const rawJsMapJson = JSON.stringify(bundled.map);
+  const jsMapJson = debugId ? attachDebugIdToMapJson(rawJsMapJson, debugId) : rawJsMapJson;
   const modules = Object.entries(chunk.modules ?? {}).map(([id, mod]) => ({
     id: id.startsWith("\0") ? id : relative5(options.root, id),
     renderedLength: mod.renderedLength
@@ -4515,6 +4778,7 @@ export {
   platformExtensions,
   stripScriptQuery,
   createNativeResolvePlugin,
+  isStrictModule,
   createNativeTransformPlugins,
   findHermesc,
   compileToHermesBytecode,
