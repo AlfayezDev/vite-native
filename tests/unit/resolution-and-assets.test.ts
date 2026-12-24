@@ -8,6 +8,7 @@ import { launcherArgs } from "../../src/cli/launcher-args.ts";
 import {
   androidResourceIdentifier,
   assetModuleSource,
+  createAndroidKeepXml,
   createAssetExtensionSet,
   discoverAsset,
   isAssetPath,
@@ -174,6 +175,8 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
       const writtenAndroid = writeReleaseAssets([androidAsset], join(dir, "out-android"), "android");
       expect(writtenAndroid.some((p) => p.endsWith("drawable-xhdpi/assets_logo.png"))).toBe(true);
       expect(writtenAndroid.some((p) => p.endsWith("raw/keep.xml"))).toBe(true);
+      const other = { ...androidAsset, name: "banner" };
+      expect(createAndroidKeepXml([androidAsset, other])).toBe(createAndroidKeepXml([other, androidAsset]));
 
       const iosAsset = discoverAsset(join(assetsDir, "logo.png"), dir, "ios")!;
       const writtenIos = writeReleaseAssets([iosAsset], join(dir, "out-ios"), "ios");

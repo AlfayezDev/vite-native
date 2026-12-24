@@ -313,6 +313,8 @@ export function createAndroidKeepXml(assets: Iterable<DiscoveredAsset>): string 
     const prefix = DRAWABLE_EXTENSIONS.has(`.${asset.type}`) ? "drawable" : "raw";
     entries.push(`@${prefix}/${androidResourceIdentifier(asset)}`);
   }
+  // Assets arrive in the order their importers were compiled, which changes between builds.
+  entries.sort();
   return `<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="${entries.join(",")}" />`;
 }
 
