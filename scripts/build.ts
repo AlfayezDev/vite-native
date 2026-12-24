@@ -19,6 +19,7 @@ const entries: readonly Entry[] = [
   { name: "bundler", source: "src/core/hermes.ts", format: "esm" },
   { name: "adapter", source: "src/core/adapter.ts", format: "esm" },
   { name: "protocol", source: "src/types/protocol.ts", format: "esm" },
+  { name: "babel-worker", source: "src/core/babel-worker.ts", format: "esm" },
   { name: "rn-cli", source: "src/plugins/rn-cli.ts", format: "esm" },
 ];
 

@@ -10,10 +10,10 @@ import {
   composeMaps,
   createBabelPluginResolver,
   readDiskCache,
-  runBabelTransform,
   sha256Short,
   writeDiskCache,
 } from "./babel.ts";
+import { transformWithBabel } from "./babel-pool.ts";
 import { loadOxc, lowerAsyncGeneratorsOxc, needsLoopBlockScoping, stripTypeScriptFast } from "./oxc.ts";
 import { applyReplacements } from "./replacements.ts";
 import { findReactNativeImports, reactNativeSymbolsKey } from "./rn-imports.ts";
@@ -137,7 +137,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
             id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/, /codegenNativeComponent\./] },
             code: { include: /\bcodegenNativeComponent\b/ },
           },
-          handler(rawCode, rawId) {
+          async handler(rawCode, rawId) {
             const id = rawId.split("?")[0] ?? rawId;
             if (!CODEGEN_CALL_RE.test(rawCode)) return null;
             const isTs = /\.tsx?$/.test(id);
@@ -153,7 +153,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
                   ...(tsBabelPlugin ? [[tsBabelPlugin, { isTSX: id.endsWith(".tsx"), allowNamespaces: true }]] : []),
                 ]
               : [rnCodegenPlugin, ...flowPlugins];
-            const result = runBabelTransform(options.root, rawCode, {
+            const result = await transformWithBabel(options, rawCode, {
               filename: id,
               babelrc: false,
               configFile: false,
@@ -180,7 +180,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
         id: { include: /\.[cm]?jsx?$/, exclude: [/^\0/] },
         code: { include: FLOW_CODE_RE },
       },
-      handler(rawCode, rawId) {
+      async handler(rawCode, rawId) {
         const id = rawId.split("?")[0] ?? rawId;
         if (!isFlowFile(id, rawCode, options.root)) return null;
         stats.flowFiles++;
@@ -190,7 +190,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
           stats.flowCacheHits++;
           return toTransformResult(hit.code, hit.map, "jsx");
         }
-        const result = runBabelTransform(options.root, rawCode, {
+        const result = await transformWithBabel(options, rawCode, {
           filename: id,
           babelrc: false,
           configFile: false,
@@ -241,7 +241,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
         id: { exclude: [/^\0/, /\.json$/, /\.css$/] },
         code: { include: HERMES_COMPAT_PREFILTER_RE },
       },
-      handler(rawCode, rawId) {
+      async handler(rawCode, rawId) {
         const id = rawId.split("?")[0] ?? rawId;
         const doAsyncGen = ASYNC_GENERATOR_RE.test(rawCode);
         const doStaticBlock = Boolean(classStaticBlockPlugin && STATIC_BLOCK_RE.test(rawCode));
@@ -298,7 +298,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
         if (runBlockScoping) plugins.push(blockScopingPlugin);
         if (runStaticBlock && classStaticBlockPlugin) plugins.push([classStaticBlockPlugin, { loose: true }]);
 
-        const result = runBabelTransform(options.root, code, {
+        const result = await transformWithBabel(options, code, {
           filename: id,
           babelrc: false,
           configFile: false,

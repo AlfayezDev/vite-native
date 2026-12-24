@@ -37,6 +37,8 @@ export type ViteNativeOptions = {
   assetExtensions?: readonly string[];
   /** Rewrite `import { View, ... } from "react-native"` to deep subpaths in production bundles (default `!dev`). */
   treeShakeReactNativeImports?: boolean;
+  /** Most threads that may run Babel at once (default: up to 4, depending on the cores). */
+  maxWorkers?: number;
   /** React Fast Refresh in dev builds (default `true`). */
   fastRefresh?: boolean;
   /** Auto-detect and selectively run `react-native-worklets/plugin` or `react-native-reanimated/plugin` (default `"auto"`). */
@@ -78,6 +80,7 @@ export type ResolvedNativeOptions = {
   entryFile?: string;
   assetExtensions: readonly string[];
   treeShakeReactNativeImports: boolean;
+  maxWorkers: number;
   fastRefresh: boolean;
   worklets: WorkletsOption;
   reactCompiler: boolean | "auto" | Record<string, unknown>;

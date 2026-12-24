@@ -45,6 +45,7 @@ export async function runBundleCli(root: string, args: readonly string[]): Promi
   --minify <true|false>        Minify JS output (default: !dev)
   --bytecode                   Compile directly to Hermes .hbc bytecode with hermesc
   --keep-js                    Keep intermediate .js beside .hbc when --bytecode is used
+  --max-workers <number>       Most threads that may run Babel at once (default: up to 4)
   --reset-cache                Ignore persistent disk transform caches
   --report                     Emit report.json with module sizes and timings`);
     return 0;
@@ -61,6 +62,11 @@ export async function runBundleCli(root: string, args: readonly string[]): Promi
   const resetCache = args.includes("--reset-cache");
   const report = args.includes("--report");
   const keepJs = args.includes("--keep-js");
+
+  const maxWorkers = readFlagValue(args, "--max-workers");
+  if (maxWorkers !== undefined && !/^[1-9]\d*$/.test(maxWorkers)) {
+    throw new Error(`vite-native bundle: --max-workers must be a positive whole number, got ${maxWorkers}`);
+  }
 
   const rawEntry = readFlagValue(args, "--entry-file");
   const entryFile = !rawEntry || rawEntry.includes(".virtual-metro-entry") ? undefined : rawEntry;
@@ -79,6 +85,7 @@ export async function runBundleCli(root: string, args: readonly string[]): Promi
     report,
     keepJs,
     entryFile,
+    maxWorkers: maxWorkers === undefined ? undefined : Number(maxWorkers),
   });
 
   const sizeMB = ((bytecode ? result.hbcBytes : result.jsBytes) / 1_048_576).toFixed(2);

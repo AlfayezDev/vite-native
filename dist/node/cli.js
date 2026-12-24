@@ -3,19 +3,20 @@ import {
   applyGradleViteBundler,
   applyXcodeViteEnv,
   runExportCli
-} from "./chunks/chunk-6ISLJT7M.js";
+} from "./chunks/chunk-4D2DGT6U.js";
 import {
   hasInstalledPackage,
   runDoctor,
   startNativeDevServer
-} from "./chunks/chunk-RJYCZDFT.js";
+} from "./chunks/chunk-CQWTAKTZ.js";
 import {
   buildNativeBundle,
   validatePort
-} from "./chunks/chunk-AKQQDK6T.js";
+} from "./chunks/chunk-LKZKHU7O.js";
 import {
   assertNativePlatform
 } from "./chunks/chunk-E73TPFPB.js";
+import "./chunks/chunk-MOHXA56A.js";
 
 // src/cli/index.ts
 import { spawn } from "node:child_process";
@@ -64,6 +65,7 @@ async function runBundleCli(root2, args2) {
   --minify <true|false>        Minify JS output (default: !dev)
   --bytecode                   Compile directly to Hermes .hbc bytecode with hermesc
   --keep-js                    Keep intermediate .js beside .hbc when --bytecode is used
+  --max-workers <number>       Most threads that may run Babel at once (default: up to 4)
   --reset-cache                Ignore persistent disk transform caches
   --report                     Emit report.json with module sizes and timings`);
     return 0;
@@ -79,6 +81,10 @@ async function runBundleCli(root2, args2) {
   const resetCache = args2.includes("--reset-cache");
   const report = args2.includes("--report");
   const keepJs = args2.includes("--keep-js");
+  const maxWorkers = readFlagValue(args2, "--max-workers");
+  if (maxWorkers !== void 0 && !/^[1-9]\d*$/.test(maxWorkers)) {
+    throw new Error(`vite-native bundle: --max-workers must be a positive whole number, got ${maxWorkers}`);
+  }
   const rawEntry = readFlagValue(args2, "--entry-file");
   const entryFile = !rawEntry || rawEntry.includes(".virtual-metro-entry") ? void 0 : rawEntry;
   const result = await buildNativeBundle({
@@ -94,7 +100,8 @@ async function runBundleCli(root2, args2) {
     resetCache,
     report,
     keepJs,
-    entryFile
+    entryFile,
+    maxWorkers: maxWorkers === void 0 ? void 0 : Number(maxWorkers)
   });
   const sizeMB = ((bytecode ? result.hbcBytes : result.jsBytes) / 1048576).toFixed(2);
   console.log(

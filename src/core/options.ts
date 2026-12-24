@@ -6,6 +6,7 @@ import type { Plugin } from "vite";
 import { reactNativeAdapter } from "../react-native/adapter.ts";
 import { validateViteNativeOptions } from "../types/config.ts";
 import type { ResolvedNativeOptions, ViteNativeOptions } from "./adapter.ts";
+import { defaultMaxWorkers } from "./babel-pool.ts";
 import { isUserNativePlugin } from "./user-plugins.ts";
 
 export type UserViteNativeConfig = Partial<
@@ -14,6 +15,7 @@ export type UserViteNativeConfig = Partial<
     | "entryFile"
     | "assetExtensions"
     | "treeShakeReactNativeImports"
+    | "maxWorkers"
     | "fastRefresh"
     | "worklets"
     | "reactCompiler"
@@ -48,6 +50,7 @@ const SHARED_OPTION_KEYS = [
   "entryFile",
   "assetExtensions",
   "treeShakeReactNativeImports",
+  "maxWorkers",
   "fastRefresh",
   "worklets",
   "reactCompiler",
@@ -331,6 +334,7 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
     entryFile: options.entryFile,
     assetExtensions: options.assetExtensions ?? [],
     treeShakeReactNativeImports: options.treeShakeReactNativeImports ?? !dev,
+    maxWorkers: Math.max(1, options.maxWorkers ?? defaultMaxWorkers()),
     fastRefresh: options.fastRefresh ?? true,
     worklets: options.worklets ?? "auto",
     reactCompiler: options.reactCompiler ?? "auto",

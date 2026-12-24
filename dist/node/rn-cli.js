@@ -1,13 +1,14 @@
 import {
   startNativeDevServer
-} from "./chunks/chunk-RJYCZDFT.js";
+} from "./chunks/chunk-CQWTAKTZ.js";
 import {
   buildNativeBundle,
   validatePort
-} from "./chunks/chunk-AKQQDK6T.js";
+} from "./chunks/chunk-LKZKHU7O.js";
 import {
   assertNativePlatform
 } from "./chunks/chunk-E73TPFPB.js";
+import "./chunks/chunk-MOHXA56A.js";
 
 // src/plugins/rn-cli.ts
 import { resolve } from "node:path";

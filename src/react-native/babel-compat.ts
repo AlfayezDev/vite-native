@@ -8,10 +8,10 @@ import {
   composeMaps,
   createBabelPluginResolver,
   readDiskCache,
-  runBabelTransform,
   sha256Short,
   writeDiskCache,
 } from "../core/babel.ts";
+import { transformWithBabel } from "../core/babel-pool.ts";
 import {
   type AstNode,
   isObjectPropertyNode,
@@ -359,7 +359,7 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
   const userBabel = options.babel?.plugins && options.babel.plugins.length > 0 ? options.babel : undefined;
 
   if (reactCompiler || worklets || userBabel) {
-    const handler = (rawCode: string, rawId: string) => {
+    const handler = async (rawCode: string, rawId: string) => {
       const id = rawId.split("?")[0] ?? rawId;
       const norm = id.replaceAll("\\", "/");
       const isNodeMod = norm.includes("/node_modules/");
@@ -367,7 +367,11 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
       const activePlugins: unknown[] = [];
 
       if (reactCompiler && !isNodeMod) {
-        activePlugins.push([reactCompiler.pluginPath, reactCompiler.pluginOptions]);
+        const { pluginPath, pluginOptions } = reactCompiler;
+        const { sources } = pluginOptions;
+        if (typeof sources !== "function") activePlugins.push([pluginPath, pluginOptions]);
+        // Asked here, since a function cannot go to a worker thread. An empty string matches every file.
+        else if (sources(id)) activePlugins.push([pluginPath, { ...pluginOptions, sources: [""] }]);
       }
 
       if (userBabel) {
@@ -428,7 +432,7 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
       }
 
       const parserPlugins: string[] = isTs ? [] : ["jsx"];
-      const res = runBabelTransform(options.root, inputCode, {
+      const res = await transformWithBabel(options, inputCode, {
         filename: id,
         envName,
         babelrc: false,
