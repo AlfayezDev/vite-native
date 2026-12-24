@@ -33,7 +33,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { deserialize, serialize } from "node:v8";
-var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v8";
+var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v9";
 var CONFIG_FILES = [
   "package.json",
   "tsconfig.json",

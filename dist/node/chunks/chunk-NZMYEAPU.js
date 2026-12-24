@@ -30,7 +30,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-WS4NDNJ3.js";
+} from "./chunk-I3HBUYYD.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -678,6 +678,14 @@ function esbuildLoaderFor(id) {
   if (ext === ".jsx" || ext === ".js" || ext === ".mjs" || ext === ".cjs") return "jsx";
   return "js";
 }
+var NUMBERED_FUNCTION_RE = /\b(?:function\*?|class)\s+([\w$]*(?:\d|_default))(?![\w$])|(?<![.\w$])([\w$]*(?:\d|_default))\s*=\s*(?=async\b|function\b|class\b|\(|[\w$]+\s*=>)/g;
+function hasRenamedFunction(output, source) {
+  for (const [, declared, assigned] of output.matchAll(NUMBERED_FUNCTION_RE)) {
+    const name = (declared ?? assigned).replaceAll("$", "\\$");
+    if (!new RegExp(`(?<![\\w$])${name}(?![\\w$])`).test(source)) return true;
+  }
+  return false;
+}
 function countLines(text) {
   let count = 1;
   for (let i = 0; i < text.length; i++) {
@@ -1015,7 +1023,7 @@ var NativeDevBundler = class {
     const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
     const loader = isVirtual ? id.endsWith(".ts") ? "ts" : "js" : esbuildLoaderFor(id);
     const { isStrict: strict, imports, exports } = readModuleSyntax(transformedCode, id, this.options);
-    const cjs = await esbuildTransform(transformedCode, {
+    const esbuildOptions = {
       loader,
       format: "cjs",
       target: "es2022",
@@ -1024,9 +1032,12 @@ var NativeDevBundler = class {
       sourcesContent: !isNodeModule,
       sourcefile: id,
       // esbuild would make a top-level `this` mean `exports`. In Metro it is the global object, or nothing if strict.
-      define: { ...this.define, this: strict ? "undefined" : "globalThis" },
-      keepNames: true
-    });
+      define: { ...this.define, this: strict ? "undefined" : "globalThis" }
+    };
+    let cjs = await esbuildTransform(transformedCode, esbuildOptions);
+    if (hasRenamedFunction(cjs.code, transformedCode)) {
+      cjs = await esbuildTransform(transformedCode, { ...esbuildOptions, keepNames: true });
+    }
     const compiled = rewriteDynamicImportsForHermes(applyMetroExports(cjs.code, exports), id, this.options.root);
     const cjsCode = strict ? `"use strict";
 ${compiled}` : compiled;

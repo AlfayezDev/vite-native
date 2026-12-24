@@ -52,6 +52,8 @@ export declare function findTryGuardedRequires(code: string, filename: string, p
  * Supports both React Fast Refresh (`globalThis.__ReactRefresh`) and `import.meta.hot.accept`/`dispose`.
  */
 export declare function devRuntimePrelude(dev: boolean, entryId: string, useReactFastRefresh: boolean): string;
+/** Whether esbuild renamed a function or class, such as `inspect` to `inspect2` when an outer scope has that name too. */
+export declare function hasRenamedFunction(output: string, source: string): boolean;
 export declare class NativeDevBundler {
     readonly options: ResolvedNativeOptions;
     readonly diskCache: DevModuleDiskCache;

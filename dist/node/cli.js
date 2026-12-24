@@ -3,16 +3,16 @@ import {
   applyGradleViteBundler,
   applyXcodeViteEnv,
   runExportCli
-} from "./chunks/chunk-BTGFPSAC.js";
+} from "./chunks/chunk-JPWZCHXY.js";
 import {
   hasInstalledPackage,
   runDoctor,
   startNativeDevServer
-} from "./chunks/chunk-Z332K5Z3.js";
+} from "./chunks/chunk-NZMYEAPU.js";
 import {
   buildNativeBundle,
   validatePort
-} from "./chunks/chunk-WS4NDNJ3.js";
+} from "./chunks/chunk-I3HBUYYD.js";
 import {
   assertNativePlatform
 } from "./chunks/chunk-E73TPFPB.js";
