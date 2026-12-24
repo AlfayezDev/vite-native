@@ -132,7 +132,8 @@ Run `npx vite-native doctor` first—it scans your `metro.config.*` and flags Me
 |---|---|
 | `resolver.extraNodeModules` / `babel-plugin-module-resolver` | Standard Vite `resolve.alias` |
 | `resolver.assetExts.push("db")` | `viteNative({ assetExtensions: [".db"] })` |
-| `resolver.sourceExts` | Handled automatically (`.ios`/`.android`/`.native` + `.ts`/`.tsx`/`.js`/`.jsx`) |
+| `resolver.sourceExts` | Handled automatically (`.ios`/`.android`/`.native` + `.ts`/`.tsx`/`.js`/`.jsx`). `./file.js` also finds `file.android.js`, where Metro only takes the exact file |
+| `maxWorkers` / `--max-workers` | `viteNative({ maxWorkers: 2 })` / `--max-workers` |
 | `transformer.babelTransformerPath` (`react-native-svg-transformer`) | Standard Vite plugin in `plugins: [...]` |
 | `withNativeWind(config, ...)` | Not supported yet |
 | `resolver.resolveRequest` | A Vite plugin with `resolveId` |

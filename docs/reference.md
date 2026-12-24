@@ -36,6 +36,7 @@ import { viteNative, type ViteNativePluginOptions } from "vite-native/vite";
 | `routerImportMode` | `"sync" \| "lazy"` | `"sync"` | `process.env.EXPO_ROUTER_IMPORT_MODE` value for `expo-router` |
 | `assetExtensions` | `readonly string[]` | `[]` | Extensions to add to the built-in asset types. `"!.svg"` removes one, so a plugin can handle it |
 | `treeShakeReactNativeImports` | `boolean` | `!dev` | Rewrite `import { View, ... } from "react-native"` to deep subpaths |
+| `maxWorkers` | `number` | up to `4` | Most threads that may run Babel at once, when many files need it |
 | `css` | `"ignore" \| "error"` | `"ignore"` | Fallback for unhandled `.css` imports on native |
 | `singletons` | `readonly string[]` | RN/React/Expo core | Additional package names pinned to resolve from `<root>/package.json` |
 | `stubbedPackages` / `stubbedFiles` / `stubbedDirectories` | `readonly string[]` | `[]` | Modules replaced with runtime-throwing stubs in native bundles |
@@ -71,7 +72,7 @@ plugins: [["vite-native", { enabled: true, packageName: "vite-native" }]]
 | Command | Description | Key Flags |
 |---|---|---|
 | `vite-native dev` (alias `start`) | Start `:8081` Vite 8 dev server for iOS, Android, Expo Go & Dev Client | `--port`, `-p`, `--host` (default: all interfaces), `--entry-file`, `--reset-cache` |
-| `vite-native bundle` | Drop-in React Native Gradle (`BundleHermesCTask`) & Xcode (`react-native-xcode.sh`) bundle hook | `--platform`, `--dev`, `--entry-file`, `--bundle-output`, `--sourcemap-output`, `--assets-dest`, `--asset-catalog-dest`, `--minify`, `--bytecode`, `--keep-js`, `--reset-cache`, `--report` |
+| `vite-native bundle` | Drop-in React Native Gradle (`BundleHermesCTask`) & Xcode (`react-native-xcode.sh`) bundle hook | `--platform`, `--dev`, `--entry-file`, `--bundle-output`, `--sourcemap-output`, `--assets-dest`, `--asset-catalog-dest`, `--minify`, `--bytecode`, `--keep-js`, `--max-workers`, `--reset-cache`, `--report` |
 | `vite-native build` | Standalone Hermes `.hbc` release build + `manifest.json` | `--platform android\|ios`, `--dev`, `--no-bytecode`, `--entry-file`, `--out-dir`, `--report`, `--keep-js`, `--reset-cache` |
 | `vite-native export` | Export Expo Updates / OTA-compatible bundles (`metadata.json`, `.hbc`, hashed `assets/`, optional `app.manifest`) | `--platform android\|ios\|all`, `--output-dir`, `--entry-file`, `--no-bytecode`, `--embedded-manifest`, `--reset-cache` |
 | `vite-native android` / `vite-native ios` | Start Vite dev server and launch `expo run:*` or `react-native run-*` | `--port`, `--host`, `--entry-file`, `--reset-cache`, plus passthrough flags |
