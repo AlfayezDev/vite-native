@@ -173,15 +173,13 @@ export class Picker extends React.PureComponent {
         join(dir, "App.tsx"),
         `import { value } from "fx-package";\nimport { Picker } from "flow-package";\nexport default () => [value, Picker];\n`,
       );
-      const res = await buildNativeBundle({
-        root: dir,
-        platform: "ios",
-        dev: false,
-        bytecode: false,
-        minify: false,
-        // Imports all the way down: a `require` of the app would run every module it reaches and hide the problem.
-        adapter: { name: "esm-entry", virtualEntry: () => `import App from "./App"; globalThis.__APP = App;\n` },
-      });
+      // Imports all the way down: a `require` of the app would run every module it reaches and hide the problem.
+      const adapter = { name: "esm-entry", virtualEntry: () => `import App from "./App"; globalThis.__APP = App;\n` };
+      const options = { root: dir, platform: "ios", dev: false, bytecode: false, minify: false } as const;
+      const trusting = await buildNativeBundle({ ...options, adapter: { ...adapter, trustsSideEffects: true } });
+      expect(readFileSync(trusting.bundlePath, "utf8")).toContain("FX_VALUE");
+      expect(readFileSync(trusting.bundlePath, "utf8")).not.toContain("FX_SETUP_RAN");
+      const res = await buildNativeBundle({ ...options, adapter });
       const js = readFileSync(res.bundlePath, "utf8");
       expect(js).toContain("FX_VALUE");
       expect(js).toContain("FX_SETUP_RAN");

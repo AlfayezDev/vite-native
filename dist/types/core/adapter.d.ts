@@ -146,6 +146,11 @@ export interface NativeFrameworkAdapter {
     readonly name: string;
     /** Anything that changes how the adapter compiles a file, such as its settings, so that the dev cache is not reused. */
     readonly cacheKey?: string;
+    /**
+     * Whether release builds leave out unused modules of packages that list their files with side effects in `package.json`.
+     * By default they run them, like Metro.
+     */
+    readonly trustsSideEffects?: boolean;
     /** Extra file extensions appended/prepended per platform tier (e.g. `.svelte`). */
     extensions?(platform: NativePlatform): readonly string[];
     /** Virtual entry source code loaded for `\0vite-native:entry`. */

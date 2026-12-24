@@ -147,6 +147,7 @@ More hooks that most frameworks need:
 - `resolveFile(file, importer)` returns another file to use instead of the one an import was resolved to, such as your own renderer for React Native's. Throw an error to refuse a file.
 - `cacheKey` is a string that changes with everything that affects how the adapter compiles, such as its settings and the compiler's version. Without it, the dev server reuses files that were compiled with the old settings.
 - `onFileEvent(event, file, options, { hasModule, invalidate })` recompiles virtual modules after an edit, such as a table of routes. The app only gets the ones that changed.
+- `trustsSideEffects: true` also leaves unused modules out of packages that list their files with side effects in `package.json`. By default they run, like in Metro.
 - `stubMessage(name)` is the error of a package or file that `stubbedPackages`, `stubbedFiles` or `stubbedDirectories` left out.
 
 Without `useReactFastRefresh`, an edit runs the modules above the changed file again, up to the ones that call `import.meta.hot.accept(callback)`. The virtual entry is the usual place for it, with a callback that shows the app again.

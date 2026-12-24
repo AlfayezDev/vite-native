@@ -4889,7 +4889,7 @@ async function buildNativeBundle(input) {
     input: VIRTUAL_ENTRY,
     cwd: options.root,
     platform: "neutral",
-    treeshake: { moduleSideEffects: runsLikeMetro },
+    treeshake: options.adapter.trustsSideEffects ? true : { moduleSideEffects: runsLikeMetro },
     shimMissingExports: true,
     checks: { bundlerTimings: false },
     moduleTypes: { ".js": "jsx" },
