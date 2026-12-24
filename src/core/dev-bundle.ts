@@ -781,6 +781,7 @@ export class NativeDevBundler {
       addWatchFile: (file: string) => {
         const abs = resolve(this.options.root, file);
         this.watchedBy.set(abs, (this.watchedBy.get(abs) ?? new Set()).add(currentId));
+        this.watchers.add(currentId);
       },
       warn: (msg: string | { message?: string }) => {
         console.warn(`[vite-native:${this.options.platform}]`, typeof msg === "string" ? msg : (msg.message ?? msg));
@@ -854,6 +855,8 @@ export class NativeDevBundler {
   private readonly verifiedTargets = new Set<string>();
   /** Files registered with `this.addWatchFile()` -> the modules built from them. */
   private readonly watchedBy = new Map<string, Set<string>>();
+  /** Modules built from more than their own file, which is all that the disk cache compares. */
+  private readonly watchers = new Set<string>();
 
   /** Re-reads the images and fonts stored next to `abs`, and returns the modules to rebuild. */
   private refreshAssets(abs: string): string[] {
@@ -1073,6 +1076,7 @@ export class NativeDevBundler {
       !isVirtual &&
       this.diskCache.enabled &&
       st &&
+      !this.watchers.has(id) &&
       !specs.some((spec) => spec.startsWith(VIRTUAL_CONTEXT_SPEC_PREFIX))
     ) {
       let resolvedDeps: Record<string, string> | undefined;

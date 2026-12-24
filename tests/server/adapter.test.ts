@@ -22,6 +22,7 @@ const files: Record<string, string> = {
   "src/a.js": `import { b } from "./b"; import table from "virtual:table"; export const name = "a"; export const run = () => [b(), table];`,
   "src/b.js": `import { name } from "./a"; import text from "./text.custom"; export const b = () => name + " with " + text;`,
   "src/text.custom": "one",
+  "src/stubbed.js": `import leftOut from "left-out"; try { leftOut.open(); } catch (error) { globalThis.RESULT = error.message; }`,
   "src/refused.js": `import "./secret.server";`,
   "src/secret.server.js": `export {};`,
 };
@@ -83,6 +84,11 @@ for (const [mode, bundle] of Object.entries({ release, development })) {
 
   test(`${mode}: files are compiled again after a setting of the adapter changed`, async () => {
     expect(run(await bundle(adapter("two")))).toBe(JSON.stringify(["instead of original", "two"]));
+  });
+
+  test(`${mode}: an adapter says why a package was left out`, async () => {
+    const custom = { ...adapter("one", "stubbed"), stubMessage: (name: string) => `${name} is not in this variant` };
+    expect(run(await bundle(custom, { stubbedPackages: ["left-out"] }))).toBe(`"left-out is not in this variant"`);
   });
 
   test(`${mode}: an adapter refuses a file`, async () => {

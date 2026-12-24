@@ -178,6 +178,8 @@ export interface NativeFrameworkAdapter {
    * It also gets what `resolveId` returned, but no virtual modules or assets. Throw to refuse the import.
    */
   resolveFile?(file: string, importer: string | undefined, options: ResolvedNativeOptions): string | null | undefined;
+  /** The error of a package or file that `stubbedPackages`, `stubbedFiles` or `stubbedDirectories` left out. */
+  stubMessage?(name: string, options: ResolvedNativeOptions): string;
   /** Custom load hook for adapter-owned virtual module IDs. */
   load?(
     id: string,

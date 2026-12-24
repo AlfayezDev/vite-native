@@ -130,9 +130,9 @@ export function createNativeResolvePlugin(
     return hit;
   };
 
-  const registerStub = (name: string, message?: string): string => {
+  const registerStub = (name: string): string => {
     const id = `${VIRTUAL_STUB_PREFIX}${name}`;
-    if (!stubContents.has(id)) stubContents.set(id, esmStubSource(name, message));
+    if (!stubContents.has(id)) stubContents.set(id, esmStubSource(name, options.adapter.stubMessage?.(name, options)));
     return id;
   };
 

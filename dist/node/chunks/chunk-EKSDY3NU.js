@@ -30,7 +30,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-4PGZMBGW.js";
+} from "./chunk-KLAM34NF.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -828,6 +828,7 @@ var NativeDevBundler = class {
       addWatchFile: (file) => {
         const abs = resolve2(this.options.root, file);
         this.watchedBy.set(abs, (this.watchedBy.get(abs) ?? /* @__PURE__ */ new Set()).add(currentId));
+        this.watchers.add(currentId);
       },
       warn: (msg) => {
         console.warn(`[vite-native:${this.options.platform}]`, typeof msg === "string" ? msg : msg.message ?? msg);
@@ -888,6 +889,8 @@ var NativeDevBundler = class {
   verifiedTargets = /* @__PURE__ */ new Set();
   /** Files registered with `this.addWatchFile()` -> the modules built from them. */
   watchedBy = /* @__PURE__ */ new Map();
+  /** Modules built from more than their own file, which is all that the disk cache compares. */
+  watchers = /* @__PURE__ */ new Set();
   /** Re-reads the images and fonts stored next to `abs`, and returns the modules to rebuild. */
   refreshAssets(abs) {
     const rebuild = [];
@@ -1084,7 +1087,7 @@ ${compiled}` : compiled;
     );
     for (const [spec, target] of resolvedList) deps[spec] = target;
     const lineCount = countLines(cjsCode);
-    if (!isVirtual && this.diskCache.enabled && st && !specs.some((spec) => spec.startsWith(VIRTUAL_CONTEXT_SPEC_PREFIX))) {
+    if (!isVirtual && this.diskCache.enabled && st && !this.watchers.has(id) && !specs.some((spec) => spec.startsWith(VIRTUAL_CONTEXT_SPEC_PREFIX))) {
       let resolvedDeps;
       if (specs.length > 0) {
         const cachedDeps = {};

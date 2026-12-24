@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Plugin } from "vite";
 import { startNativeDevServer } from "../../src/core/dev-server.ts";
 import { PNG_2X2, symlinkWorkspacePackages } from "../support/fixtures.ts";
 
@@ -171,4 +172,51 @@ describe("Dev CJS persistent disk cache", () => {
       rmSync(root, { recursive: true, force: true });
     }
   }, 60_000);
+
+  test("a module whose plugin also reads another file is compiled again when that file changes", async () => {
+    const root = createDevCacheFixture();
+    const tokens = join(root, "src/tokens.txt");
+    writeFileSync(tokens, "first");
+    const readsTokens: Plugin = {
+      name: "reads-tokens",
+      transform(code, id) {
+        if (!id.endsWith("util.ts")) return null;
+        this.addWatchFile(tokens);
+        return { code: code.replace("UTIL_TAG_V1", readFileSync(tokens, "utf8")), map: null };
+      },
+    };
+    const options = {
+      root,
+      port: 0,
+      host: "127.0.0.1",
+      platforms: ["android"] as const,
+      devMiddleware: false,
+      loadViteConfig: { plugins: [readsTokens] },
+      adapter: minimalAdapter,
+    };
+    try {
+      const first = await startNativeDevServer(options);
+      try {
+        await first.server.watcher.close();
+        const bundler = first.bundlerFor("android");
+        expect((await bundler.buildBundle()).code).toContain(`UTIL_TAG = "first"`);
+        writeFileSync(tokens, "second");
+        const patch = await bundler.handleFileEvent("change", tokens);
+        expect(patch?.modules.map((m) => m.code).join()).toContain(`UTIL_TAG = "second"`);
+      } finally {
+        await first.close();
+      }
+      writeFileSync(tokens, "third");
+      const second = await startNativeDevServer(options);
+      try {
+        const bundler = second.bundlerFor("android");
+        expect((await bundler.buildBundle()).code).toContain(`UTIL_TAG = "third"`);
+        expect(bundler.diskCache.hitCount).toBeGreaterThan(0);
+      } finally {
+        await second.close();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
 });

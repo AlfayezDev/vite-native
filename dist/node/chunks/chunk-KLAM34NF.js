@@ -3603,9 +3603,9 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
     }
     return hit;
   };
-  const registerStub = (name, message) => {
+  const registerStub = (name) => {
     const id = `${VIRTUAL_STUB_PREFIX}${name}`;
-    if (!stubContents.has(id)) stubContents.set(id, esmStubSource(name, message));
+    if (!stubContents.has(id)) stubContents.set(id, esmStubSource(name, options.adapter.stubMessage?.(name, options)));
     return id;
   };
   const isSingleton = (spec) => options.singletons.some((pkg) => spec === pkg || spec.startsWith(`${pkg}/`));

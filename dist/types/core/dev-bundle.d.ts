@@ -81,6 +81,8 @@ export declare class NativeDevBundler {
     private readonly verifiedTargets;
     /** Files registered with `this.addWatchFile()` -> the modules built from them. */
     private readonly watchedBy;
+    /** Modules built from more than their own file, which is all that the disk cache compares. */
+    private readonly watchers;
     /** Re-reads the images and fonts stored next to `abs`, and returns the modules to rebuild. */
     private refreshAssets;
     private isCachedTargetValid;
