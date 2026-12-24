@@ -84,10 +84,11 @@ React Compiler, which Expo's default template turns on, runs Babel on every file
 | Release JS bundle, warm | 2.5 s | 3.7 s | Metro 1.5× faster |
 | Release JS size (minified) | 12.8 MB | 10.8 MB | -15.4% |
 | Release `.hbc` size | 17.1 MB | 13.8 MB | -19.2% |
+| App start, release build | 1.35 s | 1.33 s | about the same |
 | Dev server, cold start + first bundle | 15.2 s | 11.9 s | **1.3× faster** |
 | Dev server, warm start + first bundle | 2.5 s | 0.7 s | **3.4× faster** |
 
-These are medians of three cold and six warm release builds, alternating between the bundlers, and two of each dev start. The machine had other work at the time.
+These are medians of three cold and six warm release builds, alternating between the bundlers, and two of each dev start. App start runs from process start until the app's first render call, with 12 and 10 launches of the same APK holding each bundle on an x86_64 emulator. The machines had other work at the time.
 
 ---
 
