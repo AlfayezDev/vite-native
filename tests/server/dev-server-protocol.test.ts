@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
 import { startNativeDevServer } from "../../src/core/dev-server.ts";
 import {
@@ -258,7 +259,7 @@ export function Greeting() {
       if (broken.type === "error") {
         // The format React Native's LogBox recognizes as a syntax error (`parseLogBoxLog.js`).
         const logBoxFormat = /^(?:SyntaxError: |ReferenceError: )(.*): (.*) \((\d+):(\d+)\)\n\n([\s\S]+)/;
-        const [, brokenFile, , brokenLine, , frame] = logBoxFormat.exec(broken.message) ?? [];
+        const [, brokenFile, , brokenLine, , frame] = logBoxFormat.exec(stripVTControlCharacters(broken.message)) ?? [];
         expect([brokenFile, brokenLine]).toEqual([greetingId, "6"]);
         expect(frame).toContain("> 6 |   return <span>");
       }
