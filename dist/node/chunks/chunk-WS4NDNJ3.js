@@ -3355,6 +3355,11 @@ function splitSpecifier(specifier) {
   return { name, subpath };
 }
 var PackageResolver = class {
+  resolvers;
+  manifests = /* @__PURE__ */ new Map();
+  maps = /* @__PURE__ */ new Map();
+  extensions;
+  options;
   constructor(options) {
     this.options = options;
     this.extensions = platformExtensions(options);
@@ -3375,11 +3380,6 @@ var PackageResolver = class {
     );
     this.resolvers = { ordinary: options.dev ? { import: vite, require: vite } : exact, exact, withoutMaps: both([]) };
   }
-  options;
-  resolvers;
-  manifests = /* @__PURE__ */ new Map();
-  maps = /* @__PURE__ */ new Map();
-  extensions;
   /** `answer` is only replaced when it is the ordinary one, and not that of a plugin or an alias. */
   correct(answer, specifier, importer, kind) {
     const { ordinary, exact, withoutMaps } = this.resolvers;

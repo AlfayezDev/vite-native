@@ -89,6 +89,7 @@ export declare class NativeDevBundler {
     private getTraceMap;
     private unrecordEdges;
     private recordEdges;
+    /** Compiles everything that `roots` need, and adds the new modules to `compiled`, also when one of them fails. */
     private ensureGraph;
     /**
      * Modules whose file changed since they last compiled. A failed compile keeps them here, so a reload reports

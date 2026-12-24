@@ -6,15 +6,15 @@ Vite 8 / Rolldown dev server, Rust Oxc React Fast Refresh, and Hermes bytecode b
 
 | Metric | Metro | `vite-native` | Difference |
 |---|---:|---:|---|
-| Fast Refresh, leaf component (p50) | 184 ms | 14 ms | **13.1× faster** |
-| Dev server, warm start + first bundle | 933 ms | 122 ms | **7.6× faster** |
-| Dev server, cold start + first bundle | 3,629 ms | 1,620 ms | **2.2× faster** |
-| Release JS bundle, cold | 4,121 ms | 1,374 ms | **3.0× faster** |
-| Release JS bundle, warm (p50) | 761 ms | 544 ms | **1.4× faster** |
-| Release JS size (minified) | 1,025 KB | 809 KB | -21.1% |
-| Release `.hbc` size | 1,237 KB | 1,282 KB | +3.6% |
+| Fast Refresh, leaf component (p50) | 172 ms | 11 ms | **15.6× faster** |
+| Dev server, warm start + first bundle | 918 ms | 102 ms | **9.0× faster** |
+| Dev server, cold start + first bundle | 3,362 ms | 1,412 ms | **2.4× faster** |
+| Release JS bundle, cold | 4,088 ms | 1,145 ms | **3.6× faster** |
+| Release JS bundle, warm (p50) | 700 ms | 445 ms | **1.6× faster** |
+| Release JS size (minified) | 1,025 KB | 769 KB | -25.0% |
+| Release `.hbc` size | 1,237 KB | 1,230 KB | -0.6% |
 
-**On a 4,600-module production app** with React Compiler on (Expo's default template), a cold release build took 11.8 s against Metro's 23.0 s, and the `.hbc` was 19% smaller. A repeat build is slower than Metro's: 3.7 s against 2.5 s.
+**On a 4,600-module production app** with React Compiler on (Expo's default template), a cold release build took 10.9 s against Metro's 22.1 s, and the `.hbc` was 19% smaller. A repeat build is slower than Metro's: 3.2 s against 2.4 s.
 
 *Measured via `pnpm bench` on Linux (Ryzen 7 7800X3D, Node v26.14.0). Both bundlers include identical RN + Expo streams polyfills and invoke the same `hermesc -O` compiler. See [`docs/performance.md`](./docs/performance.md) for the full methodology, starter & medium tiers, and tradeoffs.*
 

@@ -111,8 +111,10 @@ export class PackageResolver {
   private readonly manifests = new Map<string, Manifest | null>();
   private readonly maps = new Map<string, PackageAliasEntry | null>();
   private readonly extensions: readonly string[];
+  private readonly options: ResolvedNativeOptions;
 
-  constructor(private readonly options: ResolvedNativeOptions) {
+  constructor(options: ResolvedNativeOptions) {
+    this.options = options;
     this.extensions = platformExtensions(options);
     const Resolver = loadOxc(options.root)?.ResolverFactory;
     if (!Resolver) throw new Error("vite-native: could not load Rolldown, which comes with Vite 8");

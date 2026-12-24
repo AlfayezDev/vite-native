@@ -1119,42 +1119,36 @@ export class NativeDevBundler {
     }
   }
 
-  private async ensureGraph(roots: readonly string[]): Promise<CompiledDevModule[]> {
-    const visited = new Set<string>();
-    const newlyCompiled: CompiledDevModule[] = [];
-    const queue = [...roots];
+  /** Compiles everything that `roots` need, and adds the new modules to `compiled`, also when one of them fails. */
+  private async ensureGraph(roots: readonly string[], compiled: CompiledDevModule[] = []): Promise<void> {
+    const found = new Map<string, CompiledDevModule>();
+    const started = new Set<string>();
+    let hasFailed = false;
+    const visit = async (id: string): Promise<void> => {
+      if (hasFailed || started.has(id)) return;
+      started.add(id);
+      const mod = this.modules.get(id) ?? (await this.compileModule(id));
+      found.set(id, mod);
+      await Promise.all(Object.values(mod.deps).map(visit));
+    };
 
-    while (queue.length > 0) {
-      const wave: string[] = [];
-      while (queue.length > 0) {
-        const id = queue.shift()!;
-        if (visited.has(id)) continue;
-        visited.add(id);
-        wave.push(id);
-      }
-      if (wave.length === 0) break;
-
-      const compiledWave = await Promise.all(
-        wave.map(async (id) => {
-          const cached = this.modules.get(id);
-          if (cached) return { mod: cached, fresh: false };
-          const mod = await this.compileModule(id);
-          return { mod, fresh: true };
-        }),
-      );
-
-      for (const { mod, fresh } of compiledWave) {
-        if (fresh) {
-          this.modules.set(mod.id, mod);
+    try {
+      await Promise.all(roots.map(visit));
+    } finally {
+      hasFailed = true;
+      // Compiling ends in any order, but the bundle has to come out the same every time.
+      const ordered = new Set(roots);
+      for (const id of ordered) {
+        const mod = found.get(id);
+        if (!mod) continue;
+        if (this.modules.get(id) !== mod) {
+          this.modules.set(id, mod);
           this.recordEdges(mod);
-          newlyCompiled.push(mod);
+          compiled.push(mod);
         }
-        for (const depId of Object.values(mod.deps)) {
-          if (!visited.has(depId)) queue.push(depId);
-        }
+        for (const dep of Object.values(mod.deps)) ordered.add(dep);
       }
     }
-    return newlyCompiled;
   }
 
   /**
@@ -1315,7 +1309,8 @@ export class NativeDevBundler {
     const patches = await this.compileStale();
     if (patches.length === 0) return null;
     try {
-      patches.push(...(await this.ensureGraph(patches.flatMap((m) => Object.values(m.deps)))));
+      const roots = patches.flatMap((m) => Object.values(m.deps));
+      await this.ensureGraph(roots, patches);
     } catch (error) {
       for (const mod of patches) this.stale.add(mod.id);
       throw error;

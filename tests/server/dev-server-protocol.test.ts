@@ -281,6 +281,24 @@ export function Greeting() {
       expect((await nextMsg()).type).toBe("update");
       expect((await fetch(bundleUrl)).status).toBe(200);
 
+      // An update after an error brings every file that the app does not have yet.
+      const panelId = join(root, "src/Panel.tsx");
+      const partId = join(root, "src/part.ts");
+      writeFileSync(partId, "export const PART = ;\n");
+      writeFileSync(panelId, `import { PART } from "./part";\nexport const PANEL = PART;\n`);
+      await new Promise((r) => setTimeout(r, 150));
+      writeFileSync(greetingId, `import "./Panel";\n${valid}`);
+      expect((await nextMsg()).type).toBe("error");
+      await new Promise((r) => setTimeout(r, 150));
+      writeFileSync(partId, "export const PART = 1;\n");
+      const recovered = await nextMsg();
+      expect(recovered.type === "update" && [...recovered.changedIds].sort()).toEqual(
+        [greetingId, panelId, partId].sort(),
+      );
+      await new Promise((r) => setTimeout(r, 150));
+      writeFileSync(greetingId, valid);
+      expect((await nextMsg()).type).toBe("update");
+
       // Deleting an imported file is an error in its importer, and creating it again recovers.
       const tagId = join(root, "src/platform-tag.android.ts");
       const tagSource = readFileSync(tagId, "utf8");

@@ -22,11 +22,11 @@ type Kind = "import" | "require";
  *   to it, and then maps did not apply to a file that `exports` named.
  */
 export declare class PackageResolver {
-    private readonly options;
     private readonly resolvers;
     private readonly manifests;
     private readonly maps;
     private readonly extensions;
+    private readonly options;
     constructor(options: ResolvedNativeOptions);
     /** `answer` is only replaced when it is the ordinary one, and not that of a plugin or an alias. */
     correct<T extends {
