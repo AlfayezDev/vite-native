@@ -21,8 +21,10 @@ Vite 8 / Rolldown dev server, Rust Oxc React Fast Refresh, and Hermes bytecode b
 ## Install
 
 ```bash
-pnpm add -D vite-native vite
+pnpm add -D github:AlfayezDev/vite-native vite
 ```
+
+> Not on npm yet. The npm package called `vite-native` is a different project, so install from GitHub, and run `npx vite-native` only in an app that has it installed.
 
 ## Pick Your Setup
 

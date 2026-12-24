@@ -3,8 +3,10 @@
 `vite-native` requires **Node 22+**, **Vite 8+**, and **React Native 0.84+** (Expo SDK 56+). It ships zero native C++/Kotlin/Swift code—it is a pure JavaScript/TypeScript devDependency that plugs into React Native's existing Gradle, Xcode, and `:8081` packager hooks.
 
 ```bash
-pnpm add -D vite-native vite
+pnpm add -D github:AlfayezDev/vite-native vite
 ```
+
+> Not on npm yet. The npm package called `vite-native` is a different project, so install from GitHub, and run `npx vite-native` only in an app that has it installed.
 
 Older React Native versions are refused with an error: their Hermes cannot run classes or private fields, which `vite-native` leaves in the output. `npx vite-native doctor` checks the versions of an app.
 
