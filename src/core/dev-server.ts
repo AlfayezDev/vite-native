@@ -23,6 +23,7 @@ import type { NativePlatform, ResolvedNativeOptions, ViteNativeOptions } from ".
 import { discoverAsset } from "./assets.ts";
 import { HMR_PATH, NativeDevBundler } from "./dev-bundle.ts";
 import { describeCompileError } from "./dev-errors.ts";
+import { createDeviceLogger } from "./device-log.ts";
 import {
   loadUserViteNativeConfig,
   loadVite,
@@ -284,6 +285,7 @@ export function attachNativeDevProtocol(
     ["android", new Set()],
     ["ios", new Set()],
   ]);
+  const deviceLoggers = { android: createDeviceLogger("android"), ios: createDeviceLogger("ios") };
   const messageClients = new Set<MinimalWs>();
 
   const WsServer = loadWebSocketServer(root);
@@ -421,6 +423,7 @@ export function attachNativeDevProtocol(
       const platform: NativePlatform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
       hmrWss.handleUpgrade(req, socket, head, (ws) => {
         hmrClients.get(platform)?.add(ws);
+        deviceLoggers[platform].reset();
         const hello: HmrServerMessage = { type: "connected" };
         ws.send(JSON.stringify(hello));
         ws.on("message", (raw: unknown) => {
@@ -434,8 +437,7 @@ export function attachNativeDevProtocol(
           if (options.onDeviceLog) {
             options.onDeviceLog(platform, msg.level, data);
           } else {
-            const tag = msg.level.toUpperCase().slice(0, 3);
-            console.log(` ${tag}  [${platform}] ${data.join(" ")}`);
+            deviceLoggers[platform].log(msg.level, data);
           }
         });
         ws.on("close", () => {

@@ -28,7 +28,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-E6A5Y7A6.js";
+} from "./chunk-HWV7AVIU.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -1410,6 +1410,53 @@ ${codeFrame(source, line, column)}`,
   };
 }
 
+// src/core/device-log.ts
+import { format, styleText } from "node:util";
+var COLLAPSED_TIMEOUT_MS = 3e3;
+var TAGS = {
+  error: { text: "ERROR", color: "red" },
+  warn: { text: "WARN", color: "yellow" },
+  info: { text: "INFO", color: "white" },
+  debug: { text: "DEBUG", color: "white" },
+  group: { text: "GROUP", color: "white" }
+};
+function createDeviceLogger(platform, print = console.log, collapsedTimeoutMs = COLLAPSED_TIMEOUT_MS) {
+  const groups = [];
+  let guard;
+  const write = (level, text) => {
+    const tag = TAGS[level] ?? { text: "LOG", color: "white" };
+    const label = styleText(["inverse", tag.color, "bold"], ` ${tag.text} `);
+    print(`${label} ${"  ".repeat(groups.length)}[${platform}] ${text}`);
+  };
+  const reset = () => {
+    clearTimeout(guard);
+    groups.length = 0;
+  };
+  return {
+    reset,
+    log(level, data) {
+      if (level === "groupEnd") {
+        groups.pop();
+        if (groups.length === 0) clearTimeout(guard);
+        return;
+      }
+      if (level === "groupCollapsed") {
+        groups.push(level);
+        clearTimeout(guard);
+        guard = setTimeout(() => {
+          if (!groups.includes("groupCollapsed")) return;
+          reset();
+          write("warn", "Expected `console.groupEnd` to be called after `console.groupCollapsed`.");
+        }, collapsedTimeoutMs);
+        guard.unref();
+        return;
+      }
+      if (!groups.includes("groupCollapsed")) write(level, format(...data).trimEnd());
+      if (level === "group") groups.push(level);
+    }
+  };
+}
+
 // src/core/dev-server.ts
 var MIME_BY_EXT = {
   ".png": "image/png",
@@ -1568,6 +1615,7 @@ function attachNativeDevProtocol(viteServer, setup, options) {
     ["android", /* @__PURE__ */ new Set()],
     ["ios", /* @__PURE__ */ new Set()]
   ]);
+  const deviceLoggers = { android: createDeviceLogger("android"), ios: createDeviceLogger("ios") };
   const messageClients = /* @__PURE__ */ new Set();
   const WsServer = loadWebSocketServer(root);
   const hmrWss = new WsServer({ noServer: true });
@@ -1688,6 +1736,7 @@ ${info.message}`);
       const platform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
       hmrWss.handleUpgrade(req, socket, head, (ws) => {
         hmrClients.get(platform)?.add(ws);
+        deviceLoggers[platform].reset();
         const hello = { type: "connected" };
         ws.send(JSON.stringify(hello));
         ws.on("message", (raw) => {
@@ -1698,8 +1747,7 @@ ${info.message}`);
           if (options.onDeviceLog) {
             options.onDeviceLog(platform, msg.level, data);
           } else {
-            const tag = msg.level.toUpperCase().slice(0, 3);
-            console.log(` ${tag}  [${platform}] ${data.join(" ")}`);
+            deviceLoggers[platform].log(msg.level, data);
           }
         });
         ws.on("close", () => {

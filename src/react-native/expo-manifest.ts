@@ -23,8 +23,25 @@ function parsePlatform(req: IncomingMessage, url: URL): NativePlatform {
   return "ios";
 }
 
-function resolveRuntimeVersion(root: string, exp: Record<string, unknown>): string {
-  if (typeof exp.runtimeVersion === "string" && exp.runtimeVersion.length > 0) return exp.runtimeVersion;
+type VersionedConfig = {
+  readonly version?: string;
+  readonly runtimeVersion?: string | { readonly policy?: string };
+  readonly buildNumber?: string;
+  readonly versionCode?: number;
+};
+
+/** Mirrors `Updates.getRuntimeVersionAsync` in `@expo/config-plugins`. Fingerprints exist only in native builds. */
+export function resolveRuntimeVersion(root: string, exp: Record<string, unknown>, platform: NativePlatform): string {
+  const app = exp as VersionedConfig;
+  const native = (exp[platform] ?? {}) as VersionedConfig;
+  const configured = native.runtimeVersion ?? app.runtimeVersion;
+  if (typeof configured === "string" && configured.length > 0) return configured;
+  const policy = typeof configured === "object" ? configured.policy : undefined;
+  if (policy === "appVersion" || policy === "nativeVersion") {
+    const version = native.version ?? app.version ?? "1.0.0";
+    if (policy === "appVersion") return version;
+    return `${version}(${platform === "ios" ? (native.buildNumber ?? "1") : (native.versionCode ?? 1)})`;
+  }
   if (typeof exp.sdkVersion === "string" && exp.sdkVersion.length > 0) return `exposdk:${exp.sdkVersion}`;
   try {
     const req = createRequire(join(resolve(root), "package.json"));
@@ -76,7 +93,7 @@ export function createExpoManifestMiddleware(
     const mainModuleName = resolveMainModuleName(ctx.root, platform);
     const cleanEntry = mainModuleName.replace(/^\/+/, "");
     const bundleUrl = `${proto}://${hostHeader}/${cleanEntry}.bundle?platform=${platform}&dev=true&minify=false`;
-    const runtimeVersion = resolveRuntimeVersion(ctx.root, exp);
+    const runtimeVersion = resolveRuntimeVersion(ctx.root, exp, platform);
     const easProjectId = (exp.extra as { eas?: { projectId?: string } } | undefined)?.eas?.projectId;
 
     const manifest: ExpoUpdatesManifest = {

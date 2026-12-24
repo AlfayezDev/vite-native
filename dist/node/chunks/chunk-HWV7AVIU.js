@@ -2371,8 +2371,17 @@ function parsePlatform(req, url) {
   if (query === "ios" || query === "android") return query;
   return "ios";
 }
-function resolveRuntimeVersion(root, exp) {
-  if (typeof exp.runtimeVersion === "string" && exp.runtimeVersion.length > 0) return exp.runtimeVersion;
+function resolveRuntimeVersion(root, exp, platform) {
+  const app = exp;
+  const native = exp[platform] ?? {};
+  const configured = native.runtimeVersion ?? app.runtimeVersion;
+  if (typeof configured === "string" && configured.length > 0) return configured;
+  const policy = typeof configured === "object" ? configured.policy : void 0;
+  if (policy === "appVersion" || policy === "nativeVersion") {
+    const version = native.version ?? app.version ?? "1.0.0";
+    if (policy === "appVersion") return version;
+    return `${version}(${platform === "ios" ? native.buildNumber ?? "1" : native.versionCode ?? 1})`;
+  }
   if (typeof exp.sdkVersion === "string" && exp.sdkVersion.length > 0) return `exposdk:${exp.sdkVersion}`;
   try {
     const req = createRequire4(join9(resolve6(root), "package.json"));
@@ -2415,7 +2424,7 @@ function createExpoManifestMiddleware(ctx) {
     const mainModuleName = resolveMainModuleName(ctx.root, platform);
     const cleanEntry = mainModuleName.replace(/^\/+/, "");
     const bundleUrl = `${proto}://${hostHeader}/${cleanEntry}.bundle?platform=${platform}&dev=true&minify=false`;
-    const runtimeVersion = resolveRuntimeVersion(ctx.root, exp);
+    const runtimeVersion = resolveRuntimeVersion(ctx.root, exp, platform);
     const easProjectId = exp.extra?.eas?.projectId;
     const manifest = {
       id: randomUUID2(),
