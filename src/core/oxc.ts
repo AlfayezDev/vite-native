@@ -319,7 +319,7 @@ export function stripTypeScriptFast(
 export function transformReactFastRefreshOxc(
   id: string,
   code: string,
-  options: { dev: boolean; refresh: boolean; projectRoot?: string },
+  options: { refresh: boolean; projectRoot?: string },
 ): { code: string; map: SourceMapInput | null } | null {
   const oxc = loadOxc(options.projectRoot);
   if (!oxc) return null;
@@ -331,7 +331,7 @@ export function transformReactFastRefreshOxc(
       tsconfig: false,
       jsx: {
         runtime: "automatic",
-        development: options.dev,
+        development: false,
         refresh: options.refresh,
       },
     });

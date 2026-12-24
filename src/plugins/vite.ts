@@ -11,6 +11,7 @@ import {
   type PlatformBundleSetup,
 } from "../core/dev-server.ts";
 import { buildNativeBundle } from "../core/hermes.ts";
+import { matchesHookFilter } from "../core/hook-filter.ts";
 import { isWebOnlyNativeAlias } from "../core/options.ts";
 import { validatePort } from "../types/config.ts";
 import { toTransformResult } from "../types/rolldown.ts";
@@ -80,17 +81,6 @@ function extractDefine(rawDefine: unknown): Record<string, string> {
     }
   }
   return out;
-}
-
-function matchesIdFilter(filterId: unknown, id: string): boolean {
-  if (!filterId) return true;
-  if (filterId instanceof RegExp) return filterId.test(id);
-  if (typeof filterId === "object") {
-    const idObj = filterId as { include?: RegExp; exclude?: RegExp[] };
-    if (idObj.include && !idObj.include.test(id)) return false;
-    if (idObj.exclude?.some((re) => re.test(id))) return false;
-  }
-  return true;
 }
 
 export function viteNative(options: ViteNativePluginOptions = {}): PluginOption {
@@ -256,7 +246,7 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
         const hook = entry?.resolve.load;
         if (!hook) return null;
         const filter = typeof hook === "function" ? undefined : hook.filter;
-        if (!matchesIdFilter(filter?.id, id)) return null;
+        if (!matchesHookFilter({ id: filter?.id }, id)) return null;
         const handler = typeof hook === "function" ? hook : hook.handler;
         return await handler.call(this, id, loadOpts);
       },
@@ -274,11 +264,7 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
           const hook = p.transform;
           if (!hook) continue;
           const filter = typeof hook === "function" ? undefined : hook.filter;
-          if (!matchesIdFilter(filter?.id, id)) continue;
-          if (filter?.code) {
-            const codeObj = filter.code as { include?: RegExp };
-            if (codeObj.include && !codeObj.include.test(code)) continue;
-          }
+          if (!matchesHookFilter(filter, id, code)) continue;
           const handler = typeof hook === "function" ? hook : hook.handler;
           const out = await handler.call(this, code, id, transformOpts);
           if (typeof out === "string") {

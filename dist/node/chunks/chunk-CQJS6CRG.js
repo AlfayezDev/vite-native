@@ -1,14 +1,15 @@
 import {
   assertPortFree,
   attachNativeDevProtocol,
-  createNativeEnvironmentSetup
-} from "./chunk-S4SWW6MB.js";
+  createNativeEnvironmentSetup,
+  matchesHookFilter
+} from "./chunk-HRP3CZR5.js";
 import {
   buildNativeBundle,
   isWebOnlyNativeAlias,
   toTransformResult,
   validatePort
-} from "./chunk-2BTGEEEL.js";
+} from "./chunk-5OJFKJAE.js";
 
 // src/plugins/vite.ts
 import { createServer as createHttpServer } from "node:http";
@@ -40,16 +41,6 @@ function extractDefine(rawDefine) {
     }
   }
   return out;
-}
-function matchesIdFilter(filterId, id) {
-  if (!filterId) return true;
-  if (filterId instanceof RegExp) return filterId.test(id);
-  if (typeof filterId === "object") {
-    const idObj = filterId;
-    if (idObj.include && !idObj.include.test(id)) return false;
-    if (idObj.exclude?.some((re) => re.test(id))) return false;
-  }
-  return true;
 }
 function viteNative(options = {}) {
   if (options.port !== void 0 && options.port !== "shared") {
@@ -203,7 +194,7 @@ function viteNative(options = {}) {
         const hook = entry?.resolve.load;
         if (!hook) return null;
         const filter = typeof hook === "function" ? void 0 : hook.filter;
-        if (!matchesIdFilter(filter?.id, id)) return null;
+        if (!matchesHookFilter({ id: filter?.id }, id)) return null;
         const handler = typeof hook === "function" ? hook : hook.handler;
         return await handler.call(this, id, loadOpts);
       }
@@ -221,11 +212,7 @@ function viteNative(options = {}) {
           const hook = p.transform;
           if (!hook) continue;
           const filter = typeof hook === "function" ? void 0 : hook.filter;
-          if (!matchesIdFilter(filter?.id, id)) continue;
-          if (filter?.code) {
-            const codeObj = filter.code;
-            if (codeObj.include && !codeObj.include.test(code)) continue;
-          }
+          if (!matchesHookFilter(filter, id, code)) continue;
           const handler = typeof hook === "function" ? hook : hook.handler;
           const out = await handler.call(this, code, id, transformOpts);
           if (typeof out === "string") {

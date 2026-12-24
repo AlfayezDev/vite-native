@@ -23,6 +23,7 @@ import { foldPlatformSelect } from "../../src/react-native/babel-compat.ts";
 import {
   type ContextDescriptor,
   generateContextModuleSource,
+  removeServerExports,
   transformExpoRouterAndRequireContext,
 } from "../../src/react-native/expo-router.ts";
 import { PNG_2X2, repoRoot } from "../support/fixtures.ts";
@@ -209,6 +210,21 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
 
     const unimported = `const z = Platform.select({ ios: 1, android: 2 });`;
     expect(foldPlatformSelect(unimported, "a.ts", "ios")).toBe("const z = (1);");
+  });
+
+  test("routes lose what only a server runs", () => {
+    const route = [
+      "export async function loader() {",
+      "  return 1;",
+      "}",
+      "export const generateMetadata = () => ({}), unused = 1;",
+      "export const generateMetadata2 = 1;",
+      "export default function Route() {}",
+    ];
+    const kept = ["", "", "", ...route.slice(3)].join("\n");
+    expect(removeServerExports(route.join("\n"), "/app/index.tsx", repoRoot)).toBe(kept);
+    expect(removeServerExports("export const generateMetadata = 1;", "/app/index.tsx", repoRoot)).toBe("");
+    expect(removeServerExports("export const loaders = 1;", "/app/index.tsx", repoRoot)).toBeNull();
   });
 
   test("expo-router env rewrite and require.context virtualizer filter platforms cleanly", () => {

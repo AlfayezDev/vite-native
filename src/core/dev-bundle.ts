@@ -8,6 +8,7 @@ import type { HmrPatchModule, SymbolicateInputFrame, SymbolicateOutputFrame } fr
 import type { ResolvedNativeOptions } from "./adapter.ts";
 import { type DiscoveredAsset, discoverAsset } from "./assets.ts";
 import { type CachedDevModuleEntry, DevModuleDiskCache, hashContent } from "./dev-cache.ts";
+import { matchesHookFilter } from "./hook-filter.ts";
 import { applyMetroExports, METRO_EXPORTS_RUNTIME, readModuleSyntax } from "./module-interop.ts";
 import { buildNativeDefines } from "./options.ts";
 import { type AstNode, parseAstSync, readStringLiteral, walkAst } from "./oxc.ts";
@@ -734,17 +735,6 @@ export class NativeDevBundler {
     return clean;
   }
 
-  private matchesIdFilter(filterId: unknown, id: string): boolean {
-    if (!filterId) return true;
-    if (filterId instanceof RegExp) return filterId.test(id);
-    if (typeof filterId === "object") {
-      const idObj = filterId as { include?: RegExp; exclude?: RegExp[] };
-      if (idObj.include && !idObj.include.test(id)) return false;
-      if (idObj.exclude?.some((re) => re.test(id))) return false;
-    }
-    return true;
-  }
-
   private extractHookCode(out: unknown): string | null {
     if (typeof out === "string") return out;
     if (out && typeof out === "object" && "code" in out && typeof (out as { code: unknown }).code === "string") {
@@ -778,7 +768,7 @@ export class NativeDevBundler {
       const hook = plugin.load;
       if (!hook) continue;
       const filter = typeof hook === "function" ? undefined : hook.filter;
-      if (!this.matchesIdFilter(filter?.id, id)) continue;
+      if (!matchesHookFilter({ id: filter?.id }, id)) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
       const code = this.extractHookCode(await (handler as (id: string) => unknown).call(ctx, id));
       if (code !== null) return code;
@@ -799,14 +789,10 @@ export class NativeDevBundler {
       if (!hook) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
       const filter = typeof hook === "function" ? undefined : hook.filter;
-      if (!this.matchesIdFilter(filter?.id, id)) continue;
-      if (filter?.code) {
-        const codeObj = filter.code as { include?: RegExp };
-        if (codeObj.include && !codeObj.include.test(code)) continue;
-      }
+      if (!matchesHookFilter(filter, id, code)) continue;
       if (!isJavaScript && expectsJavaScript(plugin)) {
         isJavaScript = true;
-        const js = await toJavaScript(code, id, this.options.dev);
+        const js = await toJavaScript(code, id);
         if (js) {
           code = js.code;
           maps.push(js.map);
@@ -1008,7 +994,6 @@ export class NativeDevBundler {
       format: "cjs",
       target: "es2022",
       jsx: "automatic",
-      jsxDev: this.options.dev,
       sourcemap: "external",
       sourcesContent: !isNodeModule,
       sourcefile: id,

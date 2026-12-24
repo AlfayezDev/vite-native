@@ -19,7 +19,7 @@ export declare const DEFAULT_SINGLETONS: readonly string[];
 export declare function withViteSafeErrorCapture<T>(fn: () => Promise<T>): Promise<T>;
 export declare function loadVite(root: string): Promise<typeof import("vite")>;
 export declare function mergeUserViteConfig<T extends Partial<SharedOptions>>(input: T, userConfig: Partial<SharedOptions>): T & SharedOptions;
-export declare function buildNativeDefines(options: Pick<ResolvedNativeOptions, "dev" | "platform" | "publicEnv">, extraDefine?: Readonly<Record<string, string>>): Record<string, string>;
+export declare function buildNativeDefines(options: Pick<ResolvedNativeOptions, "babelPreset" | "dev" | "platform" | "publicEnv">, extraDefine?: Readonly<Record<string, string>>): Record<string, string>;
 export declare function isWebOnlyNativeAlias(key: string, replacement: string): boolean;
 export declare function loadUserViteNativeConfig(root: string, command: "serve" | "build"): Promise<UserViteNativeConfig>;
 /** Before 0.84, React Native's Hermes had no classes or private fields, and could not run this output. */

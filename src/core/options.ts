@@ -146,7 +146,7 @@ export function mergeUserViteConfig<T extends Partial<SharedOptions>>(
 }
 
 export function buildNativeDefines(
-  options: Pick<ResolvedNativeOptions, "dev" | "platform" | "publicEnv">,
+  options: Pick<ResolvedNativeOptions, "babelPreset" | "dev" | "platform" | "publicEnv">,
   extraDefine?: Readonly<Record<string, string>>,
 ): Record<string, string> {
   const mode = options.dev ? "development" : "production";
@@ -155,9 +155,13 @@ export function buildNativeDefines(
     __DEV__: JSON.stringify(options.dev),
     "process.env.NODE_ENV": JSON.stringify(mode),
     "process.env.EXPO_OS": JSON.stringify(options.platform),
-    "import.meta.url": "globalThis.__ExpoImportMetaRegistry.url",
+    "import.meta": "globalThis.__ExpoImportMetaRegistry",
     global: "globalThis",
   };
+  if (options.babelPreset === "expo") {
+    define["process.env.EXPO_SERVER"] = "false";
+    define["process.env.EXPO_BASE_URL"] ??= '""';
+  }
   for (const [key, value] of Object.entries(options.publicEnv)) {
     const serialized = JSON.stringify(value);
     define[`process.env.${key}`] = serialized;

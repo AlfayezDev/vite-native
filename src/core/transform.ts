@@ -5,6 +5,7 @@ import type { Plugin } from "vite";
 import { toTransformResult } from "../types/rolldown.ts";
 import type { ResolvedNativeOptions } from "./adapter.ts";
 import { cachedAnalysis } from "./analysis-cache.ts";
+import { findAsyncRestPatterns } from "./async-rest.ts";
 import {
   type CachedTransform,
   composeMaps,
@@ -15,7 +16,7 @@ import {
 } from "./babel.ts";
 import { transformWithBabel } from "./babel-pool.ts";
 import { analyzeClassFields } from "./class-fields.ts";
-import { loadOxc, lowerAsyncGeneratorsOxc, needsLoopBlockScoping, stripTypeScriptFast } from "./oxc.ts";
+import { loadOxc, lowerAsyncGeneratorsOxc, needsLoopBlockScoping, parseAstSync, stripTypeScriptFast } from "./oxc.ts";
 import { applyReplacements } from "./replacements.ts";
 import { findReactNativeImports, reactNativeSymbolsKey } from "./rn-imports.ts";
 
@@ -28,6 +29,7 @@ const FLOW_CODE_RE =
 const FLOW_LINE_DECL_RE =
   /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
 const FLOW_PARAM_ANN_RE = /\(\s*[A-Za-z_$][\w$]*\s*\??\s*:\s*[A-Za-z_$?{[]/;
+const EXPORT_DEFAULT_FROM_RE = /^([ \t]*export\s+)([\w$]+)\s*(?:,\s*\{([^}]*)\}\s*)?(?=\bfrom\s*['"])/gm;
 const TYPESCRIPT_FILE_RE = /\.[cm]?tsx?$/;
 const CLASS_BODY_RE = /\bclass\b[^;]*?\{/;
 const CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
@@ -59,15 +61,17 @@ export function isFlowFile(id: string, code: string, projectRoot?: string): bool
   return false;
 }
 
+/** For files with `@flow`, whose parser plugin takes its options from here. The others go to Babel's own parser. */
+function flowParserOptions(code: string, { babelPreset }: ResolvedNativeOptions): object {
+  // With Expo, component syntax compiles to a function with a `ref` prop. React Native's preset still uses `forwardRef`.
+  const takesRef = babelPreset === "expo" && code.includes("@flow");
+  return { plugins: ["jsx", "flow"], ...(takesRef ? { reactRuntimeTarget: "19" } : {}) };
+}
+
 function resolveFlowPlugins(tryResolve: (name: string) => string | undefined): unknown[] {
   const plugins: unknown[] = [];
-  const flowParser = tryResolve("flow-parser/babel-plugin");
-  if (flowParser) {
-    plugins.push([flowParser, { parseLangTypes: "flow", reactRuntimeTarget: "19" }]);
-  } else {
-    const hermesSyntax = tryResolve("babel-plugin-syntax-hermes-parser");
-    if (hermesSyntax) plugins.push(hermesSyntax);
-  }
+  const flowParser = tryResolve("flow-parser/babel-plugin") ?? tryResolve("babel-plugin-syntax-hermes-parser");
+  if (flowParser) plugins.push([flowParser, { parseLangTypes: "flow" }]);
   const flowEnums = tryResolve("babel-plugin-transform-flow-enums");
   if (flowEnums) plugins.push(flowEnums);
   plugins.push(
@@ -144,7 +148,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
             const id = rawId.split("?")[0] ?? rawId;
             if (!CODEGEN_CALL_RE.test(rawCode)) return null;
             const isTs = /\.tsx?$/.test(id);
-            const key = sha256Short("codegen-v2", rnCodegenPlugin, id, rawCode);
+            const key = sha256Short("codegen-v3", options.babelPreset, rnCodegenPlugin, id, rawCode);
             const hit = readDiskCache(codegenCacheDir, key, options.resetCache);
             if (hit) {
               markStripped(id, hit.code);
@@ -161,7 +165,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
               babelrc: false,
               configFile: false,
               sourceMaps: true,
-              ...(isTs ? { parserOpts: { plugins: ["typescript", "jsx"] } } : {}),
+              parserOpts: isTs ? { plugins: ["typescript", "jsx"] } : flowParserOptions(rawCode, options),
               plugins,
             });
             if (result?.code == null) throw new Error(`vite-native: RN codegen returned null output for ${id}`);
@@ -187,7 +191,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
         const id = rawId.split("?")[0] ?? rawId;
         if (!isFlowFile(id, rawCode, options.root)) return null;
         stats.flowFiles++;
-        const key = sha256Short("flow-v1", id, rawCode);
+        const key = sha256Short("flow-v2", options.babelPreset, id, rawCode);
         const hit = readDiskCache(flowCacheDir, key, options.resetCache);
         if (hit) {
           stats.flowCacheHits++;
@@ -198,8 +202,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
           babelrc: false,
           configFile: false,
           sourceMaps: true,
-          // Used for files without `@flow`, which the Flow parser plugins leave to Babel.
-          parserOpts: { plugins: ["jsx", "flow"] },
+          parserOpts: flowParserOptions(rawCode, options),
           plugins: flowPlugins,
         });
         if (result?.code == null) throw new Error(`vite-native: Flow stripping returned null output for ${id}`);
@@ -210,7 +213,30 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
     },
   };
 
+  /** `export a from "./a"` never made it into JavaScript, but both presets still take it. */
+  const exportDefaultFromPlugin: Plugin = {
+    name: "vite-native:transform-export-default-from",
+    enforce: "pre",
+    transform: {
+      filter: {
+        id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/] },
+        code: { include: new RegExp(EXPORT_DEFAULT_FROM_RE.source, "m") },
+      },
+      handler(rawCode, rawId) {
+        const id = rawId.split("?")[0] ?? rawId;
+        if (parseAstSync(rawCode, id, { sourceType: "unambiguous", projectRoot: options.root })) return null;
+        const code = rawCode.replace(
+          EXPORT_DEFAULT_FROM_RE,
+          (_, start: string, name: string, others = "") => `${start}{ default as ${name}, ${others}} `,
+        );
+        return { code, map: null };
+      },
+    },
+  };
+
   // 3. Class fields, before Rolldown compiles them the way `tsconfig.json` asks for.
+  const filesWithClasses = new Set<string>();
+  const filesWithDecorators = new Set<string>();
   const classFieldsPlugin: Plugin = {
     name: "vite-native:transform-class-fields",
     transform: {
@@ -220,16 +246,51 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
       },
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0] ?? rawId;
-        const { hasClass, edits } = cachedAnalysis(options, "class-fields", rawCode, id, () =>
+        const { hasClass, hasDecorators, edits } = cachedAnalysis(options, "class-fields", rawCode, id, () =>
           analyzeClassFields(rawCode, id, options.root),
         );
         const code = edits.length > 0 ? applyReplacements(rawCode, edits) : rawCode;
-        if (hasClass && TYPESCRIPT_FILE_RE.test(id)) {
-          const stripped = stripTypeScriptFast(id, code, options.root);
-          markStripped(id, stripped.code);
-          return toTransformResult(stripped.code, stripped.map ?? null, "jsx");
-        }
+        if (hasClass) filesWithClasses.add(id);
+        // Only Expo's preset compiles them. In other apps they need a Babel plugin, as they do in Metro.
+        if (hasDecorators && options.babelPreset === "expo") filesWithDecorators.add(id);
         return edits.length > 0 ? { code, map: null } : null;
+      },
+    },
+  };
+  /** The rest of a class, once React Compiler has seen the types. */
+  const classesPlugin: Plugin = {
+    name: "vite-native:transform-classes",
+    transform: {
+      filter: { id: { include: /\.[cm]?[jt]sx?(?:\?|$)/, exclude: [/^\0/] }, code: { include: CLASS_BODY_RE } },
+      async handler(rawCode, rawId) {
+        const id = rawId.split("?")[0] ?? rawId;
+        if (!filesWithClasses.has(id)) return null;
+        const isTs = TYPESCRIPT_FILE_RE.test(id) && !isAlreadyStripped(id, rawCode);
+        if (!filesWithDecorators.has(id)) {
+          if (!isTs) return null;
+          const { code, map } = stripTypeScriptFast(id, rawCode, options.root);
+          markStripped(id, code);
+          return toTransformResult(code, map ?? null, "jsx");
+        }
+        const isTSX = id.endsWith("x");
+        const result = await transformWithBabel(options, rawCode, {
+          filename: id,
+          babelrc: false,
+          configFile: false,
+          sourceMaps: true,
+          parserOpts: { plugins: [...(isTs ? ["typescript"] : []), ...(isTs && !isTSX ? [] : ["jsx"])] },
+          plugins: [
+            ...(isTs ? [[resolveBabelPlugin("@babel/plugin-transform-typescript"), { isTSX }]] : []),
+            [resolveBabelPlugin("@babel/plugin-proposal-decorators"), { legacy: true }],
+            ...["class-properties", "private-methods", "private-property-in-object"].map((name) => [
+              resolveBabelPlugin(`@babel/plugin-transform-${name}`),
+              { loose: true },
+            ]),
+          ],
+        });
+        if (result?.code == null) throw new Error(`vite-native: compiling the decorators of ${id} returned nothing`);
+        markStripped(id, result.code);
+        return toTransformResult(result.code, (result.map as SourceMapInput | null) ?? null, "jsx");
       },
     },
   };
@@ -345,23 +406,25 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
     },
   };
 
-  // 7. Cleanup for `react-native-quick-crypto/src/index.ts` mixing ESM `export` with trailing `module.exports`.
-  const quickCryptoCompatPlugin: Plugin = {
-    name: "vite-native:quick-crypto-esm-fix",
-    enforce: "pre",
+  const asyncRestPlugin: Plugin = {
+    name: "vite-native:transform-async-rest",
     transform: {
       filter: {
-        id: { include: /react-native-quick-crypto[\\/]src[\\/]index\.ts$/ },
-        code: { include: /module\.exports/ },
+        id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/] },
+        code: { include: /\.\.\.\s*[[{]/ },
       },
-      handler(rawCode) {
-        const cleaned = rawCode.replace(/\/\/ Additional exports for CommonJS compatibility[\s\S]*$/m, "");
-        return cleaned === rawCode ? null : toTransformResult(cleaned, null);
+      handler(rawCode, rawId) {
+        if (!rawCode.includes("async")) return null;
+        const id = rawId.split("?")[0] ?? rawId;
+        const edits = cachedAnalysis(options, "async-rest", rawCode, id, () =>
+          findAsyncRestPatterns(rawCode, id, options.root),
+        );
+        return edits.length === 0 ? null : { code: applyReplacements(rawCode, edits), map: null };
       },
     },
   };
 
-  // 8. Native CSS fallback when no styling plugin handles `.css` imports.
+  // 7. Native CSS fallback when no styling plugin handles `.css` imports.
   const cssPlugin: Plugin = {
     name: "vite-native:css-fallback",
     transform: {
@@ -381,11 +444,13 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
   const plugins: Plugin[] = [
     ...(codegenPlugin ? [codegenPlugin] : []),
     flowPlugin,
-    quickCryptoCompatPlugin,
+    exportDefaultFromPlugin,
     classFieldsPlugin,
     ...adapterPlugins,
+    classesPlugin,
     ...(rnImportsPlugin ? [rnImportsPlugin] : []),
     hermesCompatPlugin,
+    asyncRestPlugin,
     cssPlugin,
   ];
   return { plugins, stats };

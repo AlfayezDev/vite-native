@@ -54,7 +54,7 @@ viteNative({
 
 ## Custom Babel Escape Hatch
 
-For libraries that require a Babel transform not built into Oxc (for example `@expo/ui/babel-plugin`, legacy decorators, or custom macros), pass `babel` options scoped tightly to the files that need it so the rest of your codebase stays on the Rust Oxc fast path:
+For libraries that require a Babel transform not built into Oxc (for example `@expo/ui/babel-plugin`, custom macros, or decorators in an app without Expo), pass `babel` options scoped tightly to the files that need it so the rest of your codebase stays on the Rust Oxc fast path:
 
 ```ts
 viteNative({
@@ -153,7 +153,10 @@ Run `npx vite-native doctor` first—it scans your `metro.config.*` and flags Me
 
 - Release builds leave out code that nothing uses, which Metro keeps and runs. A module that only does something when it loads is kept, unless its package sets `"sideEffects": false`.
 - Class and function names are shortened in release builds, as Metro does, but to other names. Do not rely on `constructor.name`.
-- In a function that has its own variable or parameter called `Platform`, `Platform.OS` is left alone. Expo's Babel preset replaces that too.
+- In a function that has its own variable or parameter called `Platform` or `process`, `Platform.OS` or `process.env.NODE_ENV` is left alone. Expo's Babel preset replaces that too.
+- In development, importing files from inside `react-native` (`react-native/Libraries/...`) does not print Metro's warning that this is deprecated.
+- In files with Flow types, React Compiler runs after the types are removed. It leaves out a `component` without hooks or JSX, and may memoize by other values.
+- `module.id` is a path in development and missing in release builds, where Metro has a number. There is no global `__d`, and `require.context` only works when called with values known at build time.
 - In development, a file that both imports and requires the same package gets one file of it for both.
 - In release builds, code that replaces an exported function (`require("./a").b = other`) also changes the calls that `./a` makes to it. In Metro, only other modules see the new one.
 - When two `export * from` of a file share a name, Metro uses the first. Release builds leave the name out and print a warning.
@@ -164,6 +167,7 @@ Run `npx vite-native doctor` first—it scans your `metro.config.*` and flags Me
 
 ### Known Boundaries
 
+- **DOM components (`"use dom"`) and `expo-widgets`:** not supported yet. A file with `"use dom"` stops the build with an error.
 - **`eas update` / `expo export`:** these run Metro when they bundle. To publish an update built by `vite-native`, export it first and tell EAS to skip its own bundler:
 
   ```bash

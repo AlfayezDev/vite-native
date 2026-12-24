@@ -22,8 +22,15 @@ for (const app of ["Expo", "React Native"])
   test(`code behaves as it does when Metro bundles it for ${app}`, async () => {
     const { root } = createBenchmarkFixture("starter");
     try {
-      if (app !== "Expo") removeExpo(root);
       cpSync(join(repoRoot, "tests/support/language"), join(root, "language"), { recursive: true });
+      if (app === "Expo") {
+        const config = JSON.parse(readFileSync(join(root, "app.json"), "utf8")) as { expo: object };
+        const expo = { ...config.expo, experiments: { reactCompiler: true } };
+        writeFileSync(join(root, "app.json"), JSON.stringify({ expo }));
+      } else {
+        removeExpo(root);
+        writeFileSync(join(root, "language/expo-only.tsx"), "export const values = {};\n");
+      }
       const imported = readFileSync(join(root, "language/platform.js"), "utf8");
       const required = imported.replace(/^import .*\n/gm, "").replaceAll("export const", "const");
       writeFileSync(

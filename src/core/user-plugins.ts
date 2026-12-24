@@ -16,18 +16,13 @@ export const isUserNativePlugin = (plugin: Plugin): boolean =>
 export const expectsJavaScript = (plugin: Plugin): boolean =>
   Boolean(plugin.transform) && plugin.enforce !== "pre" && isUserNativePlugin(plugin);
 
-export async function toJavaScript(
-  code: string,
-  id: string,
-  dev: boolean,
-): Promise<{ code: string; map: string } | null> {
+export async function toJavaScript(code: string, id: string): Promise<{ code: string; map: string } | null> {
   const ext = /\.([cm]?ts|tsx|jsx)$/.exec(id)?.[1];
   if (!ext) return null;
   const out = await esbuildTransform(code, {
     loader: ext === "tsx" || ext === "jsx" ? ext : "ts",
     target: "es2022",
     jsx: "automatic",
-    jsxDev: dev,
     sourcemap: "external",
     sourcefile: id,
   });
@@ -50,7 +45,6 @@ export async function resolveUserPlugins(root: string, plugins: Plugin[], dev: b
 export async function createUserBuildPlugins(
   config: ResolvedConfig,
   platform: NativePlatform,
-  dev: boolean,
 ): Promise<{ pre: Plugin[]; normal: Plugin[] }> {
   const environment = {
     name: platform,
@@ -96,7 +90,7 @@ export async function createUserBuildPlugins(
   });
   const normal = bound.filter((p) => p.enforce !== "pre");
   if (normal.some(expectsJavaScript)) {
-    normal.unshift({ name: "vite-native:to-javascript", transform: (code, id) => toJavaScript(code, id, dev) });
+    normal.unshift({ name: "vite-native:to-javascript", transform: (code, id) => toJavaScript(code, id) });
   }
   return { pre: bound.filter((p) => p.enforce === "pre"), normal };
 }

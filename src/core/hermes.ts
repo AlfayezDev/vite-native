@@ -13,7 +13,12 @@ import { saveAnalysisCache } from "./analysis-cache.ts";
 import { type DiscoveredAsset, writeReleaseAssets } from "./assets.ts";
 import { setDefaultNodeEnv } from "./babel.ts";
 import { platformExtensions } from "./files.ts";
-import { applyMetroExportsToBundle, type ModuleSyntax, readModuleSyntax } from "./module-interop.ts";
+import {
+  applyMetroExportsToBundle,
+  createMixedModulesPlugin,
+  type ModuleSyntax,
+  readModuleSyntax,
+} from "./module-interop.ts";
 import {
   buildNativeDefines,
   loadUserViteNativeConfig,
@@ -266,9 +271,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   const viteConfig =
     input.viteConfig ??
     (userConfig.plugins?.length ? await resolveUserPlugins(rootDir, userConfig.plugins, options.dev) : undefined);
-  const userPlugins = viteConfig
-    ? await createUserBuildPlugins(viteConfig, options.platform, options.dev)
-    : { pre: [], normal: [] };
+  const userPlugins = viteConfig ? await createUserBuildPlugins(viteConfig, options.platform) : { pre: [], normal: [] };
   const resolvesImports = (plugin: Plugin) => Boolean(plugin.resolveId);
   const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options, mergedAlias, {
     before: [...(input.plugins ?? []), ...userPlugins.pre].some(resolvesImports),
@@ -294,7 +297,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
       target: "es2022",
       define,
       // Set explicitly, so that `tsconfig.json` does not decide: Metro and `vite-native dev` do not read them from it.
-      jsx: { runtime: "automatic", development: options.dev, importSource: "react" },
+      jsx: { runtime: "automatic", development: false, importSource: "react" },
       typescript: { onlyRemoveTypeImports: false },
     },
     resolve: {
@@ -310,6 +313,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
       resolvePlugin,
       ...transformPlugins,
       ...userPlugins.normal,
+      createMixedModulesPlugin(options),
       {
         name: "vite-native:metro-interop",
         async renderChunk(code, { modules }) {

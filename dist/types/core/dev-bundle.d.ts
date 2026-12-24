@@ -72,7 +72,6 @@ export declare class NativeDevBundler {
     get assets(): Map<string, DiscoveredAsset>;
     flushCache(): void;
     private resolveDep;
-    private matchesIdFilter;
     private extractHookCode;
     private createHookContext;
     private runPluginLoad;

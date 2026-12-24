@@ -19,7 +19,6 @@ export function createReactFastRefreshPlugin(options: ResolvedNativeOptions): Pl
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0] ?? rawId;
         const oxc = transformReactFastRefreshOxc(id, rawCode, {
-          dev: true,
           refresh: true,
           projectRoot: options.root,
         });

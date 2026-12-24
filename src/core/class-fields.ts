@@ -34,7 +34,7 @@ function rewriteParameterProperties(classNode: AstNode, code: string, edits: Rep
   edits.push({ start: insertAt, end: insertAt, text: `;${assignments}`.slice(code[insertAt - 1] === "{" ? 1 : 0) });
 }
 
-export type ClassFieldAnalysis = { hasClass: boolean; edits: Replacement[] };
+export type ClassFieldAnalysis = { hasClass: boolean; hasDecorators: boolean; edits: Replacement[] };
 
 /**
  * Class fields as React Native's Babel preset compiles them. It removes a field without a value, such as `id;` or
@@ -42,13 +42,14 @@ export type ClassFieldAnalysis = { hasClass: boolean; edits: Replacement[] };
  */
 export function analyzeClassFields(code: string, id: string, projectRoot?: string): ClassFieldAnalysis {
   const parsed = parseAstSync(code, id, { sourceType: "unambiguous", allowReturnOutsideFunction: true, projectRoot });
-  const result: ClassFieldAnalysis = { hasClass: false, edits: [] };
+  const result: ClassFieldAnalysis = { hasClass: false, hasDecorators: false, edits: [] };
   if (!parsed) return result;
   walkAst(parsed.program, (node) => {
     if (node.type === "ClassDeclaration" || node.type === "ClassExpression") {
       result.hasClass = true;
       if (parsed.engine === "oxc") rewriteParameterProperties(node, code, result.edits);
     }
+    if ((node.decorators as unknown[] | undefined)?.length) result.hasDecorators = true;
     if (!FIELD_TYPES.has(node.type) || node.value || node.declare) return;
     if ((node.key as AstNode).type.startsWith("Private") || (node.decorators as unknown[] | undefined)?.length) return;
     // A semicolon keeps the lines around the field apart.

@@ -5,7 +5,7 @@ export declare const isWebOnlyPlugin: (name: string) => boolean;
 export declare const isUserNativePlugin: (plugin: Plugin) => boolean;
 /** Whether Vite would hand this plugin JavaScript instead of TypeScript or JSX. */
 export declare const expectsJavaScript: (plugin: Plugin) => boolean;
-export declare function toJavaScript(code: string, id: string, dev: boolean): Promise<{
+export declare function toJavaScript(code: string, id: string): Promise<{
     code: string;
     map: string;
 } | null>;
@@ -15,7 +15,7 @@ export declare function resolveUserPlugins(root: string, plugins: Plugin[], dev:
  * Prepares the resolved plugins for Rolldown. They only resolve, load and transform modules: hooks that write output
  * are meant for a web build.
  */
-export declare function createUserBuildPlugins(config: ResolvedConfig, platform: NativePlatform, dev: boolean): Promise<{
+export declare function createUserBuildPlugins(config: ResolvedConfig, platform: NativePlatform): Promise<{
     pre: Plugin[];
     normal: Plugin[];
 }>;

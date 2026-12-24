@@ -131,7 +131,6 @@ export declare function stripTypeScriptFast(id: string, code: string, projectRoo
  * Returns `null` when Oxc is unavailable or reports parse/transform errors.
  */
 export declare function transformReactFastRefreshOxc(id: string, code: string, options: {
-    dev: boolean;
     refresh: boolean;
     projectRoot?: string;
 }): {

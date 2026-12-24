@@ -20,3 +20,5 @@ export declare function transformExpoRouterAndRequireContext(code: string, filen
 /** Emits a Metro/Webpack-compatible `require.context` virtual module. */
 export declare function generateContextModuleSource(desc: ContextDescriptor): string;
 export declare function readExpoAppConfigSafe(root: string): Record<string, unknown> | undefined;
+/** Takes `loader` and `generateMetadata`, which only a server runs, out of a route. */
+export declare function removeServerExports(code: string, id: string, projectRoot: string): string | null;

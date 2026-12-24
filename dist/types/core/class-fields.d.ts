@@ -1,6 +1,7 @@
 import type { Replacement } from "./replacements.js";
 export type ClassFieldAnalysis = {
     hasClass: boolean;
+    hasDecorators: boolean;
     edits: Replacement[];
 };
 /**

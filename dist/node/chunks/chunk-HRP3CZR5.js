@@ -30,7 +30,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-2BTGEEEL.js";
+} from "./chunk-5OJFKJAE.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -156,6 +156,28 @@ import { basename, dirname, extname, relative, resolve as resolve2 } from "node:
 import remapping from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { transform as esbuildTransform } from "esbuild";
+
+// src/core/hook-filter.ts
+import { matchesGlob } from "node:path";
+function matchesAny(patterns, value, matchesText) {
+  return [patterns].flat().some((pattern) => {
+    if (typeof pattern === "string") return matchesText(value, pattern);
+    pattern.lastIndex = 0;
+    return pattern.test(value);
+  });
+}
+function matches(filter, value, matchesText) {
+  if (!filter) return true;
+  const isList = typeof filter === "string" || filter instanceof RegExp || Array.isArray(filter);
+  const { include, exclude } = isList ? { include: filter } : filter;
+  if (exclude && matchesAny(exclude, value, matchesText)) return false;
+  return !include || matchesAny(include, value, matchesText);
+}
+function matchesHookFilter(filter, id, code = "") {
+  return matches(filter?.id, id, (value, glob) => matchesGlob(value.replaceAll("\\", "/"), glob)) && matches(filter?.code, code, (value, text) => value.includes(text));
+}
+
+// src/core/dev-bundle.ts
 var VIRTUAL_OPTIONAL_PREFIX = "\0vite-native:optional:";
 var HMR_PATH = "/__vite_native_hmr";
 var MAX_PATCHED_MODULES = 500;
@@ -765,16 +787,6 @@ var NativeDevBundler = class {
     }
     return clean;
   }
-  matchesIdFilter(filterId, id) {
-    if (!filterId) return true;
-    if (filterId instanceof RegExp) return filterId.test(id);
-    if (typeof filterId === "object") {
-      const idObj = filterId;
-      if (idObj.include && !idObj.include.test(id)) return false;
-      if (idObj.exclude?.some((re) => re.test(id))) return false;
-    }
-    return true;
-  }
   extractHookCode(out) {
     if (typeof out === "string") return out;
     if (out && typeof out === "object" && "code" in out && typeof out.code === "string") {
@@ -806,7 +818,7 @@ var NativeDevBundler = class {
       const hook = plugin.load;
       if (!hook) continue;
       const filter = typeof hook === "function" ? void 0 : hook.filter;
-      if (!this.matchesIdFilter(filter?.id, id)) continue;
+      if (!matchesHookFilter({ id: filter?.id }, id)) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
       const code = this.extractHookCode(await handler.call(ctx, id));
       if (code !== null) return code;
@@ -826,14 +838,10 @@ var NativeDevBundler = class {
       if (!hook) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
       const filter = typeof hook === "function" ? void 0 : hook.filter;
-      if (!this.matchesIdFilter(filter?.id, id)) continue;
-      if (filter?.code) {
-        const codeObj = filter.code;
-        if (codeObj.include && !codeObj.include.test(code)) continue;
-      }
+      if (!matchesHookFilter(filter, id, code)) continue;
       if (!isJavaScript && expectsJavaScript(plugin)) {
         isJavaScript = true;
-        const js = await toJavaScript(code, id, this.options.dev);
+        const js = await toJavaScript(code, id);
         if (js) {
           code = js.code;
           maps.push(js.map);
@@ -1012,7 +1020,6 @@ var NativeDevBundler = class {
       format: "cjs",
       target: "es2022",
       jsx: "automatic",
-      jsxDev: this.options.dev,
       sourcemap: "external",
       sourcesContent: !isNodeModule,
       sourcefile: id,
@@ -2065,6 +2072,7 @@ async function startNativeDevServer(input = {}) {
 export {
   hasInstalledPackage,
   runDoctor,
+  matchesHookFilter,
   createNativeEnvironmentSetup,
   attachNativeDevProtocol,
   assertPortFree,

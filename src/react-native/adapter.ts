@@ -10,6 +10,7 @@ import {
   type ContextDescriptor,
   detectExpoRouterAppRoot,
   generateContextModuleSource,
+  removeServerExports,
   transformExpoRouterAndRequireContext,
   VIRTUAL_CONTEXT_PREFIX,
   VIRTUAL_CONTEXT_SPEC_PREFIX,
@@ -91,9 +92,35 @@ export function reactNativeAdapter(): NativeFrameworkAdapter {
         },
       };
 
+      const routesPlugin: Plugin = {
+        name: "vite-native:expo-routes",
+        enforce: "pre",
+        transform: {
+          filter: {
+            id: { include: /\.[jt]sx?$/, exclude: [/^\0/, /[\\/]node_modules[\\/]/] },
+            code: { include: /\bexport\b[^;=(]*\b(?:loader|generateMetadata)\b|^\s*['"]use dom['"]/m },
+          },
+          handler(rawCode, rawId) {
+            const id = rawId.split("?")[0] ?? rawId;
+            if (/^(?:\s|\/\/.*\n|\/\*[\s\S]*?\*\/)*['"]use dom['"]/.test(rawCode)) {
+              throw new Error(`vite-native: DOM components ("use dom") are not supported yet: ${id}`);
+            }
+            const routes = getRouterRoot(options);
+            if (!routes || !id.startsWith(`${routes.replaceAll("\\", "/")}/`)) return null;
+            const code = removeServerExports(rawCode, id, options.root);
+            return code === null ? null : { code, map: null };
+          },
+        },
+      };
+
       const compatPlugins = createReactBabelCompatPlugins(options);
       const refreshPlugin = createReactFastRefreshPlugin(options);
-      return [routerPlugin, ...compatPlugins, ...(refreshPlugin ? [refreshPlugin] : [])];
+      return [
+        routerPlugin,
+        ...(options.babelPreset === "expo" ? [routesPlugin] : []),
+        ...compatPlugins,
+        ...(refreshPlugin ? [refreshPlugin] : []),
+      ];
     },
 
     configureDevMiddleware(ctx) {

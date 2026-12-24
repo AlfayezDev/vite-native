@@ -24,8 +24,11 @@ import { applyReplacements, type Replacement } from "../core/replacements.ts";
 import { toTransformResult } from "../types/rolldown.ts";
 import { readExpoAppConfigSafe } from "./expo-router.ts";
 
-const WORKLET_PREFILTER_RE =
-  /['"]worklet['"]|\b(?:useAnimatedStyle|useDerivedValue|useFrameCallback|useAnimatedScrollHandler|useAnimatedReaction|useAnimatedProps|useAnimatedGestureHandler|useAnimatedKeyboard|useWorkletCallback|runOnUI|runOnJS|scheduleOnUI|scheduleOnRN|createWorkletRuntime|runOnRuntime|executeOnUIRuntimeSync|useEvent|withTiming|withSpring|withDecay|withSequence|withDelay|withRepeat|withClamp)\b|Gesture\.(?:Pan|Tap|Pinch|Rotation|Fling|LongPress|Hover|Manual|Native|Race|Simultaneous|Exclusive)\b/;
+/** Everything that makes the Worklets plugin change a file. */
+export const WORKLET_PREFILTER_RE =
+  /['"]worklet['"]|__workletClass|\.\s*withCallback\b|\b(?:useAnimated(?:Style|Props|Reaction|ScrollHandler|GestureHandler|Keyboard)|createAnimatedPropAdapter|useDerivedValue|useFrameCallback|useWorkletCallback|use(?:Tap|Pan|Pinch|Rotation|Fling|LongPress|Native|Manual|Hover)Gesture|runOnUI(?:Sync|Async)?|runOnJS|(?:run|schedule)OnRuntime(?:Sync|Async)?(?:WithId)?|scheduleOn(?:UI|RN)|createWorkletRuntime|executeOnUIRuntimeSync|useEvent|with(?:Timing|Spring|Decay|Sequence|Delay|Repeat|Clamp))\b|\bGesture\s*\.\s*(?:Pan|Tap|Pinch|Rotation|Fling|LongPress|ForceTouch|Hover|Manual|Native|Race|Simultaneous|Exclusive)\b/;
+/** `style={{ width: shared.value }}`, which the plugin turns into a warning in development. */
+const INLINE_STYLE_RE = /:\s*[\w$.]+\.value\b/;
 
 function resolveWorkletsConfig(
   option: WorkletsOption,
@@ -69,13 +72,20 @@ function resolveReactCompilerConfig(
     }
     return null;
   }
-  const userOpts = typeof setting === "object" && setting !== null ? setting : {};
+  const userOpts: Record<string, unknown> = typeof setting === "object" && setting !== null ? setting : {};
+  const optOut = (userOpts.customOptOutDirectives ?? []) as string[];
   return {
     pluginPath,
     pluginOptions: {
       target: "19",
       panicThreshold: options.dev ? undefined : "NONE",
       ...userOpts,
+      ...(options.babelPreset === "expo"
+        ? {
+            environment: { enableResetCacheOnSourceFileChanges: options.dev, ...(userOpts.environment as object) },
+            customOptOutDirectives: [...new Set(["widget", "use no memo", "use no forget", ...optOut])],
+          }
+        : {}),
     },
   };
 }
@@ -251,14 +261,15 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
       const norm = id.replaceAll("\\", "/");
       const isNodeMod = norm.includes("/node_modules/");
 
+      const compilerPlugins: unknown[] = [];
       const activePlugins: unknown[] = [];
 
       if (reactCompiler && !isNodeMod) {
         const { pluginPath, pluginOptions } = reactCompiler;
         const { sources } = pluginOptions;
-        if (typeof sources !== "function") activePlugins.push([pluginPath, pluginOptions]);
+        if (typeof sources !== "function") compilerPlugins.push([pluginPath, pluginOptions]);
         // Asked here, since a function cannot go to a worker thread. An empty string matches every file.
-        else if (sources(id)) activePlugins.push([pluginPath, { ...pluginOptions, sources: [""] }]);
+        else if (sources(id)) compilerPlugins.push([pluginPath, { ...pluginOptions, sources: [""] }]);
       }
 
       if (userBabel) {
@@ -283,22 +294,25 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
         const matchWorklet =
           (worklets.all && !isNodeMod) ||
           WORKLET_PREFILTER_RE.test(rawCode) ||
+          (options.dev && rawCode.includes("style=") && INLINE_STYLE_RE.test(rawCode)) ||
           worklets.include.some((re) => re.test(norm) || re.test(rawCode));
         if (matchWorklet) {
           activePlugins.push(worklets.pluginPath);
         }
       }
 
-      if (activePlugins.length === 0) return null;
+      if (compilerPlugins.length + activePlugins.length === 0) return null;
 
       const key = sha256Short(
-        "babel-compat-v4",
+        "babel-compat-v5",
         options.dev ? "dev" : "prod",
         envName,
         process.env.NODE_ENV ?? "",
         options.platform,
         // Options may hold functions, such as React Compiler's `sources`.
-        JSON.stringify(activePlugins, (_, v) => (typeof v === "function" || v instanceof RegExp ? String(v) : v)),
+        JSON.stringify([compilerPlugins, activePlugins], (_, v) =>
+          typeof v === "function" || v instanceof RegExp ? String(v) : v,
+        ),
         id,
         rawCode,
       );
@@ -308,32 +322,45 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
       const cached = readDiskCache(babelCacheDir, key, options.resetCache);
       if (cached) return toTransformResult(cached.code, cached.map, outModuleType);
 
-      // Strip TypeScript first via Rust Oxc so worklets/Babel never leaves dangling TS function overloads
-      // (`export function f(): T;` + `export const f = ...`) or trips on `.ts` angle-bracket casts (`<Type>{}`).
       const maps: (SourceMapInput | null | undefined)[] = [];
-      let inputCode = rawCode;
-      if (isTs || isTsx) {
-        const stripped = stripTypeScriptFast(id, rawCode, options.root);
-        inputCode = stripped.code;
-        if (stripped.map) maps.push(stripped.map);
-      }
+      const runBabel = async (code: string, parserPlugins: string[], plugins: unknown[]): Promise<string | null> => {
+        const res = await transformWithBabel(options, code, {
+          filename: id,
+          envName,
+          babelrc: false,
+          configFile: false,
+          // Release builds edit the result without a source map, which needs statements on their own lines.
+          compact: options.dev,
+          sourceMaps: true,
+          parserOpts: { plugins: parserPlugins },
+          plugins,
+        });
+        if (res?.code == null) return null;
+        if (res.map) maps.push(res.map as SourceMapInput);
+        return res.code;
+      };
 
-      const parserPlugins: string[] = isTs ? [] : ["jsx"];
-      const res = await transformWithBabel(options, inputCode, {
-        filename: id,
-        envName,
-        babelrc: false,
-        configFile: false,
-        // Release builds edit the result without a source map, which needs statements on their own lines.
-        compact: options.dev,
-        sourceMaps: true,
-        parserOpts: { plugins: parserPlugins },
-        plugins: activePlugins,
-      });
-      if (res?.code == null) return null;
-      if (res.map) maps.push(res.map as SourceMapInput);
+      // A plugin of the app may want the other decorators.
+      const decorators = userBabel ? [] : ["decorators-legacy"];
+      let code: string | null = rawCode;
+      let plugins = [...compilerPlugins, ...activePlugins];
+      if (isTs || isTsx) {
+        // React Compiler memoizes `(a as B).c` by `a`, but `a.c` by `a.c`, so it has to see the types, as in Metro.
+        if (compilerPlugins.length > 0) {
+          code = await runBabel(code, ["typescript", "decorators-legacy", ...(isTs ? [] : ["jsx"])], compilerPlugins);
+          if (code === null) return null;
+        }
+        // The Worklets plugin leaves dangling overloads (`export function f(): T;` + `export const f = ...`) behind and
+        // trips on `.ts` angle-bracket casts (`<Type>{}`).
+        const stripped = stripTypeScriptFast(id, code, options.root);
+        code = stripped.code;
+        if (stripped.map) maps.push(stripped.map);
+        plugins = activePlugins;
+      }
+      if (plugins.length > 0) code = await runBabel(code, [...decorators, ...(isTs ? [] : ["jsx"])], plugins);
+      if (code === null) return null;
       const composed = composeMaps(maps);
-      const entry = { code: res.code, map: composed };
+      const entry = { code, map: composed };
       writeDiskCache(babelCacheDir, key, entry);
       return toTransformResult(entry.code, entry.map, outModuleType);
     };
@@ -353,7 +380,7 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
               transform: {
                 filter: {
                   id: { include: /[\\/]node_modules[\\/].*\.[cm]?[jt]sx?$/, exclude: id.exclude },
-                  code: { include: WORKLET_PREFILTER_RE },
+                  code: { include: options.dev ? [WORKLET_PREFILTER_RE, INLINE_STYLE_RE] : WORKLET_PREFILTER_RE },
                 },
                 handler,
               },

@@ -1,3 +1,4 @@
+import type { Plugin } from "vite";
 import type { ResolvedNativeOptions } from "./adapter.js";
 export type ExportList = {
     /** In the order Metro adds them. */
@@ -23,3 +24,5 @@ export declare const METRO_EXPORTS_RUNTIME = "\nglobalThis.__vn_interop = {\n  e
 export declare function applyMetroExports(code: string, { names, writable }: ExportList): string;
 /** `applyMetroExports` for a Rolldown bundle. `exportsOf` gets the comment that Rolldown writes above a module. */
 export declare function applyMetroExportsToBundle(code: string, exportsOf: (marker: string) => Promise<ExportList | undefined>): Promise<string>;
+/** Lets a file with `export` also assign `module.exports`, which replaces its exports in Metro. Rolldown ignores it. */
+export declare function createMixedModulesPlugin(options: ResolvedNativeOptions): Plugin;

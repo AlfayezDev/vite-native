@@ -33,7 +33,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { deserialize, serialize } from "node:v8";
-var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v7";
+var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v8";
 var CONFIG_FILES = [
   "package.json",
   "tsconfig.json",
@@ -569,7 +569,7 @@ function transformReactFastRefreshOxc(id, code, options) {
       tsconfig: false,
       jsx: {
         runtime: "automatic",
-        development: options.dev,
+        development: false,
         refresh: options.refresh
       }
     });
@@ -1524,6 +1524,8 @@ function resolveWithPlatformExtensions(basePath, extensions, importer, dirCache,
 }
 
 // src/core/module-interop.ts
+import { isAbsolute } from "node:path";
+import { transform as esbuildTransform } from "esbuild";
 var DIRECTIVE_RE = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|(["'])(?!use strict)[^\n"']*\1;?)*(["'])use strict\2/;
 var FUNCTION_RE = /export\s+(?:async\s+)?function\b/y;
 var NONE = /* @__PURE__ */ new Set();
@@ -1658,6 +1660,42 @@ ${indent}`)}${text.slice(text.lastIndexOf(items) + items.length)}`;
     done = match.index + text.length;
   }
   return result + patched.slice(done);
+}
+function createMixedModulesPlugin(options) {
+  const runtime = METRO_EXPORTS_RUNTIME.replace("globalThis.__vn_interop", "var __vn_interop").replace(
+    /\s*\n\s*/g,
+    " "
+  );
+  return {
+    name: "vite-native:mixed-modules",
+    transform: {
+      filter: { id: /\.[cm]?[jt]sx?$/, code: /\bmodule\.exports\b/ },
+      async handler(rawCode, rawId) {
+        const id = rawId.split("?")[0];
+        const { exports, imports, isStrict } = readModuleSyntax(rawCode, id, options);
+        if (exports.names.length + exports.stars.length === 0) return null;
+        const { code, map } = await esbuildTransform(rawCode, {
+          loader: /\.[cm]?ts$/.test(id) ? "ts" : "tsx",
+          format: "cjs",
+          target: "es2022",
+          jsx: "automatic",
+          sourcemap: "external",
+          sourcefile: id,
+          define: { this: isStrict ? "undefined" : "globalThis" }
+        });
+        const isOwn = /^module\.exports = __toCommonJS\(|^__reExport\(/;
+        if (!code.split("\n").some((line) => line.includes("module.exports") && !isOwn.test(line))) return null;
+        let result = applyMetroExports(code, exports).replaceAll("globalThis.__vn_interop", "__vn_interop");
+        for (const source of imports) {
+          const file = await this.resolve(source, id);
+          if (file && isAbsolute(file.id)) {
+            result = result.replaceAll(`require(${JSON.stringify(source)})`, `require(${JSON.stringify(file.id)})`);
+          }
+        }
+        return { code: `${isStrict ? '"use strict"; ' : ""}${runtime}${result}`, map, moduleType: "js" };
+      }
+    }
+  };
 }
 
 // src/core/options.ts
@@ -2055,9 +2093,23 @@ function readExpoAppConfigSafe(root) {
     return void 0;
   }
 }
+var SERVER_EXPORTS = /* @__PURE__ */ new Set(["loader", "generateMetadata"]);
+function removeServerExports(code, id, projectRoot) {
+  const parsed = parseAstSync(code, id, { sourceType: "module", projectRoot });
+  if (!parsed) return null;
+  const edits = parsed.program.body.flatMap((node) => {
+    const declaration = node.type === "ExportNamedDeclaration" ? node.declaration : null;
+    if (!declaration) return [];
+    const declared = declaration.declarations ?? [declaration];
+    const isServerOnly = declared.every(({ id: id2 }) => SERVER_EXPORTS.has(id2?.name ?? ""));
+    return isServerOnly ? [{ start: node.start, end: node.end, text: "" }] : [];
+  });
+  return edits.length > 0 ? applyReplacements(code, edits) : null;
+}
 
 // src/react-native/babel-compat.ts
-var WORKLET_PREFILTER_RE = /['"]worklet['"]|\b(?:useAnimatedStyle|useDerivedValue|useFrameCallback|useAnimatedScrollHandler|useAnimatedReaction|useAnimatedProps|useAnimatedGestureHandler|useAnimatedKeyboard|useWorkletCallback|runOnUI|runOnJS|scheduleOnUI|scheduleOnRN|createWorkletRuntime|runOnRuntime|executeOnUIRuntimeSync|useEvent|withTiming|withSpring|withDecay|withSequence|withDelay|withRepeat|withClamp)\b|Gesture\.(?:Pan|Tap|Pinch|Rotation|Fling|LongPress|Hover|Manual|Native|Race|Simultaneous|Exclusive)\b/;
+var WORKLET_PREFILTER_RE = /['"]worklet['"]|__workletClass|\.\s*withCallback\b|\b(?:useAnimated(?:Style|Props|Reaction|ScrollHandler|GestureHandler|Keyboard)|createAnimatedPropAdapter|useDerivedValue|useFrameCallback|useWorkletCallback|use(?:Tap|Pan|Pinch|Rotation|Fling|LongPress|Native|Manual|Hover)Gesture|runOnUI(?:Sync|Async)?|runOnJS|(?:run|schedule)OnRuntime(?:Sync|Async)?(?:WithId)?|scheduleOn(?:UI|RN)|createWorkletRuntime|executeOnUIRuntimeSync|useEvent|with(?:Timing|Spring|Decay|Sequence|Delay|Repeat|Clamp))\b|\bGesture\s*\.\s*(?:Pan|Tap|Pinch|Rotation|Fling|LongPress|ForceTouch|Hover|Manual|Native|Race|Simultaneous|Exclusive)\b/;
+var INLINE_STYLE_RE = /:\s*[\w$.]+\.value\b/;
 function resolveWorkletsConfig(option, tryResolve) {
   const enabled = typeof option === "object" ? option.enabled ?? "auto" : option;
   if (enabled === false) return null;
@@ -2094,12 +2146,17 @@ function resolveReactCompilerConfig(options, tryResolve) {
     return null;
   }
   const userOpts = typeof setting === "object" && setting !== null ? setting : {};
+  const optOut = userOpts.customOptOutDirectives ?? [];
   return {
     pluginPath,
     pluginOptions: {
       target: "19",
       panicThreshold: options.dev ? void 0 : "NONE",
-      ...userOpts
+      ...userOpts,
+      ...options.babelPreset === "expo" ? {
+        environment: { enableResetCacheOnSourceFileChanges: options.dev, ...userOpts.environment },
+        customOptOutDirectives: [.../* @__PURE__ */ new Set(["widget", "use no memo", "use no forget", ...optOut])]
+      } : {}
     }
   };
 }
@@ -2232,12 +2289,13 @@ function createReactBabelCompatPlugins(options) {
       const id2 = rawId.split("?")[0] ?? rawId;
       const norm = id2.replaceAll("\\", "/");
       const isNodeMod = norm.includes("/node_modules/");
+      const compilerPlugins = [];
       const activePlugins = [];
       if (reactCompiler && !isNodeMod) {
         const { pluginPath, pluginOptions } = reactCompiler;
         const { sources } = pluginOptions;
-        if (typeof sources !== "function") activePlugins.push([pluginPath, pluginOptions]);
-        else if (sources(id2)) activePlugins.push([pluginPath, { ...pluginOptions, sources: [""] }]);
+        if (typeof sources !== "function") compilerPlugins.push([pluginPath, pluginOptions]);
+        else if (sources(id2)) compilerPlugins.push([pluginPath, { ...pluginOptions, sources: [""] }]);
       }
       if (userBabel) {
         const excluded = userBabel.exclude?.some((re) => re.test(norm)) ?? false;
@@ -2253,20 +2311,23 @@ function createReactBabelCompatPlugins(options) {
         }
       }
       if (worklets) {
-        const matchWorklet = worklets.all && !isNodeMod || WORKLET_PREFILTER_RE.test(rawCode) || worklets.include.some((re) => re.test(norm) || re.test(rawCode));
+        const matchWorklet = worklets.all && !isNodeMod || WORKLET_PREFILTER_RE.test(rawCode) || options.dev && rawCode.includes("style=") && INLINE_STYLE_RE.test(rawCode) || worklets.include.some((re) => re.test(norm) || re.test(rawCode));
         if (matchWorklet) {
           activePlugins.push(worklets.pluginPath);
         }
       }
-      if (activePlugins.length === 0) return null;
+      if (compilerPlugins.length + activePlugins.length === 0) return null;
       const key = sha256Short(
-        "babel-compat-v4",
+        "babel-compat-v5",
         options.dev ? "dev" : "prod",
         envName,
         process.env.NODE_ENV ?? "",
         options.platform,
         // Options may hold functions, such as React Compiler's `sources`.
-        JSON.stringify(activePlugins, (_, v) => typeof v === "function" || v instanceof RegExp ? String(v) : v),
+        JSON.stringify(
+          [compilerPlugins, activePlugins],
+          (_, v) => typeof v === "function" || v instanceof RegExp ? String(v) : v
+        ),
         id2,
         rawCode
       );
@@ -2276,28 +2337,39 @@ function createReactBabelCompatPlugins(options) {
       const cached = readDiskCache(babelCacheDir, key, options.resetCache);
       if (cached) return toTransformResult(cached.code, cached.map, outModuleType);
       const maps = [];
-      let inputCode = rawCode;
+      const runBabel = async (code2, parserPlugins, plugins3) => {
+        const res = await transformWithBabel(options, code2, {
+          filename: id2,
+          envName,
+          babelrc: false,
+          configFile: false,
+          // Release builds edit the result without a source map, which needs statements on their own lines.
+          compact: options.dev,
+          sourceMaps: true,
+          parserOpts: { plugins: parserPlugins },
+          plugins: plugins3
+        });
+        if (res?.code == null) return null;
+        if (res.map) maps.push(res.map);
+        return res.code;
+      };
+      const decorators = userBabel ? [] : ["decorators-legacy"];
+      let code = rawCode;
+      let plugins2 = [...compilerPlugins, ...activePlugins];
       if (isTs || isTsx) {
-        const stripped = stripTypeScriptFast(id2, rawCode, options.root);
-        inputCode = stripped.code;
+        if (compilerPlugins.length > 0) {
+          code = await runBabel(code, ["typescript", "decorators-legacy", ...isTs ? [] : ["jsx"]], compilerPlugins);
+          if (code === null) return null;
+        }
+        const stripped = stripTypeScriptFast(id2, code, options.root);
+        code = stripped.code;
         if (stripped.map) maps.push(stripped.map);
+        plugins2 = activePlugins;
       }
-      const parserPlugins = isTs ? [] : ["jsx"];
-      const res = await transformWithBabel(options, inputCode, {
-        filename: id2,
-        envName,
-        babelrc: false,
-        configFile: false,
-        // Release builds edit the result without a source map, which needs statements on their own lines.
-        compact: options.dev,
-        sourceMaps: true,
-        parserOpts: { plugins: parserPlugins },
-        plugins: activePlugins
-      });
-      if (res?.code == null) return null;
-      if (res.map) maps.push(res.map);
+      if (plugins2.length > 0) code = await runBabel(code, [...decorators, ...isTs ? [] : ["jsx"]], plugins2);
+      if (code === null) return null;
       const composed = composeMaps(maps);
-      const entry = { code: res.code, map: composed };
+      const entry = { code, map: composed };
       writeDiskCache(babelCacheDir, key, entry);
       return toTransformResult(entry.code, entry.map, outModuleType);
     };
@@ -2315,7 +2387,7 @@ function createReactBabelCompatPlugins(options) {
           transform: {
             filter: {
               id: { include: /[\\/]node_modules[\\/].*\.[cm]?[jt]sx?$/, exclude: id.exclude },
-              code: { include: WORKLET_PREFILTER_RE }
+              code: { include: options.dev ? [WORKLET_PREFILTER_RE, INLINE_STYLE_RE] : WORKLET_PREFILTER_RE }
             },
             handler
           }
@@ -2351,7 +2423,7 @@ function createReactBabelCompatPlugins(options) {
 // src/react-native/entry.ts
 import { existsSync as existsSync5, readFileSync as readFileSync5, statSync as statSync4 } from "node:fs";
 import { createRequire as createRequire3 } from "node:module";
-import { dirname as dirname6, isAbsolute, join as join9, relative as relative3, resolve as resolve5 } from "node:path";
+import { dirname as dirname6, isAbsolute as isAbsolute2, join as join9, relative as relative3, resolve as resolve5 } from "node:path";
 var VIRTUAL_METRO_ENTRY_RE = /(?:\.expo[\\/]\.virtual-metro-entry|index\.bundle$)/;
 function isFile2(p) {
   try {
@@ -2406,7 +2478,7 @@ function resolveAppEntry(root, platform, explicitEntry) {
       const appFile = probeEntryBase(join9(absRoot, "App"), platform);
       if (appFile) return { kind: "expo-app-entry", appComponentPath: appFile, mainModuleName: "index" };
     }
-    if (spec.startsWith(".") || isAbsolute(spec) || spec.startsWith("src/") || spec.startsWith("app/")) {
+    if (spec.startsWith(".") || isAbsolute2(spec) || spec.startsWith("src/") || spec.startsWith("app/")) {
       const hit = probeEntryBase(resolve5(absRoot, spec), platform);
       if (hit) {
         const rel = relative3(absRoot, hit).replaceAll("\\", "/").replace(/\.[^.]+$/, "");
@@ -2637,7 +2709,6 @@ function createReactFastRefreshPlugin(options) {
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0] ?? rawId;
         const oxc = transformReactFastRefreshOxc(id, rawCode, {
-          dev: true,
           refresh: true,
           projectRoot: options.root
         });
@@ -2721,9 +2792,34 @@ function reactNativeAdapter() {
           }
         }
       };
+      const routesPlugin = {
+        name: "vite-native:expo-routes",
+        enforce: "pre",
+        transform: {
+          filter: {
+            id: { include: /\.[jt]sx?$/, exclude: [/^\0/, /[\\/]node_modules[\\/]/] },
+            code: { include: /\bexport\b[^;=(]*\b(?:loader|generateMetadata)\b|^\s*['"]use dom['"]/m }
+          },
+          handler(rawCode, rawId) {
+            const id = rawId.split("?")[0] ?? rawId;
+            if (/^(?:\s|\/\/.*\n|\/\*[\s\S]*?\*\/)*['"]use dom['"]/.test(rawCode)) {
+              throw new Error(`vite-native: DOM components ("use dom") are not supported yet: ${id}`);
+            }
+            const routes = getRouterRoot(options);
+            if (!routes || !id.startsWith(`${routes.replaceAll("\\", "/")}/`)) return null;
+            const code = removeServerExports(rawCode, id, options.root);
+            return code === null ? null : { code, map: null };
+          }
+        }
+      };
       const compatPlugins = createReactBabelCompatPlugins(options);
       const refreshPlugin = createReactFastRefreshPlugin(options);
-      return [routerPlugin, ...compatPlugins, ...refreshPlugin ? [refreshPlugin] : []];
+      return [
+        routerPlugin,
+        ...options.babelPreset === "expo" ? [routesPlugin] : [],
+        ...compatPlugins,
+        ...refreshPlugin ? [refreshPlugin] : []
+      ];
     },
     configureDevMiddleware(ctx) {
       return createExpoManifestMiddleware(ctx);
@@ -2777,19 +2873,18 @@ function validatePort(port, label = "port") {
 }
 
 // src/core/user-plugins.ts
-import { transform as esbuildTransform } from "esbuild";
+import { transform as esbuildTransform2 } from "esbuild";
 var WEB_ONLY_PLUGIN_RE = /^(?:vite:|builtin:|@vitejs\/plugin-react|vite-plugin-react|react-refresh|@tailwindcss\/vite)/;
 var isWebOnlyPlugin = (name) => WEB_ONLY_PLUGIN_RE.test(name);
 var isUserNativePlugin = (plugin) => !isWebOnlyPlugin(plugin.name) && !/^vite-native(?::|$)/.test(plugin.name);
 var expectsJavaScript = (plugin) => Boolean(plugin.transform) && plugin.enforce !== "pre" && isUserNativePlugin(plugin);
-async function toJavaScript(code, id, dev) {
+async function toJavaScript(code, id) {
   const ext = /\.([cm]?ts|tsx|jsx)$/.exec(id)?.[1];
   if (!ext) return null;
-  const out = await esbuildTransform(code, {
+  const out = await esbuildTransform2(code, {
     loader: ext === "tsx" || ext === "jsx" ? ext : "ts",
     target: "es2022",
     jsx: "automatic",
-    jsxDev: dev,
     sourcemap: "external",
     sourcefile: id
   });
@@ -2801,7 +2896,7 @@ async function resolveUserPlugins(root, plugins, dev) {
   const inlineConfig = { root, configFile: false, plugins, mode: dev ? "development" : "production" };
   return withViteSafeErrorCapture(() => resolveConfig(inlineConfig, "build", inlineConfig.mode));
 }
-async function createUserBuildPlugins(config, platform, dev) {
+async function createUserBuildPlugins(config, platform) {
   const environment = {
     name: platform,
     mode: "build",
@@ -2842,7 +2937,7 @@ async function createUserBuildPlugins(config, platform, dev) {
   });
   const normal = bound.filter((p) => p.enforce !== "pre");
   if (normal.some(expectsJavaScript)) {
-    normal.unshift({ name: "vite-native:to-javascript", transform: (code, id) => toJavaScript(code, id, dev) });
+    normal.unshift({ name: "vite-native:to-javascript", transform: (code, id) => toJavaScript(code, id) });
   }
   return { pre: bound.filter((p) => p.enforce === "pre"), normal };
 }
@@ -2941,9 +3036,13 @@ function buildNativeDefines(options, extraDefine) {
     __DEV__: JSON.stringify(options.dev),
     "process.env.NODE_ENV": JSON.stringify(mode),
     "process.env.EXPO_OS": JSON.stringify(options.platform),
-    "import.meta.url": "globalThis.__ExpoImportMetaRegistry.url",
+    "import.meta": "globalThis.__ExpoImportMetaRegistry",
     global: "globalThis"
   };
+  if (options.babelPreset === "expo") {
+    define["process.env.EXPO_SERVER"] = "false";
+    define["process.env.EXPO_BASE_URL"] ??= '""';
+  }
   for (const [key, value] of Object.entries(options.publicEnv)) {
     const serialized = JSON.stringify(value);
     define[`process.env.${key}`] = serialized;
@@ -3141,7 +3240,7 @@ function resolveNativeOptions(options) {
 
 // src/core/packages.ts
 import { existsSync as existsSync7, readFileSync as readFileSync7 } from "node:fs";
-import { basename as basename3, dirname as dirname8, extname as extname2, isAbsolute as isAbsolute2, join as join12, relative as relative4, resolve as resolve8 } from "node:path";
+import { basename as basename3, dirname as dirname8, extname as extname2, isAbsolute as isAbsolute3, join as join12, relative as relative4, resolve as resolve8 } from "node:path";
 function aliasFields(options) {
   return options.resolve.mainFields.filter((field) => field !== "main" && field !== "module").map((field) => [field]);
 }
@@ -3269,7 +3368,7 @@ var PackageResolver = class {
     const extra = this.options.resolve.extraNodeModules[name]?.replaceAll("\\", "/");
     if (!extra) return null;
     const installed = /^(.*)\/node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(extra);
-    if (!installed && isAbsolute2(extra)) {
+    if (!installed && isAbsolute3(extra)) {
       const file = this.findPlainFile(join12(extra, subpath));
       return file ? { id: file } : null;
     }
@@ -3331,7 +3430,7 @@ var PackageResolver = class {
 // src/core/resolve.ts
 import { readFileSync as readFileSync9 } from "node:fs";
 import { createRequire as createRequire6 } from "node:module";
-import { dirname as dirname10, extname as extname3, isAbsolute as isAbsolute3, join as join14, relative as relative5, resolve as resolve10, sep as sep4 } from "node:path";
+import { dirname as dirname10, extname as extname3, isAbsolute as isAbsolute4, join as join14, relative as relative5, resolve as resolve10, sep as sep4 } from "node:path";
 
 // src/core/shared-resolutions.ts
 import { existsSync as existsSync8, readFileSync as readFileSync8 } from "node:fs";
@@ -3411,8 +3510,8 @@ function stripScriptQuery(id) {
 }
 function applyFileAliasPrefix(spec, alias, root) {
   for (const [find, replacement] of Object.entries(alias)) {
-    if (!isAbsolute3(replacement) && !replacement.startsWith(".")) continue;
-    const base = isAbsolute3(replacement) ? replacement : resolve10(root, replacement);
+    if (!isAbsolute4(replacement) && !replacement.startsWith(".")) continue;
+    const base = isAbsolute4(replacement) ? replacement : resolve10(root, replacement);
     if (spec === find) return base;
     const prefix = find.endsWith("/") ? find : `${find}/`;
     if (spec.startsWith(prefix)) return join14(base, spec.slice(prefix.length));
@@ -3422,7 +3521,7 @@ function applyFileAliasPrefix(spec, alias, root) {
 function applyPackageAlias(spec, alias) {
   const bare = spec.startsWith("node:") ? spec.slice(5) : spec;
   for (const [find, replacement] of Object.entries(alias)) {
-    if (isAbsolute3(replacement) || replacement.startsWith(".")) continue;
+    if (isAbsolute4(replacement) || replacement.startsWith(".")) continue;
     if (spec === find || bare === find) return replacement;
     const prefix = find.endsWith("/") ? find : `${find}/`;
     if (spec.startsWith(prefix)) return `${replacement}/${spec.slice(prefix.length)}`;
@@ -3544,7 +3643,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       const params = new URLSearchParams(source.slice(qIdx + 1));
       if (params.has("raw")) {
         const bareSource = source.slice(0, qIdx);
-        const candidate = isAbsolute3(bareSource) ? bareSource : importer && !importer.startsWith("\0") && (bareSource.startsWith("./") || bareSource.startsWith("../")) ? resolve10(dirname10(importer), bareSource) : void 0;
+        const candidate = isAbsolute4(bareSource) ? bareSource : importer && !importer.startsWith("\0") && (bareSource.startsWith("./") || bareSource.startsWith("../")) ? resolve10(dirname10(importer), bareSource) : void 0;
         if (candidate && isFile(candidate)) return `${VIRTUAL_RAW_PREFIX}${candidate}`;
         const viaResolve = await this.resolve(bareSource, importer, { ...resolveOpts, skipSelf: true });
         const clean = viaResolve?.id.split("?")[0];
@@ -3626,7 +3725,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       }
     }
     if (isAssetPath(moduleName, assetExts)) {
-      const candidatePath = isAbsolute3(moduleName) ? moduleName : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../")) ? resolve10(dirname10(importer), moduleName) : applyFileAliasPrefix(moduleName, alias, options.root);
+      const candidatePath = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../")) ? resolve10(dirname10(importer), moduleName) : applyFileAliasPrefix(moduleName, alias, options.root);
       if (candidatePath) {
         const discovered = discoverAsset(candidatePath, options.root, options.platform);
         if (discovered) {
@@ -3635,7 +3734,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
         }
       }
     }
-    const isBare = !moduleName.startsWith(".") && !isAbsolute3(moduleName) && !moduleName.startsWith("#") && !moduleName.startsWith("$");
+    const isBare = !moduleName.startsWith(".") && !isAbsolute4(moduleName) && !moduleName.startsWith("#") && !moduleName.startsWith("$");
     let resolved = null;
     let failure;
     const kind = resolveOpts.kind === "require-call" ? "require" : "import";
@@ -3670,8 +3769,8 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       if (aliasedPath) {
         const platHit = resolveWithPlatformExtensions(aliasedPath, extensions, importer, dirEntriesCache, cachedRealOr);
         if (platHit) resolved = { id: platHit, external: false };
-      } else if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute3(moduleName)) {
-        const base = isAbsolute3(moduleName) ? moduleName : importer && !importer.startsWith("\0") ? resolve10(dirname10(importer), moduleName) : void 0;
+      } else if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute4(moduleName)) {
+        const base = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") ? resolve10(dirname10(importer), moduleName) : void 0;
         const platHit = base ? resolveWithPlatformExtensions(base, extensions, importer, dirEntriesCache, cachedRealOr) : void 0;
         if (platHit) resolved = { id: platHit, external: false };
       }
@@ -3865,6 +3964,31 @@ function separateStrictModules(code, mappings, syntaxOf, strictModules) {
 import { createRequire as createRequire8 } from "node:module";
 import { join as join16 } from "node:path";
 
+// src/core/async-rest.ts
+function findAsyncRestPatterns(code, id, projectRoot) {
+  const parsed = parseAstSync(code, id, { sourceType: "unambiguous", allowReturnOutsideFunction: true, projectRoot });
+  const edits = [];
+  if (!parsed) return edits;
+  walkAst(parsed.program, (node) => {
+    if (node.type !== "ArrowFunctionExpression" || !node.async) return;
+    const params = node.params;
+    const rest = params.at(-1);
+    if (rest?.type !== "RestElement") return;
+    const pattern = rest.argument;
+    if (pattern.type !== "ObjectPattern" && pattern.type !== "ArrayPattern") return;
+    const [start, end] = [node.start, node.end];
+    const names = params.slice(0, -1).map((_, index) => `$${index}`);
+    const optional = params.findIndex((param) => param.type === "AssignmentPattern");
+    const outer = names.map((name, index) => index === optional ? `${name} = void 0` : name);
+    edits.push(
+      { start, end: start, text: `async (${[...outer, "...$rest"].join(", ")}) => (` },
+      { start: rest.start, end: pattern.start, text: "" },
+      { start: end, end, text: `)(${[...names, "$rest"].join(", ")})` }
+    );
+  });
+  return edits;
+}
+
 // src/core/class-fields.ts
 var FIELD_TYPES = /* @__PURE__ */ new Set(["PropertyDefinition", "ClassProperty"]);
 function rewriteParameterProperties(classNode, code, edits) {
@@ -3897,13 +4021,14 @@ function rewriteParameterProperties(classNode, code, edits) {
 }
 function analyzeClassFields(code, id, projectRoot) {
   const parsed = parseAstSync(code, id, { sourceType: "unambiguous", allowReturnOutsideFunction: true, projectRoot });
-  const result = { hasClass: false, edits: [] };
+  const result = { hasClass: false, hasDecorators: false, edits: [] };
   if (!parsed) return result;
   walkAst(parsed.program, (node) => {
     if (node.type === "ClassDeclaration" || node.type === "ClassExpression") {
       result.hasClass = true;
       if (parsed.engine === "oxc") rewriteParameterProperties(node, code, result.edits);
     }
+    if (node.decorators?.length) result.hasDecorators = true;
     if (!FIELD_TYPES.has(node.type) || node.value || node.declare) return;
     if (node.key.type.startsWith("Private") || node.decorators?.length) return;
     result.edits.push({ start: node.start, end: node.end, text: ";" });
@@ -4161,6 +4286,7 @@ var selfRequire = createRequire8(import.meta.url);
 var FLOW_CODE_RE = /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(|\(\s*[A-Za-z_$][\w$]*\s*\??\s*:\s*[A-Za-z_$?{[]/;
 var FLOW_LINE_DECL_RE = /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
 var FLOW_PARAM_ANN_RE = /\(\s*[A-Za-z_$][\w$]*\s*\??\s*:\s*[A-Za-z_$?{[]/;
+var EXPORT_DEFAULT_FROM_RE = /^([ \t]*export\s+)([\w$]+)\s*(?:,\s*\{([^}]*)\}\s*)?(?=\bfrom\s*['"])/gm;
 var TYPESCRIPT_FILE_RE = /\.[cm]?tsx?$/;
 var CLASS_BODY_RE = /\bclass\b[^;]*?\{/;
 var CODEGEN_CALL_RE = /\bcodegenNativeComponent\s*(?:<[\s\S]{0,120}?>)?\s*\(/;
@@ -4187,15 +4313,14 @@ function isFlowFile(id, code, projectRoot) {
   }
   return false;
 }
+function flowParserOptions(code, { babelPreset }) {
+  const takesRef = babelPreset === "expo" && code.includes("@flow");
+  return { plugins: ["jsx", "flow"], ...takesRef ? { reactRuntimeTarget: "19" } : {} };
+}
 function resolveFlowPlugins(tryResolve) {
   const plugins = [];
-  const flowParser = tryResolve("flow-parser/babel-plugin");
-  if (flowParser) {
-    plugins.push([flowParser, { parseLangTypes: "flow", reactRuntimeTarget: "19" }]);
-  } else {
-    const hermesSyntax = tryResolve("babel-plugin-syntax-hermes-parser");
-    if (hermesSyntax) plugins.push(hermesSyntax);
-  }
+  const flowParser = tryResolve("flow-parser/babel-plugin") ?? tryResolve("babel-plugin-syntax-hermes-parser");
+  if (flowParser) plugins.push([flowParser, { parseLangTypes: "flow" }]);
   const flowEnums = tryResolve("babel-plugin-transform-flow-enums");
   if (flowEnums) plugins.push(flowEnums);
   plugins.push(
@@ -4251,7 +4376,7 @@ function createNativeTransformPlugins(options) {
         const id = rawId.split("?")[0] ?? rawId;
         if (!CODEGEN_CALL_RE.test(rawCode)) return null;
         const isTs = /\.tsx?$/.test(id);
-        const key = sha256Short("codegen-v2", rnCodegenPlugin, id, rawCode);
+        const key = sha256Short("codegen-v3", options.babelPreset, rnCodegenPlugin, id, rawCode);
         const hit = readDiskCache(codegenCacheDir, key, options.resetCache);
         if (hit) {
           markStripped(id, hit.code);
@@ -4266,7 +4391,7 @@ function createNativeTransformPlugins(options) {
           babelrc: false,
           configFile: false,
           sourceMaps: true,
-          ...isTs ? { parserOpts: { plugins: ["typescript", "jsx"] } } : {},
+          parserOpts: isTs ? { plugins: ["typescript", "jsx"] } : flowParserOptions(rawCode, options),
           plugins: plugins2
         });
         if (result?.code == null) throw new Error(`vite-native: RN codegen returned null output for ${id}`);
@@ -4289,7 +4414,7 @@ function createNativeTransformPlugins(options) {
         const id = rawId.split("?")[0] ?? rawId;
         if (!isFlowFile(id, rawCode, options.root)) return null;
         stats.flowFiles++;
-        const key = sha256Short("flow-v1", id, rawCode);
+        const key = sha256Short("flow-v2", options.babelPreset, id, rawCode);
         const hit = readDiskCache(flowCacheDir, key, options.resetCache);
         if (hit) {
           stats.flowCacheHits++;
@@ -4300,8 +4425,7 @@ function createNativeTransformPlugins(options) {
           babelrc: false,
           configFile: false,
           sourceMaps: true,
-          // Used for files without `@flow`, which the Flow parser plugins leave to Babel.
-          parserOpts: { plugins: ["jsx", "flow"] },
+          parserOpts: flowParserOptions(rawCode, options),
           plugins: flowPlugins
         });
         if (result?.code == null) throw new Error(`vite-native: Flow stripping returned null output for ${id}`);
@@ -4311,6 +4435,27 @@ function createNativeTransformPlugins(options) {
       }
     }
   };
+  const exportDefaultFromPlugin = {
+    name: "vite-native:transform-export-default-from",
+    enforce: "pre",
+    transform: {
+      filter: {
+        id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/] },
+        code: { include: new RegExp(EXPORT_DEFAULT_FROM_RE.source, "m") }
+      },
+      handler(rawCode, rawId) {
+        const id = rawId.split("?")[0] ?? rawId;
+        if (parseAstSync(rawCode, id, { sourceType: "unambiguous", projectRoot: options.root })) return null;
+        const code = rawCode.replace(
+          EXPORT_DEFAULT_FROM_RE,
+          (_, start, name, others = "") => `${start}{ default as ${name}, ${others}} `
+        );
+        return { code, map: null };
+      }
+    }
+  };
+  const filesWithClasses = /* @__PURE__ */ new Set();
+  const filesWithDecorators = /* @__PURE__ */ new Set();
   const classFieldsPlugin = {
     name: "vite-native:transform-class-fields",
     transform: {
@@ -4320,7 +4465,7 @@ function createNativeTransformPlugins(options) {
       },
       handler(rawCode, rawId) {
         const id = rawId.split("?")[0] ?? rawId;
-        const { hasClass, edits } = cachedAnalysis(
+        const { hasClass, hasDecorators, edits } = cachedAnalysis(
           options,
           "class-fields",
           rawCode,
@@ -4328,12 +4473,45 @@ function createNativeTransformPlugins(options) {
           () => analyzeClassFields(rawCode, id, options.root)
         );
         const code = edits.length > 0 ? applyReplacements(rawCode, edits) : rawCode;
-        if (hasClass && TYPESCRIPT_FILE_RE.test(id)) {
-          const stripped = stripTypeScriptFast(id, code, options.root);
-          markStripped(id, stripped.code);
-          return toTransformResult(stripped.code, stripped.map ?? null, "jsx");
-        }
+        if (hasClass) filesWithClasses.add(id);
+        if (hasDecorators && options.babelPreset === "expo") filesWithDecorators.add(id);
         return edits.length > 0 ? { code, map: null } : null;
+      }
+    }
+  };
+  const classesPlugin = {
+    name: "vite-native:transform-classes",
+    transform: {
+      filter: { id: { include: /\.[cm]?[jt]sx?(?:\?|$)/, exclude: [/^\0/] }, code: { include: CLASS_BODY_RE } },
+      async handler(rawCode, rawId) {
+        const id = rawId.split("?")[0] ?? rawId;
+        if (!filesWithClasses.has(id)) return null;
+        const isTs = TYPESCRIPT_FILE_RE.test(id) && !isAlreadyStripped(id, rawCode);
+        if (!filesWithDecorators.has(id)) {
+          if (!isTs) return null;
+          const { code, map } = stripTypeScriptFast(id, rawCode, options.root);
+          markStripped(id, code);
+          return toTransformResult(code, map ?? null, "jsx");
+        }
+        const isTSX = id.endsWith("x");
+        const result = await transformWithBabel(options, rawCode, {
+          filename: id,
+          babelrc: false,
+          configFile: false,
+          sourceMaps: true,
+          parserOpts: { plugins: [...isTs ? ["typescript"] : [], ...isTs && !isTSX ? [] : ["jsx"]] },
+          plugins: [
+            ...isTs ? [[resolveBabelPlugin("@babel/plugin-transform-typescript"), { isTSX }]] : [],
+            [resolveBabelPlugin("@babel/plugin-proposal-decorators"), { legacy: true }],
+            ...["class-properties", "private-methods", "private-property-in-object"].map((name) => [
+              resolveBabelPlugin(`@babel/plugin-transform-${name}`),
+              { loose: true }
+            ])
+          ]
+        });
+        if (result?.code == null) throw new Error(`vite-native: compiling the decorators of ${id} returned nothing`);
+        markStripped(id, result.code);
+        return toTransformResult(result.code, result.map ?? null, "jsx");
       }
     }
   };
@@ -4441,17 +4619,24 @@ function createNativeTransformPlugins(options) {
       }
     }
   };
-  const quickCryptoCompatPlugin = {
-    name: "vite-native:quick-crypto-esm-fix",
-    enforce: "pre",
+  const asyncRestPlugin = {
+    name: "vite-native:transform-async-rest",
     transform: {
       filter: {
-        id: { include: /react-native-quick-crypto[\\/]src[\\/]index\.ts$/ },
-        code: { include: /module\.exports/ }
+        id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/] },
+        code: { include: /\.\.\.\s*[[{]/ }
       },
-      handler(rawCode) {
-        const cleaned = rawCode.replace(/\/\/ Additional exports for CommonJS compatibility[\s\S]*$/m, "");
-        return cleaned === rawCode ? null : toTransformResult(cleaned, null);
+      handler(rawCode, rawId) {
+        if (!rawCode.includes("async")) return null;
+        const id = rawId.split("?")[0] ?? rawId;
+        const edits = cachedAnalysis(
+          options,
+          "async-rest",
+          rawCode,
+          id,
+          () => findAsyncRestPatterns(rawCode, id, options.root)
+        );
+        return edits.length === 0 ? null : { code: applyReplacements(rawCode, edits), map: null };
       }
     }
   };
@@ -4473,11 +4658,13 @@ function createNativeTransformPlugins(options) {
   const plugins = [
     ...codegenPlugin ? [codegenPlugin] : [],
     flowPlugin,
-    quickCryptoCompatPlugin,
+    exportDefaultFromPlugin,
     classFieldsPlugin,
     ...adapterPlugins,
+    classesPlugin,
     ...rnImportsPlugin ? [rnImportsPlugin] : [],
     hermesCompatPlugin,
+    asyncRestPlugin,
     cssPlugin
   ];
   return { plugins, stats };
@@ -4641,7 +4828,7 @@ async function buildNativeBundle(input) {
   const mergedAlias = { ...userConfig.alias, ...input.alias ?? {} };
   const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
   const viteConfig = input.viteConfig ?? (userConfig.plugins?.length ? await resolveUserPlugins(rootDir, userConfig.plugins, options.dev) : void 0);
-  const userPlugins = viteConfig ? await createUserBuildPlugins(viteConfig, options.platform, options.dev) : { pre: [], normal: [] };
+  const userPlugins = viteConfig ? await createUserBuildPlugins(viteConfig, options.platform) : { pre: [], normal: [] };
   const resolvesImports = (plugin) => Boolean(plugin.resolveId);
   const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options, mergedAlias, {
     before: [...input.plugins ?? [], ...userPlugins.pre].some(resolvesImports),
@@ -4664,7 +4851,7 @@ async function buildNativeBundle(input) {
       target: "es2022",
       define,
       // Set explicitly, so that `tsconfig.json` does not decide: Metro and `vite-native dev` do not read them from it.
-      jsx: { runtime: "automatic", development: options.dev, importSource: "react" },
+      jsx: { runtime: "automatic", development: false, importSource: "react" },
       typescript: { onlyRemoveTypeImports: false }
     },
     resolve: {
@@ -4680,6 +4867,7 @@ async function buildNativeBundle(input) {
       resolvePlugin,
       ...transformPlugins,
       ...userPlugins.normal,
+      createMixedModulesPlugin(options),
       {
         name: "vite-native:metro-interop",
         async renderChunk(code, { modules: modules2 }) {

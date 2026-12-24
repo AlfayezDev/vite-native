@@ -1,5 +1,7 @@
 import type { Plugin } from "vite";
 import type { InlinePlatform, NativePlatform, ResolvedNativeOptions } from "../core/adapter.js";
+/** Everything that makes the Worklets plugin change a file. */
+export declare const WORKLET_PREFILTER_RE: RegExp;
 /**
  * Replaces `Platform.OS` and `Platform.select({ ios, android, native, default })` as Metro does: wherever the name is
  * `Platform`, even if it is not React Native's. So code for the other platform is neither run nor bundled. Unlike

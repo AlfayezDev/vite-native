@@ -7,6 +7,8 @@ import * as dataNamespace from "./data.json";
 import byDefault, * as exported from "./exported";
 import { again } from "./exported-other";
 import { apple } from "./exported-star";
+import Box from "./flow-component";
+import mixed, * as mixedNamespace from "./mixed";
 import { order } from "./order";
 import named, { Child } from "./plain";
 import { type Id as InlineId } from "./types-only";
@@ -55,6 +57,14 @@ record("JSX in a file without imports", () => {
   };
   return [element.type, element.props, functionSelf];
 });
+
+record("module.exports in an ES module", () => {
+  const required = require("./mixed");
+  return [mixed, mixedNamespace, required, required === (mixed as unknown), Object.keys(required)];
+});
+
+record("export a from", () => ({ ...require("./exported-from") }));
+for (const [name, value] of Object.entries(require("./expo-only").values as object)) record(name, () => value);
 
 record("fields without a value", () => {
   const child = new Child("kept");
@@ -133,6 +143,7 @@ record("imports from JSON", () => {
   const required = require("./data.json");
   return [data, dataApple, Object.keys(dataNamespace).sort(), required === data, required.__esModule];
 });
+record("component syntax", () => [typeof Box, typeof Box === "function" && Box({ ref() {}, id: "id", other: "other" })]);
 record("exports that change", () => {
   const before = exported.changing;
   exported.change();
@@ -176,6 +187,8 @@ export const done = (async () => {
   };
   await Promise.all([step("a"), step("b"), Promise.resolve().then(() => log.push("then"))]);
   results["order of async steps"] = log;
+  const withRest = async (a: number, b = 2, ...{ length, 0: first }: number[]) => [a, b, length, first];
+  results["async functions with a rest pattern"] = [await withRest(1, undefined, 3, 4), withRest.length];
   async function* values() {
     yield 1;
     await null;

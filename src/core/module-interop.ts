@@ -1,3 +1,6 @@
+import { isAbsolute } from "node:path";
+import { transform as esbuildTransform } from "esbuild";
+import type { Plugin } from "vite";
 import type { ResolvedNativeOptions } from "./adapter.ts";
 import { loadOxc } from "./oxc.ts";
 
@@ -188,4 +191,44 @@ export async function applyMetroExportsToBundle(
     done = match.index + text.length;
   }
   return result + patched.slice(done);
+}
+
+/** Lets a file with `export` also assign `module.exports`, which replaces its exports in Metro. Rolldown ignores it. */
+export function createMixedModulesPlugin(options: ResolvedNativeOptions): Plugin {
+  const runtime = METRO_EXPORTS_RUNTIME.replace("globalThis.__vn_interop", "var __vn_interop").replace(
+    /\s*\n\s*/g,
+    " ",
+  );
+  return {
+    name: "vite-native:mixed-modules",
+    transform: {
+      filter: { id: /\.[cm]?[jt]sx?$/, code: /\bmodule\.exports\b/ },
+      async handler(rawCode, rawId) {
+        const id = rawId.split("?")[0]!;
+        const { exports, imports, isStrict } = readModuleSyntax(rawCode, id, options);
+        if (exports.names.length + exports.stars.length === 0) return null;
+        const { code, map } = await esbuildTransform(rawCode, {
+          loader: /\.[cm]?ts$/.test(id) ? "ts" : "tsx",
+          format: "cjs",
+          target: "es2022",
+          jsx: "automatic",
+          sourcemap: "external",
+          sourcefile: id,
+          define: { this: isStrict ? "undefined" : "globalThis" },
+        });
+        const isOwn = /^module\.exports = __toCommonJS\(|^__reExport\(/;
+        if (!code.split("\n").some((line) => line.includes("module.exports") && !isOwn.test(line))) return null;
+
+        let result = applyMetroExports(code, exports).replaceAll("globalThis.__vn_interop", "__vn_interop");
+        // Packages can have another file for `require` than for `import`.
+        for (const source of imports) {
+          const file = await this.resolve(source, id);
+          if (file && isAbsolute(file.id)) {
+            result = result.replaceAll(`require(${JSON.stringify(source)})`, `require(${JSON.stringify(file.id)})`);
+          }
+        }
+        return { code: `${isStrict ? '"use strict"; ' : ""}${runtime}${result}`, map, moduleType: "js" };
+      },
+    },
+  };
 }

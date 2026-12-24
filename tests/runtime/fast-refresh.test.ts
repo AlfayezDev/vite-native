@@ -25,7 +25,7 @@ type RefreshRuntime = {
 };
 
 function compileUserModuleToCjs(filename: string, tsxSource: string): string {
-  const oxc = transformReactFastRefreshOxc(filename, tsxSource, { dev: true, refresh: true });
+  const oxc = transformReactFastRefreshOxc(filename, tsxSource, { refresh: true });
   expect(oxc).not.toBeNull();
   return esbuildTransformSync(oxc!.code, {
     loader: "js",
@@ -83,7 +83,7 @@ function createFastRefreshSandbox(entryId: string) {
     define(id, factory, deps);
   };
 
-  evalDefine("react/jsx-dev-runtime", `exports.jsxDEV = (type, props) => ({ type, props });`, {});
+  evalDefine("react/jsx-runtime", `exports.jsx = exports.jsxs = (type, props) => ({ type, props });`, {});
 
   return {
     sandbox,
@@ -121,10 +121,10 @@ describe("Runtime: React Fast Refresh boundary engine (real react-refresh/runtim
     );
     const entryCode = `const App = require("./App"); exports.App = App;`;
 
-    env.evalDefine(counterId, counterV1, { "react/jsx-dev-runtime": "react/jsx-dev-runtime" });
+    env.evalDefine(counterId, counterV1, { "react/jsx-runtime": "react/jsx-runtime" });
     env.evalDefine(appId, appCode, {
       "./Counter": counterId,
-      "react/jsx-dev-runtime": "react/jsx-dev-runtime",
+      "react/jsx-runtime": "react/jsx-runtime",
     });
     env.evalDefine(entryId, entryCode, { "./App": appId });
 
@@ -135,7 +135,7 @@ describe("Runtime: React Fast Refresh boundary engine (real react-refresh/runtim
 
     const counterV2 = compileUserModuleToCjs(counterId, `export function Counter() { return <div data-v="v2" />; }`);
     const accepted = env.apply(
-      [{ id: counterId, code: counterV2, deps: { "react/jsx-dev-runtime": "react/jsx-dev-runtime" } }],
+      [{ id: counterId, code: counterV2, deps: { "react/jsx-runtime": "react/jsx-runtime" } }],
       [counterId],
       { [counterId]: [appId], [appId]: [entryId] },
     );
@@ -163,7 +163,7 @@ describe("Runtime: React Fast Refresh boundary engine (real react-refresh/runtim
     );
     env.evalDefine(appId, appCode, {
       "./label": utilId,
-      "react/jsx-dev-runtime": "react/jsx-dev-runtime",
+      "react/jsx-runtime": "react/jsx-runtime",
     });
     env.evalDefine(entryId, `exports.Greeting = require("./App").Greeting;`, { "./App": appId });
 
@@ -185,7 +185,7 @@ describe("Runtime: React Fast Refresh boundary engine (real react-refresh/runtim
     const env = createFastRefreshSandbox(entryId);
 
     const appV1 = compileUserModuleToCjs(appId, `export function Screen() { return <div />; }`);
-    env.evalDefine(appId, appV1, { "react/jsx-dev-runtime": "react/jsx-dev-runtime" });
+    env.evalDefine(appId, appV1, { "react/jsx-runtime": "react/jsx-runtime" });
     env.evalDefine(entryId, `require("./App"); exports.booted = true;`, { "./App": appId });
     env.load(entryId);
 
@@ -194,7 +194,7 @@ describe("Runtime: React Fast Refresh boundary engine (real react-refresh/runtim
       `export const NOT_A_COMPONENT = 42; export function Screen() { return <div />; }`,
     );
     const accepted = env.apply(
-      [{ id: appId, code: appV2, deps: { "react/jsx-dev-runtime": "react/jsx-dev-runtime" } }],
+      [{ id: appId, code: appV2, deps: { "react/jsx-runtime": "react/jsx-runtime" } }],
       [appId],
       { [appId]: [entryId] },
     );

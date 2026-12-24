@@ -282,3 +282,19 @@ export function readExpoAppConfigSafe(root: string): Record<string, unknown> | u
     return undefined;
   }
 }
+
+const SERVER_EXPORTS = new Set(["loader", "generateMetadata"]);
+
+/** Takes `loader` and `generateMetadata`, which only a server runs, out of a route. */
+export function removeServerExports(code: string, id: string, projectRoot: string): string | null {
+  const parsed = parseAstSync(code, id, { sourceType: "module", projectRoot });
+  if (!parsed) return null;
+  const edits = (parsed.program.body as AstNode[]).flatMap((node) => {
+    const declaration = node.type === "ExportNamedDeclaration" ? (node.declaration as AstNode | null) : null;
+    if (!declaration) return [];
+    const declared = (declaration.declarations as AstNode[] | undefined) ?? [declaration];
+    const isServerOnly = declared.every(({ id }) => SERVER_EXPORTS.has((id as { name?: string } | null)?.name ?? ""));
+    return isServerOnly ? [{ start: node.start as number, end: node.end as number, text: "" }] : [];
+  });
+  return edits.length > 0 ? applyReplacements(code, edits) : null;
+}
