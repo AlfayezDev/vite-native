@@ -1315,6 +1315,7 @@ function createAndroidKeepXml(assets) {
     const prefix = DRAWABLE_EXTENSIONS.has(`.${asset.type}`) ? "drawable" : "raw";
     entries.push(`@${prefix}/${androidResourceIdentifier(asset)}`);
   }
+  entries.sort();
   return `<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="${entries.join(",")}" />`;
 }
 function isIosCatalogAsset(asset) {
