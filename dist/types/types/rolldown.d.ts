@@ -25,13 +25,15 @@ export declare function toLoadResult(code: string, moduleType?: NativeModuleType
 export type RolldownOutputChunk = {
     readonly type: "chunk";
     readonly code: string;
-    readonly map?: SourceMapInput | null;
+    readonly sourcemapFileName?: string | null;
     readonly modules: Readonly<Record<string, {
         readonly renderedLength: number;
     }>>;
 };
 export type RolldownOutputAsset = {
     readonly type: "asset";
+    readonly fileName: string;
+    readonly source: string | Uint8Array;
 };
 export type RolldownOutputItem = RolldownOutputChunk | RolldownOutputAsset;
 export type RolldownBundle = {

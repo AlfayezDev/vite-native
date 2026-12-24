@@ -9,6 +9,7 @@ import type { Plugin, ResolvedConfig } from "vite";
 import type { NativeBundleManifest } from "../types/protocol.ts";
 import type { RolldownFn, RolldownOutputChunk } from "../types/rolldown.ts";
 import type { NativePlatform, ViteNativeOptions } from "./adapter.ts";
+import { saveAnalysisCache } from "./analysis-cache.ts";
 import { type DiscoveredAsset, writeReleaseAssets } from "./assets.ts";
 import { setDefaultNodeEnv } from "./babel.ts";
 import {
@@ -118,9 +119,7 @@ function deterministicDebugId(code: string): string {
 }
 
 function attachDebugIdToMapJson(mapJson: string, debugId: string): string {
-  const parsed = JSON.parse(mapJson) as Record<string, unknown>;
-  parsed.debugId = debugId;
-  return JSON.stringify(parsed);
+  return `${mapJson.slice(0, mapJson.lastIndexOf("}"))},"debugId":${JSON.stringify(debugId)}}`;
 }
 
 export function compileToHermesBytecode(params: {
@@ -249,7 +248,6 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   mkdirSync(dirname(sourcemapPath), { recursive: true });
 
   const mergedAlias = { ...userConfig.alias, ...(input.alias ?? {}) };
-  const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options, mergedAlias);
   const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
 
   const viteConfig =
@@ -258,6 +256,11 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   const userPlugins = viteConfig
     ? await createUserBuildPlugins(viteConfig, options.platform, options.dev)
     : { pre: [], normal: [] };
+  const resolvesImports = (plugin: Plugin) => Boolean(plugin.resolveId);
+  const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options, mergedAlias, {
+    before: [...(input.plugins ?? []), ...userPlugins.pre].some(resolvesImports),
+    after: userPlugins.normal.some(resolvesImports),
+  });
 
   const define = buildNativeDefines(options, userConfig.define);
   const minify = input.minify ?? !options.dev;
@@ -348,6 +351,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
     intro,
   });
   await bundle.close();
+  saveAnalysisCache(options);
   const bundleMs = performance.now() - tBundle0;
 
   const chunk = output.find((item): item is RolldownOutputChunk => item.type === "chunk");
@@ -366,7 +370,9 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   }
 
   const jsBytes = Buffer.byteLength(finalJsCode, "utf8");
-  const rawJsMapJson = chunk.map ? JSON.stringify(chunk.map) : undefined;
+  // `chunk.map` holds the same map, but parses all of it.
+  const mapFile = output.find((item) => item.type === "asset" && item.fileName === chunk.sourcemapFileName);
+  const rawJsMapJson = mapFile?.type === "asset" ? String(mapFile.source) : undefined;
   const jsMapJson = rawJsMapJson && debugId ? attachDebugIdToMapJson(rawJsMapJson, debugId) : rawJsMapJson;
   const modules = Object.entries(chunk.modules ?? {})
     .map(([id, mod]) => ({

@@ -2,6 +2,7 @@ import { join } from "node:path";
 import type { SourceMapInput } from "@jridgewell/remapping";
 import type { Plugin } from "vite";
 import type { NativePlatform, ResolvedNativeOptions, WorkletsOption } from "../core/adapter.ts";
+import { cachedAnalysis } from "../core/analysis-cache.ts";
 import {
   babelEnvName,
   composeMaps,
@@ -192,12 +193,25 @@ export function foldPlatformSelect(
   platform: NativePlatform,
   projectRoot?: string,
 ): string | null {
-  if (!code.includes("react-native") || (!code.includes(".select") && !code.includes(".OS"))) return null;
+  const edits = findPlatformConstants(code, id, platform, projectRoot);
+  return edits.length === 0 ? null : applyReplacements(code, edits);
+}
+
+const mayUsePlatform = (code: string): boolean =>
+  code.includes("react-native") && (code.includes(".select") || code.includes(".OS"));
+
+function findPlatformConstants(
+  code: string,
+  id: string,
+  platform: NativePlatform,
+  projectRoot?: string,
+): Replacement[] {
+  if (!mayUsePlatform(code)) return [];
   const parsed = parseAstSync(code, id, { sourceType: "unambiguous", allowReturnOutsideFunction: true, projectRoot });
-  if (!parsed) return null;
+  if (!parsed) return [];
 
   const platformNames = collectRnPlatformBindings(parsed.program);
-  if (platformNames.size === 0) return null;
+  if (platformNames.size === 0) return [];
 
   const replacements: Replacement[] = [];
 
@@ -330,8 +344,7 @@ export function foldPlatformSelect(
 
   visit(parsed.program, new Set<string>());
 
-  if (replacements.length === 0) return null;
-  return applyReplacements(code, replacements);
+  return replacements;
 }
 
 /** Creates selective Babel plugins for Worklets/Reanimated, React Compiler, user Babel plugins, and prod `Platform.select`. */
@@ -346,101 +359,117 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
   const userBabel = options.babel?.plugins && options.babel.plugins.length > 0 ? options.babel : undefined;
 
   if (reactCompiler || worklets || userBabel) {
-    plugins.push({
-      name: "vite-native:react-babel-compat",
-      transform: {
-        filter: {
-          id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/] },
-        },
-        handler(rawCode, rawId) {
-          const id = rawId.split("?")[0] ?? rawId;
-          const norm = id.replaceAll("\\", "/");
-          const isNodeMod = norm.includes("/node_modules/");
+    const handler = (rawCode: string, rawId: string) => {
+      const id = rawId.split("?")[0] ?? rawId;
+      const norm = id.replaceAll("\\", "/");
+      const isNodeMod = norm.includes("/node_modules/");
 
-          const activePlugins: unknown[] = [];
+      const activePlugins: unknown[] = [];
 
-          if (reactCompiler && !isNodeMod) {
-            activePlugins.push([reactCompiler.pluginPath, reactCompiler.pluginOptions]);
-          }
+      if (reactCompiler && !isNodeMod) {
+        activePlugins.push([reactCompiler.pluginPath, reactCompiler.pluginOptions]);
+      }
 
-          if (userBabel) {
-            const excluded = userBabel.exclude?.some((re) => re.test(norm)) ?? false;
-            const included =
-              !excluded &&
-              (userBabel.include && userBabel.include.length > 0
-                ? userBabel.include.some((re) => re.test(norm) || re.test(rawCode))
-                : !isNodeMod);
-            if (included && userBabel.plugins) {
-              for (const spec of userBabel.plugins) {
-                if (typeof spec === "string") {
-                  activePlugins.push(tryResolve(spec) ?? spec);
-                } else {
-                  activePlugins.push([tryResolve(spec[0]) ?? spec[0], spec[1]]);
-                }
-              }
+      if (userBabel) {
+        const excluded = userBabel.exclude?.some((re) => re.test(norm)) ?? false;
+        const included =
+          !excluded &&
+          (userBabel.include && userBabel.include.length > 0
+            ? userBabel.include.some((re) => re.test(norm) || re.test(rawCode))
+            : !isNodeMod);
+        if (included && userBabel.plugins) {
+          for (const spec of userBabel.plugins) {
+            if (typeof spec === "string") {
+              activePlugins.push(tryResolve(spec) ?? spec);
+            } else {
+              activePlugins.push([tryResolve(spec[0]) ?? spec[0], spec[1]]);
             }
           }
+        }
+      }
 
-          if (worklets) {
-            const matchWorklet =
-              (worklets.all && !isNodeMod) ||
-              WORKLET_PREFILTER_RE.test(rawCode) ||
-              worklets.include.some((re) => re.test(norm) || re.test(rawCode));
-            if (matchWorklet) {
-              activePlugins.push(worklets.pluginPath);
-            }
-          }
+      if (worklets) {
+        const matchWorklet =
+          (worklets.all && !isNodeMod) ||
+          WORKLET_PREFILTER_RE.test(rawCode) ||
+          worklets.include.some((re) => re.test(norm) || re.test(rawCode));
+        if (matchWorklet) {
+          activePlugins.push(worklets.pluginPath);
+        }
+      }
 
-          if (activePlugins.length === 0) return null;
+      if (activePlugins.length === 0) return null;
 
-          const key = sha256Short(
-            "babel-compat-v3",
-            options.dev ? "dev" : "prod",
-            envName,
-            process.env.NODE_ENV ?? "",
-            options.platform,
-            // Options may hold functions, such as React Compiler's `sources`.
-            JSON.stringify(activePlugins, (_, v) => (typeof v === "function" || v instanceof RegExp ? String(v) : v)),
-            id,
-            rawCode,
-          );
-          const isTs = /\.m?ts$/.test(id) || /\.cts$/.test(id);
-          const isTsx = id.endsWith(".tsx");
-          const outModuleType = isTsx ? ("jsx" as const) : isTs ? ("js" as const) : undefined;
-          const cached = readDiskCache(babelCacheDir, key, options.resetCache);
-          if (cached) return toTransformResult(cached.code, cached.map, outModuleType);
+      const key = sha256Short(
+        "babel-compat-v3",
+        options.dev ? "dev" : "prod",
+        envName,
+        process.env.NODE_ENV ?? "",
+        options.platform,
+        // Options may hold functions, such as React Compiler's `sources`.
+        JSON.stringify(activePlugins, (_, v) => (typeof v === "function" || v instanceof RegExp ? String(v) : v)),
+        id,
+        rawCode,
+      );
+      const isTs = /\.m?ts$/.test(id) || /\.cts$/.test(id);
+      const isTsx = id.endsWith(".tsx");
+      const outModuleType = isTsx ? ("jsx" as const) : isTs ? ("js" as const) : undefined;
+      const cached = readDiskCache(babelCacheDir, key, options.resetCache);
+      if (cached) return toTransformResult(cached.code, cached.map, outModuleType);
 
-          // Strip TypeScript first via Rust Oxc so worklets/Babel never leaves dangling TS function overloads
-          // (`export function f(): T;` + `export const f = ...`) or trips on `.ts` angle-bracket casts (`<Type>{}`).
-          const maps: (SourceMapInput | null | undefined)[] = [];
-          let inputCode = rawCode;
-          if (isTs || isTsx) {
-            const stripped = stripTypeScriptFast(id, rawCode, options.root);
-            inputCode = stripped.code;
-            if (stripped.map) maps.push(stripped.map);
-          }
+      // Strip TypeScript first via Rust Oxc so worklets/Babel never leaves dangling TS function overloads
+      // (`export function f(): T;` + `export const f = ...`) or trips on `.ts` angle-bracket casts (`<Type>{}`).
+      const maps: (SourceMapInput | null | undefined)[] = [];
+      let inputCode = rawCode;
+      if (isTs || isTsx) {
+        const stripped = stripTypeScriptFast(id, rawCode, options.root);
+        inputCode = stripped.code;
+        if (stripped.map) maps.push(stripped.map);
+      }
 
-          const parserPlugins: string[] = isTs ? [] : ["jsx"];
-          const res = runBabelTransform(options.root, inputCode, {
-            filename: id,
-            envName,
-            babelrc: false,
-            configFile: false,
-            // Release builds edit the result without a source map, which needs statements on their own lines.
-            compact: options.dev,
-            sourceMaps: true,
-            parserOpts: { plugins: parserPlugins },
-            plugins: activePlugins,
-          });
-          if (res?.code == null) return null;
-          if (res.map) maps.push(res.map as SourceMapInput);
-          const composed = composeMaps(maps);
-          const entry = { code: res.code, map: composed };
-          writeDiskCache(babelCacheDir, key, entry);
-          return toTransformResult(entry.code, entry.map, outModuleType);
-        },
+      const parserPlugins: string[] = isTs ? [] : ["jsx"];
+      const res = runBabelTransform(options.root, inputCode, {
+        filename: id,
+        envName,
+        babelrc: false,
+        configFile: false,
+        // Release builds edit the result without a source map, which needs statements on their own lines.
+        compact: options.dev,
+        sourceMaps: true,
+        parserOpts: { plugins: parserPlugins },
+        plugins: activePlugins,
+      });
+      if (res?.code == null) return null;
+      if (res.map) maps.push(res.map as SourceMapInput);
+      const composed = composeMaps(maps);
+      const entry = { code: res.code, map: composed };
+      writeDiskCache(babelCacheDir, key, entry);
+      return toTransformResult(entry.code, entry.map, outModuleType);
+    };
+    const id = { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/] };
+    const inPackage = /[\\/]node_modules[\\/]/;
+    // Packages only take part when they contain worklets, unless the app selects files itself.
+    const selectsFiles = Boolean(userBabel?.include?.length || worklets?.include.length);
+    plugins.push(
+      {
+        name: "vite-native:react-babel-compat",
+        transform: { filter: { id: selectsFiles ? id : { ...id, exclude: [...id.exclude, inPackage] } }, handler },
       },
-    });
+      ...(worklets && !selectsFiles
+        ? [
+            {
+              name: "vite-native:react-babel-compat-packages",
+              transform: {
+                filter: {
+                  id: { include: /[\\/]node_modules[\\/].*\.[cm]?[jt]sx?$/, exclude: id.exclude },
+                  code: { include: WORKLET_PREFILTER_RE },
+                },
+                handler,
+              },
+            },
+          ]
+        : []),
+    );
   }
 
   if (!options.dev) {
@@ -452,8 +481,12 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
           code: { include: /\.(?:select|OS)\b/ },
         },
         handler(rawCode, rawId) {
-          const folded = foldPlatformSelect(rawCode, rawId.split("?")[0] ?? rawId, options.platform, options.root);
-          return folded === null ? null : { code: folded, map: null };
+          if (!mayUsePlatform(rawCode)) return null;
+          const id = rawId.split("?")[0] ?? rawId;
+          const edits = cachedAnalysis(options, `platform-${options.platform}`, rawCode, id, () =>
+            findPlatformConstants(rawCode, id, options.platform, options.root),
+          );
+          return edits.length === 0 ? null : { code: applyReplacements(rawCode, edits), map: null };
         },
       },
     });

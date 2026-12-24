@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { deserialize, serialize } from "node:v8";
 import vm from "node:vm";
 import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
 import { runBundleCli } from "../../src/cli/bundle.ts";
@@ -438,4 +439,175 @@ export default function App() {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  test("leaves React Native's development client out of release builds", async () => {
+    const dir = createReleaseFixture();
+    try {
+      writeFileSync(
+        join(dir, "App.tsx"),
+        `export default () => [require("react-native/Libraries/Utilities/HMRClient"), require("./node_modules/react-native/Libraries/Utilities/HMRClient")];\n`,
+      );
+      const res = await buildNativeBundle({ root: dir, platform: "android", dev: false, bytecode: false });
+      const { sources } = JSON.parse(readFileSync(res.sourcemapPath, "utf8")) as { sources: string[] };
+      const included = (name: string) => sources.some((source) => source.endsWith(name));
+      expect(included("Utilities/HMRClientProdShim.js")).toBe(true);
+      expect(included("Utilities/HMRClient.js")).toBe(false);
+      expect(included("pretty-format/build/index.js")).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test("a repeat build reuses what it learned about unchanged files, and only those", async () => {
+    const dir = createReleaseFixture();
+    try {
+      const app = join(dir, "App.tsx");
+      const write = (value: string) =>
+        writeFileSync(
+          app,
+          `import { Platform } from "react-native";\nexport default () => Platform.select({ android: "${value}", ios: "IOS" });\n`,
+        );
+      const build = async (resetCache = false) => {
+        const res = await buildNativeBundle({
+          root: dir,
+          platform: "android",
+          dev: false,
+          bytecode: false,
+          resetCache,
+        });
+        return readFileSync(res.bundlePath, "utf8");
+      };
+      write("FIRST");
+      const first = await build();
+      expect(first).toContain("FIRST");
+      expect(first).not.toContain('"IOS"');
+      expect(await build()).toBe(first);
+
+      const cacheFile = join(dir, ".vite-native/cache/analysis-android.v8");
+      const mark = () => {
+        const saved = deserialize(readFileSync(cacheFile)) as { results: Map<string, unknown> };
+        for (const [key, edits] of saved.results) {
+          if (!key.startsWith("platform-") || !Array.isArray(edits)) continue;
+          for (const edit of edits as { text: string }[]) if (edit.text.includes("FIRST")) edit.text = '"FROM_CACHE"';
+        }
+        writeFileSync(cacheFile, serialize(saved));
+      };
+      mark();
+      expect(await build()).toContain("FROM_CACHE");
+      expect(await build(true)).toBe(first);
+
+      mark();
+      write("SECOND");
+      const second = await build();
+      expect(second).toContain("SECOND");
+      expect(second).not.toContain("FROM_CACHE");
+
+      writeFileSync(cacheFile, "damaged");
+      expect(await build()).toBe(second);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  test("files asking for the same import get their own answer when their location changes it", async () => {
+    const dir = createReleaseFixture();
+    try {
+      const write = (file: string, code: string) => {
+        mkdirSync(dirname(join(dir, file)), { recursive: true });
+        writeFileSync(join(dir, file), code);
+      };
+      const pkg = (at: string, name: string, extra: object = {}) =>
+        write(`${at}/package.json`, JSON.stringify({ name, main: "index.js", ...extra }));
+      // Answers are only reused by files that ask later, so `late` files sit two imports further down.
+      const late = (file: string, code: string) => {
+        const name = file.replace("/", "-");
+        write(`late-${name}.ts`, `export { default } from "./later-${name}";`);
+        write(`later-${name}.ts`, `export { default } from "./${file}";`);
+        write(`${file}.ts`, code);
+      };
+      const reexport = (from: string) => `export { default } from "${from}";`;
+      // Two versions of a package.
+      pkg("node_modules/dep", "dep");
+      write("node_modules/dep/index.js", `export default "DEP_TOP";`);
+      pkg("node_modules/user", "user");
+      write("node_modules/user/index.js", reexport("./lib/deep/file"));
+      write("node_modules/user/lib/deep/file.js", reexport("dep"));
+      pkg("node_modules/user/node_modules/dep", "dep");
+      write("node_modules/user/node_modules/dep/index.js", `export default "DEP_NESTED";`);
+      // The same relative name in two folders, and a file next to a folder.
+      write("a/value.ts", `export default "VALUE_A";`);
+      write("a/use.ts", reexport("./value"));
+      write("b/value.ts", `export default "VALUE_B";`);
+      late("b/use", reexport("./value"));
+      write("both.ts", `export default "BOTH_FILE";`);
+      write("both/index.ts", `export default "BOTH_FOLDER";`);
+      late("use-folder", reexport("./both/"));
+      // A variant importing the file it replaces, before and after another file asks for the same name.
+      for (const name of ["first", "last"]) {
+        write(`${name}.ts`, `export default "${name}_SHARED";`);
+        write(`${name}.android.ts`, `import shared from "./${name}.ts";\nexport default "ANDROID+" + shared;`);
+      }
+      late("use-first", reexport("./first.ts"));
+      write("use-last.ts", reexport("./last.ts"));
+      late("variant", reexport("./last"));
+      write(
+        "App.tsx",
+        `import dep from "dep";
+import user from "user";
+import a from "./a/use";
+import b from "./late-b-use";
+import file from "./both";
+import folder from "./late-use-folder";
+import first from "./first";
+import useFirst from "./late-use-first";
+import useLast from "./use-last";
+import last from "./late-variant";
+export default { dep, user, a, b, file, folder, first, useFirst, useLast, last };
+`,
+      );
+      const run = async () => {
+        const res = await buildNativeBundle({
+          root: dir,
+          platform: "android",
+          dev: false,
+          bytecode: false,
+          alias: { renamed: "plugin-value" },
+          adapter: { name: "plain", virtualEntry: () => `import App from "./App"; globalThis.__APP = App;\n` },
+        });
+        const context: Record<string, unknown> = { console };
+        context.globalThis = context;
+        vm.runInNewContext(readFileSync(res.bundlePath, "utf8"), context);
+        return JSON.parse(JSON.stringify(context.__APP));
+      };
+      const expected = {
+        dep: "DEP_TOP",
+        user: "DEP_NESTED",
+        a: "VALUE_A",
+        b: "VALUE_B",
+        file: "BOTH_FILE",
+        folder: "BOTH_FOLDER",
+        first: "ANDROID+first_SHARED",
+        useFirst: "ANDROID+first_SHARED",
+        useLast: "ANDROID+last_SHARED",
+        last: "ANDROID+last_SHARED",
+      };
+      expect(await run()).toEqual(expected);
+
+      // A plugin may answer by importer, wherever it runs.
+      for (const enforce of ["pre", "post"]) {
+        write(
+          "vite.config.mjs",
+          `export default { plugins: [{ name: "by-importer", enforce: "${enforce}", resolveId(source, importer) {
+  if (source === "plugin-value") return "\\0" + importer.split("/").at(-2);
+}, load(id) { if (/^\\0[ab]$/.test(id)) return "export default 'PLUGIN_" + id.slice(1) + "'"; } }] };\n`,
+        );
+        for (const name of ["plugin-value", "renamed"]) {
+          for (const folder of ["a", "b"]) write(`${folder}/use.ts`, reexport(name));
+          expect(await run()).toEqual({ ...expected, a: "PLUGIN_a", b: "PLUGIN_b" });
+        }
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 });

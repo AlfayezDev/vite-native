@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
+import { hashContent } from "./dev-cache.ts";
 import { type AstNode, isObjectPropertyNode, parseAstSync, readKeyName, readStringLiteral, walkAst } from "./oxc.ts";
 import { applyReplacements, type Replacement } from "./replacements.ts";
 
@@ -237,14 +238,24 @@ function rewriteMemberRequire(expr: AstNode, symbols: Readonly<Record<string, Rn
   return { start: expr.start, end: expr.end, text: cjsRequireExpr(target) };
 }
 
+/** Changes when an installed React Native offers other subpaths. */
+export function reactNativeSymbolsKey(projectRoot?: string): string {
+  return hashContent(JSON.stringify(getValidatedSymbolMap(projectRoot)));
+}
+
 export function rewriteReactNativeImports(code: string, id: string, projectRoot?: string): string | null {
-  if (!code.includes("react-native")) return null;
+  const edits = findReactNativeImports(code, id, projectRoot);
+  return edits.length === 0 ? null : applyReplacements(code, edits);
+}
+
+export function findReactNativeImports(code: string, id: string, projectRoot?: string): Replacement[] {
+  if (!code.includes("react-native")) return [];
   const parsed = parseAstSync(code, id, {
     sourceType: "unambiguous",
     allowReturnOutsideFunction: true,
     projectRoot,
   });
-  if (!parsed) return null;
+  if (!parsed) return [];
 
   const symbols = getValidatedSymbolMap(projectRoot);
   const replacements: Replacement[] = [];
@@ -263,6 +274,5 @@ export function rewriteReactNativeImports(code: string, id: string, projectRoot?
       if (rep) replacements.push(rep);
     }
   });
-  if (replacements.length === 0) return null;
-  return applyReplacements(code, replacements);
+  return replacements;
 }

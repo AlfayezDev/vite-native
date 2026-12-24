@@ -12,6 +12,7 @@ import {
   isAssetPath,
 } from "./assets.ts";
 import { packageRoot } from "./package-root.ts";
+import { SharedResolutions } from "./shared-resolutions.ts";
 
 export const VIRTUAL_ENTRY = "\0vite-native:entry";
 export const VIRTUAL_EMPTY = "\0vite-native:empty";
@@ -353,6 +354,8 @@ function applyPackageAlias(spec: string, alias: Readonly<Record<string, string>>
 export function createNativeResolvePlugin(
   options: ResolvedNativeOptions,
   alias: Readonly<Record<string, string>> = {},
+  /** Plugins from `vite.config` that also resolve imports, which may give each importer another answer. */
+  otherResolvers: { before: boolean; after: boolean } = { before: false, after: false },
 ): {
   plugin: Plugin;
   context: NativeResolverContext;
@@ -407,6 +410,14 @@ export function createNativeResolvePlugin(
   const isSingleton = (spec: string): boolean =>
     options.singletons.some((pkg) => spec === pkg || spec.startsWith(`${pkg}/`));
 
+  /** React Native's own client only works with Metro, and brings its error formatting into release builds. */
+  const replacedHmrClient = (file: string): string | undefined => {
+    if (!file.replaceAll("\\", "/").endsWith("react-native/Libraries/Utilities/HMRClient.js")) return undefined;
+    if (hmrClientPath || options.dev) return hmrClientPath;
+    const shim = join(dirname(file), "HMRClientProdShim.js");
+    return isFile(shim) ? shim : undefined;
+  };
+
   const context: NativeResolverContext = {
     assets,
     assetExtensions: assetExts,
@@ -417,270 +428,32 @@ export function createNativeResolvePlugin(
     },
   };
 
+  // A dev server runs long enough for files to appear and disappear.
+  const shared = options.dev || otherResolvers.after ? undefined : new SharedResolutions();
+
+  type ResolveIdHook = Extract<NonNullable<Plugin["resolveId"]>, (...args: never[]) => unknown>;
+  type ResolveArgs = [...Parameters<ResolveIdHook>, request: { isRenamed: boolean }];
+
   const plugin: Plugin = {
     name: "vite-native:resolve",
     enforce: "pre",
 
-    async resolveId(source, importer, resolveOpts) {
-      if (source.startsWith("\0vite-native:")) return source;
-      if (source === "virtual:vite-native/entry") return VIRTUAL_ENTRY;
-
-      // Adapter-specific resolution hook (e.g. `require.context` virtual IDs or custom framework modules).
-      const adapterHit = await options.adapter.resolveId?.(source, importer, options);
-      if (adapterHit) return adapterHit;
-
-      // Vite `?raw` query idiom (`import text from "./foo.txt?raw"`).
-      const qIdx = source.indexOf("?");
-      if (qIdx >= 0) {
-        const params = new URLSearchParams(source.slice(qIdx + 1));
-        if (params.has("raw")) {
-          const bareSource = source.slice(0, qIdx);
-          const candidate = isAbsolute(bareSource)
-            ? bareSource
-            : importer && !importer.startsWith("\0") && (bareSource.startsWith("./") || bareSource.startsWith("../"))
-              ? resolve(dirname(importer), bareSource)
-              : undefined;
-          if (candidate && isFile(candidate)) return `${VIRTUAL_RAW_PREFIX}${candidate}`;
-          const viaResolve = await this.resolve(bareSource, importer, { ...resolveOpts, skipSelf: true });
-          const clean = viaResolve?.id.split("?")[0];
-          if (clean && !clean.startsWith("\0") && isFile(clean)) return `${VIRTUAL_RAW_PREFIX}${clean}`;
-        }
-      }
-
-      let moduleName = source;
-      const aliasedPkg = applyPackageAlias(moduleName, alias);
-      if (aliasedPkg && (!importer || !importer.includes(`/node_modules/${aliasedPkg}/`))) {
-        moduleName = aliasedPkg;
-      }
-      const pkgAlias = lookupPackageAliasField(moduleName, importer, options.platform, pkgAliasCache);
-      if (pkgAlias?.kind === "empty") return VIRTUAL_EMPTY;
-      if (pkgAlias?.kind === "file") return pkgAlias.path;
-      if (pkgAlias?.kind === "specifier") moduleName = pkgAlias.specifier;
-
-      // Stubbed packages & relative stubbed files.
-      const stubbedPkg = options.stubbedPackages.find((name) => isInPackage(moduleName, name));
-      if (stubbedPkg !== undefined) return registerStub(stubbedPkg);
-      if (stubbedFiles.size > 0 && importer && (moduleName.startsWith("./") || moduleName.startsWith("../"))) {
-        const key = withoutExt(resolve(dirname(importer), moduleName));
-        const label = stubbedFiles.get(key);
-        if (label !== undefined) return registerStub(label);
-      }
-
-      // Under dev mode, replace Metro HMRClient with vite-native's device HMR client.
-      // Under production mode, stub Metro HMRClient to an empty module (matching Metro's `empty-module.js`).
-      if (
-        moduleName === "react-native/Libraries/Utilities/HMRClient" ||
-        moduleName === "react-native/Libraries/Utilities/HMRClient.js" ||
-        moduleName === "@expo/metro/metro-runtime/modules/HMRClient" ||
-        moduleName === "metro-runtime/src/modules/HMRClient"
-      ) {
-        if (hmrClientPath) return hmrClientPath;
-        if (
-          !options.dev &&
-          (moduleName === "@expo/metro/metro-runtime/modules/HMRClient" ||
-            moduleName === "metro-runtime/src/modules/HMRClient")
-        ) {
-          return VIRTUAL_EMPTY;
-        }
-      }
-
-      // `@react-native/js-polyfills/*` resolves from `react-native/package.json` so strict pnpm finds it.
-      if (moduleName.startsWith("@react-native/js-polyfills/")) {
-        if (requireFromRn) {
-          try {
-            return requireFromRn.resolve(moduleName);
-          } catch {
-            /* fall through */
-          }
-        }
-        return requireFromApp.resolve(moduleName);
-      }
-
-      // Direct React Native root & deep paths (`react-native`, `react-native/Libraries/*`, `react-native/src/*`, `react-native/asset-registry`).
-      if (reactNativeRoot) {
-        if (moduleName === "react-native" && !("react-native" in alias)) {
-          const hit = resolveWithPlatformExtensions(
-            join(reactNativeRoot, "index"),
-            options.platform,
-            undefined,
-            dirEntriesCache,
-            cachedRealOr,
-            extraExts,
-          );
-          if (hit) return hit;
-        }
-        if (moduleName === "react-native/asset-registry") {
-          const hit = resolveWithPlatformExtensions(
-            join(reactNativeRoot, "src/asset-registry"),
-            options.platform,
-            undefined,
-            dirEntriesCache,
-            cachedRealOr,
-            extraExts,
-          );
-          if (hit) return hit;
-        }
-        if (moduleName.startsWith("react-native/Libraries/") || moduleName.startsWith("react-native/src/")) {
-          const subpath = moduleName.slice("react-native/".length);
-          const hit = resolveWithPlatformExtensions(
-            join(reactNativeRoot, subpath),
-            options.platform,
-            undefined,
-            dirEntriesCache,
-            cachedRealOr,
-            extraExts,
-          );
-          if (hit) {
-            if (hmrClientPath && hit.replaceAll("\\", "/").endsWith("react-native/Libraries/Utilities/HMRClient.js")) {
-              return hmrClientPath;
-            }
-            return hit;
-          }
-        }
-      }
-
-      // Static assets (including `@2x`/`@3x`-only assets reached directly or via `resolve.alias`).
-      if (isAssetPath(moduleName, assetExts)) {
-        const candidatePath = isAbsolute(moduleName)
-          ? moduleName
-          : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../"))
-            ? resolve(dirname(importer), moduleName)
-            : applyFileAliasPrefix(moduleName, alias, options.root);
-        if (candidatePath) {
-          const discovered = discoverAsset(candidatePath, options.root, options.platform);
-          if (discovered) {
-            assets.set(discovered.canonicalPath, discovered);
-            return `${VIRTUAL_ASSET_PREFIX}${discovered.canonicalPath}`;
-          }
-        }
-      }
-
-      // Standard Vite / Rolldown resolution with singleton pinning for React / RN / Expo in monorepos.
-      const isBare =
-        !moduleName.startsWith(".") &&
-        !isAbsolute(moduleName) &&
-        !moduleName.startsWith("#") &&
-        !moduleName.startsWith("$");
-      let resolved: { id: string; external?: boolean | "absolute" | "relative" } | null = null;
-
-      if (isBare) {
-        const pinToApp =
-          !importer ||
-          importer.startsWith("\0") ||
-          isSingleton(moduleName) ||
-          (() => {
-            const normImp = cachedRealOr(importer).replaceAll("\\", "/");
-            const outsideApp =
-              !normImp.startsWith(`${normalizedAppRoot}/`) || normImp.startsWith(`${normalizedPkgRoot}/`);
-            const inNodeModules = normImp.includes("/node_modules/") && !normImp.startsWith(`${normalizedPkgRoot}/`);
-            return outsideApp && !inNodeModules;
-          })();
-        if (pinToApp) {
-          resolved = await this.resolve(moduleName, appPkgAnchor, { ...resolveOpts, skipSelf: true });
-        }
-      }
-      if (!resolved) {
-        resolved = await this.resolve(moduleName, importer, { ...resolveOpts, skipSelf: true });
-      }
-      if (!resolved) {
-        const aliasedPath = applyFileAliasPrefix(moduleName, alias, options.root);
-        if (aliasedPath) {
-          const platHit = resolveWithPlatformExtensions(
-            aliasedPath,
-            options.platform,
-            importer,
-            dirEntriesCache,
-            cachedRealOr,
-            extraExts,
-          );
-          if (platHit) resolved = { id: platHit, external: false };
-        } else if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute(moduleName)) {
-          const base = isAbsolute(moduleName)
-            ? moduleName
-            : importer && !importer.startsWith("\0")
-              ? resolve(dirname(importer), moduleName)
-              : undefined;
-          const platHit = base
-            ? resolveWithPlatformExtensions(base, options.platform, importer, dirEntriesCache, cachedRealOr, extraExts)
-            : undefined;
-          if (platHit) resolved = { id: platHit, external: false };
-        } else if (isBare) {
-          const pkgPlatHit = resolvePackageWithPlatformVariants(moduleName, importer, appPkgAnchor, options.platform);
-          if (pkgPlatHit) resolved = { id: pkgPlatHit, external: false };
-        }
-      }
-
-      // Vite `consumer: "server"` marks Node builtins external; resolve npm polyfills for Hermes instead.
-      if ((!resolved || resolved.external) && isBare) {
-        const bareName = moduleName.startsWith("node:") ? moduleName.slice(5) : moduleName;
-        for (const candidate of [`${bareName}/`, bareName]) {
-          for (const req of [
-            ...(importer && !importer.startsWith("\0") ? [createRequire(importer)] : []),
-            requireFromApp,
-            requireFromPkg,
-          ]) {
-            try {
-              const hit = req.resolve(candidate);
-              if (isAbsolute(hit)) {
-                resolved = { id: hit, external: false };
-                break;
-              }
-            } catch {
-              /* try next */
-            }
-          }
-          if (resolved && !resolved.external) break;
-        }
-      }
-      if (!resolved || resolved.external) return resolved;
-
-      let cleanPath = resolved.id.split("?")[0] ?? resolved.id;
-      if (cleanPath.startsWith("\0")) return resolved;
-      if (stripScriptQuery(resolved.id) !== cleanPath && !isAssetPath(resolved.id, assetExts)) return resolved;
-
-      if (!isFileExactCase(cleanPath, dirEntriesCache)) {
-        const ext = extname(cleanPath);
-        const stem = ext ? cleanPath.slice(0, -ext.length) : cleanPath;
-        const exactHit = resolveWithPlatformExtensions(
-          stem,
-          options.platform,
-          importer,
-          dirEntriesCache,
-          cachedRealOr,
-          extraExts,
-        );
-        cleanPath = exactHit ?? cachedRealOr(cleanPath);
-      }
-
-      if (isAssetPath(cleanPath, assetExts)) {
-        const discovered = discoverAsset(cleanPath, options.root, options.platform);
-        if (discovered) {
-          assets.set(discovered.canonicalPath, discovered);
-          return `${VIRTUAL_ASSET_PREFIX}${discovered.canonicalPath}`;
-        }
-      }
-
-      const finalPath = upgradeToPlatformVariant(
-        cleanPath,
-        importer,
-        options.platform,
-        assetExts,
-        dirEntriesCache,
-        cachedRealOr,
-        extraExts,
-      );
-
-      const fileLabel = stubbedFiles.get(withoutExt(finalPath));
-      if (fileLabel !== undefined) return registerStub(fileLabel);
-      for (const dir of stubbedDirs) {
-        if (finalPath.startsWith(dir.prefix)) return registerStub(dir.label);
-      }
-
-      if (hmrClientPath && finalPath.replaceAll("\\", "/").endsWith("react-native/Libraries/Utilities/HMRClient.js")) {
-        return hmrClientPath;
-      }
-
-      return finalPath === resolved.id ? resolved : finalPath;
+    resolveId(source, importer, resolveOpts) {
+      const request = { isRenamed: false };
+      const resolveIt = () => resolveModule.call(this, source, importer, resolveOpts, request);
+      if (!shared || !importer) return resolveIt();
+      const { kind, attributes = {} } = resolveOpts as { kind?: string; attributes?: Record<string, string> };
+      const isPlain = !resolveOpts.isEntry && !resolveOpts.custom && Object.keys(attributes).length === 0;
+      const key = isPlain ? shared.key(source, importer, kind) : undefined;
+      if (!key) return resolveIt();
+      const answer = shared.get(key, importer);
+      if (answer && !options.adapter.resolveId?.(source, importer, options)) return answer;
+      return resolveIt().then((result) => {
+        // An earlier plugin has only seen the original name.
+        if (result && !(request.isRenamed && otherResolvers.before))
+          shared.set(key, importer, result as { id: string });
+        return result;
+      });
     },
 
     load: {
@@ -707,6 +480,268 @@ export function createNativeResolvePlugin(
       },
     },
   };
+
+  async function resolveModule(
+    this: ThisParameterType<ResolveIdHook>,
+    ...[source, importer, resolveOpts, request]: ResolveArgs
+  ): Promise<Awaited<ReturnType<ResolveIdHook>>> {
+    if (source.startsWith("\0vite-native:")) return source;
+    if (source === "virtual:vite-native/entry") return VIRTUAL_ENTRY;
+
+    // Adapter-specific resolution hook (e.g. `require.context` virtual IDs or custom framework modules).
+    const adapterHit = await options.adapter.resolveId?.(source, importer, options);
+    if (adapterHit) return adapterHit;
+
+    // Vite `?raw` query idiom (`import text from "./foo.txt?raw"`).
+    const qIdx = source.indexOf("?");
+    if (qIdx >= 0) {
+      const params = new URLSearchParams(source.slice(qIdx + 1));
+      if (params.has("raw")) {
+        const bareSource = source.slice(0, qIdx);
+        const candidate = isAbsolute(bareSource)
+          ? bareSource
+          : importer && !importer.startsWith("\0") && (bareSource.startsWith("./") || bareSource.startsWith("../"))
+            ? resolve(dirname(importer), bareSource)
+            : undefined;
+        if (candidate && isFile(candidate)) return `${VIRTUAL_RAW_PREFIX}${candidate}`;
+        const viaResolve = await this.resolve(bareSource, importer, { ...resolveOpts, skipSelf: true });
+        const clean = viaResolve?.id.split("?")[0];
+        if (clean && !clean.startsWith("\0") && isFile(clean)) return `${VIRTUAL_RAW_PREFIX}${clean}`;
+      }
+    }
+
+    let moduleName = source;
+    const aliasedPkg = applyPackageAlias(moduleName, alias);
+    if (aliasedPkg && (!importer || !importer.includes(`/node_modules/${aliasedPkg}/`))) {
+      moduleName = aliasedPkg;
+    }
+    const pkgAlias = lookupPackageAliasField(moduleName, importer, options.platform, pkgAliasCache);
+    if (pkgAlias?.kind === "empty") return VIRTUAL_EMPTY;
+    if (pkgAlias?.kind === "file") return pkgAlias.path;
+    if (pkgAlias?.kind === "specifier") moduleName = pkgAlias.specifier;
+    request.isRenamed = moduleName !== source;
+
+    // Stubbed packages & relative stubbed files.
+    const stubbedPkg = options.stubbedPackages.find((name) => isInPackage(moduleName, name));
+    if (stubbedPkg !== undefined) return registerStub(stubbedPkg);
+    if (stubbedFiles.size > 0 && importer && (moduleName.startsWith("./") || moduleName.startsWith("../"))) {
+      const key = withoutExt(resolve(dirname(importer), moduleName));
+      const label = stubbedFiles.get(key);
+      if (label !== undefined) return registerStub(label);
+    }
+
+    // Under dev mode, replace Metro HMRClient with vite-native's device HMR client.
+    // Under production mode, stub Metro HMRClient to an empty module (matching Metro's `empty-module.js`).
+    if (
+      moduleName === "react-native/Libraries/Utilities/HMRClient" ||
+      moduleName === "react-native/Libraries/Utilities/HMRClient.js" ||
+      moduleName === "@expo/metro/metro-runtime/modules/HMRClient" ||
+      moduleName === "metro-runtime/src/modules/HMRClient"
+    ) {
+      if (hmrClientPath) return hmrClientPath;
+      if (
+        !options.dev &&
+        (moduleName === "@expo/metro/metro-runtime/modules/HMRClient" ||
+          moduleName === "metro-runtime/src/modules/HMRClient")
+      ) {
+        return VIRTUAL_EMPTY;
+      }
+    }
+
+    // `@react-native/js-polyfills/*` resolves from `react-native/package.json` so strict pnpm finds it.
+    if (moduleName.startsWith("@react-native/js-polyfills/")) {
+      if (requireFromRn) {
+        try {
+          return requireFromRn.resolve(moduleName);
+        } catch {
+          /* fall through */
+        }
+      }
+      return requireFromApp.resolve(moduleName);
+    }
+
+    // Direct React Native root & deep paths (`react-native`, `react-native/Libraries/*`, `react-native/src/*`, `react-native/asset-registry`).
+    if (reactNativeRoot) {
+      if (moduleName === "react-native" && !("react-native" in alias)) {
+        const hit = resolveWithPlatformExtensions(
+          join(reactNativeRoot, "index"),
+          options.platform,
+          undefined,
+          dirEntriesCache,
+          cachedRealOr,
+          extraExts,
+        );
+        if (hit) return hit;
+      }
+      if (moduleName === "react-native/asset-registry") {
+        const hit = resolveWithPlatformExtensions(
+          join(reactNativeRoot, "src/asset-registry"),
+          options.platform,
+          undefined,
+          dirEntriesCache,
+          cachedRealOr,
+          extraExts,
+        );
+        if (hit) return hit;
+      }
+      if (moduleName.startsWith("react-native/Libraries/") || moduleName.startsWith("react-native/src/")) {
+        const subpath = moduleName.slice("react-native/".length);
+        const hit = resolveWithPlatformExtensions(
+          join(reactNativeRoot, subpath),
+          options.platform,
+          undefined,
+          dirEntriesCache,
+          cachedRealOr,
+          extraExts,
+        );
+        if (hit) {
+          return replacedHmrClient(hit) ?? hit;
+        }
+      }
+    }
+
+    // Static assets (including `@2x`/`@3x`-only assets reached directly or via `resolve.alias`).
+    if (isAssetPath(moduleName, assetExts)) {
+      const candidatePath = isAbsolute(moduleName)
+        ? moduleName
+        : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../"))
+          ? resolve(dirname(importer), moduleName)
+          : applyFileAliasPrefix(moduleName, alias, options.root);
+      if (candidatePath) {
+        const discovered = discoverAsset(candidatePath, options.root, options.platform);
+        if (discovered) {
+          assets.set(discovered.canonicalPath, discovered);
+          return `${VIRTUAL_ASSET_PREFIX}${discovered.canonicalPath}`;
+        }
+      }
+    }
+
+    // Standard Vite / Rolldown resolution with singleton pinning for React / RN / Expo in monorepos.
+    const isBare =
+      !moduleName.startsWith(".") &&
+      !isAbsolute(moduleName) &&
+      !moduleName.startsWith("#") &&
+      !moduleName.startsWith("$");
+    let resolved: { id: string; external?: boolean | "absolute" | "relative" } | null = null;
+
+    if (isBare) {
+      const pinToApp =
+        !importer ||
+        importer.startsWith("\0") ||
+        isSingleton(moduleName) ||
+        (() => {
+          const normImp = cachedRealOr(importer).replaceAll("\\", "/");
+          const outsideApp =
+            !normImp.startsWith(`${normalizedAppRoot}/`) || normImp.startsWith(`${normalizedPkgRoot}/`);
+          const inNodeModules = normImp.includes("/node_modules/") && !normImp.startsWith(`${normalizedPkgRoot}/`);
+          return outsideApp && !inNodeModules;
+        })();
+      if (pinToApp) {
+        resolved = await this.resolve(moduleName, appPkgAnchor, { ...resolveOpts, skipSelf: true });
+      }
+    }
+    if (!resolved) {
+      resolved = await this.resolve(moduleName, importer, { ...resolveOpts, skipSelf: true });
+    }
+    if (!resolved) {
+      const aliasedPath = applyFileAliasPrefix(moduleName, alias, options.root);
+      if (aliasedPath) {
+        const platHit = resolveWithPlatformExtensions(
+          aliasedPath,
+          options.platform,
+          importer,
+          dirEntriesCache,
+          cachedRealOr,
+          extraExts,
+        );
+        if (platHit) resolved = { id: platHit, external: false };
+      } else if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute(moduleName)) {
+        const base = isAbsolute(moduleName)
+          ? moduleName
+          : importer && !importer.startsWith("\0")
+            ? resolve(dirname(importer), moduleName)
+            : undefined;
+        const platHit = base
+          ? resolveWithPlatformExtensions(base, options.platform, importer, dirEntriesCache, cachedRealOr, extraExts)
+          : undefined;
+        if (platHit) resolved = { id: platHit, external: false };
+      } else if (isBare) {
+        const pkgPlatHit = resolvePackageWithPlatformVariants(moduleName, importer, appPkgAnchor, options.platform);
+        if (pkgPlatHit) resolved = { id: pkgPlatHit, external: false };
+      }
+    }
+
+    // Vite `consumer: "server"` marks Node builtins external; resolve npm polyfills for Hermes instead.
+    if ((!resolved || resolved.external) && isBare) {
+      const bareName = moduleName.startsWith("node:") ? moduleName.slice(5) : moduleName;
+      for (const candidate of [`${bareName}/`, bareName]) {
+        for (const req of [
+          ...(importer && !importer.startsWith("\0") ? [createRequire(importer)] : []),
+          requireFromApp,
+          requireFromPkg,
+        ]) {
+          try {
+            const hit = req.resolve(candidate);
+            if (isAbsolute(hit)) {
+              resolved = { id: hit, external: false };
+              break;
+            }
+          } catch {
+            /* try next */
+          }
+        }
+        if (resolved && !resolved.external) break;
+      }
+    }
+    if (!resolved || resolved.external) return resolved;
+
+    let cleanPath = resolved.id.split("?")[0] ?? resolved.id;
+    if (cleanPath.startsWith("\0")) return resolved;
+    if (stripScriptQuery(resolved.id) !== cleanPath && !isAssetPath(resolved.id, assetExts)) return resolved;
+
+    if (!isFileExactCase(cleanPath, dirEntriesCache)) {
+      const ext = extname(cleanPath);
+      const stem = ext ? cleanPath.slice(0, -ext.length) : cleanPath;
+      const exactHit = resolveWithPlatformExtensions(
+        stem,
+        options.platform,
+        importer,
+        dirEntriesCache,
+        cachedRealOr,
+        extraExts,
+      );
+      cleanPath = exactHit ?? cachedRealOr(cleanPath);
+    }
+
+    if (isAssetPath(cleanPath, assetExts)) {
+      const discovered = discoverAsset(cleanPath, options.root, options.platform);
+      if (discovered) {
+        assets.set(discovered.canonicalPath, discovered);
+        return `${VIRTUAL_ASSET_PREFIX}${discovered.canonicalPath}`;
+      }
+    }
+
+    const finalPath = upgradeToPlatformVariant(
+      cleanPath,
+      importer,
+      options.platform,
+      assetExts,
+      dirEntriesCache,
+      cachedRealOr,
+      extraExts,
+    );
+
+    const fileLabel = stubbedFiles.get(withoutExt(finalPath));
+    if (fileLabel !== undefined) return registerStub(fileLabel);
+    for (const dir of stubbedDirs) {
+      if (finalPath.startsWith(dir.prefix)) return registerStub(dir.label);
+    }
+
+    const hmrClient = replacedHmrClient(finalPath);
+    if (hmrClient) return hmrClient;
+
+    return finalPath === resolved.id ? resolved : finalPath;
+  }
 
   return { plugin, context };
 }

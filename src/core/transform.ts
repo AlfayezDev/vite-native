@@ -4,6 +4,7 @@ import type { SourceMapInput } from "@jridgewell/remapping";
 import type { Plugin } from "vite";
 import { toTransformResult } from "../types/rolldown.ts";
 import type { ResolvedNativeOptions } from "./adapter.ts";
+import { cachedAnalysis } from "./analysis-cache.ts";
 import {
   type CachedTransform,
   composeMaps,
@@ -14,7 +15,8 @@ import {
   writeDiskCache,
 } from "./babel.ts";
 import { loadOxc, lowerAsyncGeneratorsOxc, needsLoopBlockScoping, stripTypeScriptFast } from "./oxc.ts";
-import { rewriteReactNativeImports } from "./rn-imports.ts";
+import { applyReplacements } from "./replacements.ts";
+import { findReactNativeImports, reactNativeSymbolsKey } from "./rn-imports.ts";
 
 export { needsLoopBlockScoping };
 
@@ -209,6 +211,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
   const adapterPlugins = options.adapter.transformPlugins?.(options) ?? [];
 
   // 4. Optional `react-native` barrel import tree-shaker (default ON in prod, OFF in dev).
+  const symbolsKey = options.treeShakeReactNativeImports ? reactNativeSymbolsKey(options.root) : "";
   const rnImportsPlugin: Plugin | null = options.treeShakeReactNativeImports
     ? {
         name: "vite-native:transform-rn-imports",
@@ -218,10 +221,13 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
             code: { include: /['"]react-native['"]/ },
           },
           handler(rawCode, rawId) {
-            const rewritten = rewriteReactNativeImports(rawCode, rawId.split("?")[0] ?? rawId, options.root);
-            if (rewritten === null) return null;
+            const id = rawId.split("?")[0] ?? rawId;
+            const edits = cachedAnalysis(options, `rn-imports-${symbolsKey}`, rawCode, id, () =>
+              findReactNativeImports(rawCode, id, options.root),
+            );
+            if (edits.length === 0) return null;
             stats.rnImportRewrites++;
-            return { code: rewritten, map: null };
+            return { code: applyReplacements(rawCode, edits), map: null };
           },
         },
       }
@@ -239,7 +245,9 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
         const id = rawId.split("?")[0] ?? rawId;
         const doAsyncGen = ASYNC_GENERATOR_RE.test(rawCode);
         const doStaticBlock = Boolean(classStaticBlockPlugin && STATIC_BLOCK_RE.test(rawCode));
-        const doBlockScoping = needsLoopBlockScoping(rawCode, id, options.root);
+        const doBlockScoping = cachedAnalysis(options, "loop-scoping", rawCode, id, () =>
+          needsLoopBlockScoping(rawCode, id, options.root),
+        );
         if (!doAsyncGen && !doBlockScoping && !doStaticBlock) return null;
 
         const alreadyStripped = isAlreadyStripped(id, rawCode) ? "1" : "0";

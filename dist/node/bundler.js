@@ -3,7 +3,7 @@ import {
   compileToHermesBytecode,
   findHermesc,
   patchRolldownCopyPropsForHermes
-} from "./chunks/chunk-ZXPZ4QUX.js";
+} from "./chunks/chunk-AKQQDK6T.js";
 import "./chunks/chunk-E73TPFPB.js";
 export {
   buildNativeBundle,

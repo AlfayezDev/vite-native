@@ -18,7 +18,12 @@ export type NativeResolverContext = {
     readonly assetExtensions: ReadonlySet<string>;
     invalidateCaches(): void;
 };
-export declare function createNativeResolvePlugin(options: ResolvedNativeOptions, alias?: Readonly<Record<string, string>>): {
+export declare function createNativeResolvePlugin(options: ResolvedNativeOptions, alias?: Readonly<Record<string, string>>, 
+/** Plugins from `vite.config` that also resolve imports, which may give each importer another answer. */
+otherResolvers?: {
+    before: boolean;
+    after: boolean;
+}): {
     plugin: Plugin;
     context: NativeResolverContext;
 };

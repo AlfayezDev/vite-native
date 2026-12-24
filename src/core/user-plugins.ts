@@ -71,7 +71,12 @@ export async function createUserBuildPlugins(
     if (applied && typeof applied === "object") return add(applied, plugin.enforce);
     active.push({ ...plugin, enforce: plugin.enforce ?? enforce });
   };
-  for (const plugin of config.plugins) if (isUserNativePlugin(plugin)) await add(plugin);
+  // Vite's alias plugin, which comes before any of the app's, only matters here when a plugin has added an alias.
+  const viteAlias = config.plugins.find((plugin) => plugin.name === "alias");
+  const hasAlias = config.resolve.alias.some(({ find }) => !String(find).includes("@vite"));
+  for (const plugin of config.plugins) {
+    if ((plugin !== viteAlias || hasAlias) && isUserNativePlugin(plugin)) await add(plugin);
+  }
 
   const bound = active.map((plugin) => {
     const out: Record<string, unknown> = { name: plugin.name, enforce: plugin.enforce };
