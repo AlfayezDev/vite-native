@@ -4,6 +4,10 @@
   "description": "Vite 8 / Rolldown dev server, React Fast Refresh, and Hermes bundler for Expo and React Native (zero Metro).",
   "type": "module",
   "license": "MIT",
+  "author": "AlfayezDev (https://github.com/AlfayezDev)",
+  "repository": { "type": "git", "url": "git+https://github.com/AlfayezDev/vite-native.git" },
+  "homepage": "https://github.com/AlfayezDev/vite-native#readme",
+  "bugs": "https://github.com/AlfayezDev/vite-native/issues",
   "keywords": [
     "vite",
     "rolldown",
