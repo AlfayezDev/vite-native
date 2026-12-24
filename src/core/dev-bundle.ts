@@ -786,10 +786,21 @@ export class NativeDevBundler {
       warn: (msg: string | { message?: string }) => {
         console.warn(`[vite-native:${this.options.platform}]`, typeof msg === "string" ? msg : (msg.message ?? msg));
       },
-      error: (err: string | Error): never => {
-        throw typeof err === "string" ? new Error(err) : err;
+      error: (err: string | Error, position?: number | { line: number; column: number }): never => {
+        const error = typeof err === "string" ? new Error(err) : err;
+        throw typeof position === "object" ? Object.assign(error, { loc: position }) : error;
       },
     };
+  }
+
+  /** Runs a hook of a plugin. Its errors say which file they are about, as in Rollup. */
+  private async callHook(handler: unknown, context: object, id: string, ...args: string[]): Promise<unknown> {
+    try {
+      return await (handler as (...args: string[]) => unknown).apply(context, args);
+    } catch (error) {
+      if (error instanceof Error) (error as { id?: string }).id ??= id;
+      throw error;
+    }
   }
 
   private async runPluginLoad(id: string): Promise<string | null> {
@@ -800,7 +811,7 @@ export class NativeDevBundler {
       const filter = typeof hook === "function" ? undefined : hook.filter;
       if (!matchesHookFilter({ id: filter?.id }, id)) continue;
       const handler = typeof hook === "function" ? hook : hook.handler;
-      const code = this.extractHookCode(await (handler as (id: string) => unknown).call(ctx, id));
+      const code = this.extractHookCode(await this.callHook(handler, ctx, id, id));
       if (code !== null) return code;
     }
     if (id.startsWith("\0")) {
@@ -828,7 +839,7 @@ export class NativeDevBundler {
           maps.push(js.map);
         }
       }
-      const out = await (handler as (code: string, id: string) => unknown).call(ctx, code, id);
+      const out = await this.callHook(handler, ctx, id, code, id);
       if (typeof out === "string") {
         code = out;
       } else if (

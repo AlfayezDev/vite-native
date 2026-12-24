@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import type { NativeFrameworkAdapter, ViteNativeOptions } from "../../src/core/adapter.ts";
+import { describeCompileError } from "../../src/core/dev-errors.ts";
 import { startNativeDevServer } from "../../src/core/dev-server.ts";
 import { buildNativeBundle } from "../../src/core/hermes.ts";
 import { symlinkWorkspacePackages } from "../support/fixtures.ts";
@@ -94,6 +95,18 @@ for (const [mode, bundle] of Object.entries({ release, development })) {
   test(`${mode}: an adapter refuses a file`, async () => {
     const outcome = await bundle(adapter("one", "refused")).catch(String);
     expect(outcome).toContain("this file is only for the server");
+  });
+
+  test(`${mode}: an error of a plugin says which file it is about`, async () => {
+    const transform = (_code: string, id: string) => {
+      if (id.endsWith("value.js")) throw new Error("the plugin gave up");
+      return null;
+    };
+    const plugins = [{ name: "failing", transform }];
+    const config = { alias: { "@files": join(root, "src") }, define: {}, plugins };
+    const outcome = await bundle(adapter("one", "configured"), config).catch(String);
+    expect(outcome).toContain("the plugin gave up");
+    expect(outcome).toContain(join(root, "src/value.js"));
   });
 
   test(`${mode}: the Vite config can be given instead of loaded`, async () => {
@@ -210,3 +223,13 @@ test("a second save right after the first is not lost", async () => {
     await server.close();
   }
 }, 10_000);
+
+test("a plugin's error with a place gets a code frame", () => {
+  const file = join(root, "src/index.js");
+  for (const message of ["bad import", `${file}:1:10 bad import`, `${file}:1:10: bad import\n> 1 | import`]) {
+    const info = describeCompileError(Object.assign(new Error(message), { id: file, loc: { line: 1, column: 9 } }));
+    expect(info.message.split("\n")[0]).toBe(`SyntaxError: ${file}: bad import (1:9)`);
+    expect(info.message).toContain("> 1 | import");
+    expect([info.filename, info.line, info.column]).toEqual([file, 1, 9]);
+  }
+});

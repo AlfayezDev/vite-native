@@ -76,6 +76,8 @@ export declare class NativeDevBundler {
     private resolveDep;
     private extractHookCode;
     private createHookContext;
+    /** Runs a hook of a plugin. Its errors say which file they are about, as in Rollup. */
+    private callHook;
     private runPluginLoad;
     private runPluginTransform;
     private readonly verifiedTargets;

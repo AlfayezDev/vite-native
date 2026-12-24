@@ -48,11 +48,14 @@ export function describeCompileError(error: unknown): CompileErrorInfo {
   }
   const detail = err.errors?.[0] ?? err;
   const loc = detail.location ?? detail.loc;
-  const filename = loc?.file ?? detail.id;
-  if (!filename || !loc?.line) return { message: err.message ?? String(error), filename };
+  const filename = loc?.file ?? (detail.id?.startsWith("\0") ? undefined : detail.id);
+  const fullMessage = err.message ?? String(error);
+  const named = !filename || fullMessage.includes(filename) ? fullMessage : `${filename}: ${fullMessage}`;
+  if (!filename || !loc?.line) return { message: named, filename };
 
   const { line, column = 0 } = loc;
-  const text = (detail.text ?? detail.message ?? "").split("\n")[0]?.trim();
+  let text = (detail.text ?? detail.message ?? "").split("\n")[0]!.trim();
+  if (text.startsWith(filename)) text = text.slice(filename.length).replace(/^(?::\d+)*:?\s*/, "");
   let source: string | undefined;
   try {
     source = readFileSync(filename, "utf8");
@@ -60,7 +63,7 @@ export function describeCompileError(error: unknown): CompileErrorInfo {
     /* virtual module */
   }
   const isOriginalLine = loc.lineText === undefined || source?.split("\n")[line - 1] === loc.lineText;
-  if (source === undefined || !isOriginalLine) return { message: err.message ?? String(error), filename };
+  if (source === undefined || !isOriginalLine) return { message: named, filename };
   return {
     message: `SyntaxError: ${filename}: ${text} (${line}:${column})\n\n${codeFrameColumns(source, { start: { line, column: column + 1 } })}`,
     filename,
