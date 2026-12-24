@@ -1,7 +1,7 @@
 import {
   buildNativeBundle,
   createExpoUpdatesEmbeddedManifest
-} from "./chunk-6Q22CFH5.js";
+} from "./chunk-4PGZMBGW.js";
 
 // src/cli/export.ts
 import { createHash } from "node:crypto";

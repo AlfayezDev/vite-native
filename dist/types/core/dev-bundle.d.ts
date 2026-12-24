@@ -98,8 +98,11 @@ export declare class NativeDevBundler {
      * the error instead of running the old code, and the next file event tries them again.
      */
     private readonly stale;
+    /** Whether the last update failed. */
+    private showsError;
     private compileStale;
     buildBundle(entryOverride?: string): Promise<DevBundleOutput>;
+    private isSourceFile;
     handleFileEvent(event: "change" | "add" | "unlink", changedFile: string): Promise<HmrPatchResult | null>;
     /** Fast Refresh revisions by URL path, so frames keep mapping to the code that was running. */
     private readonly patched;

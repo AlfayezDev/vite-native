@@ -17,6 +17,11 @@ const files: Record<string, string> = {
   "src/main.custom": "",
   "src/configured.js": `import file from "@files/value"; globalThis.RESULT = [file, DEFINED];`,
   "src/value.js": `export default "from the file";`,
+  "src/live.js": `const { run } = require("./a"); (globalThis.RUNS ??= []).push(run());
+    import.meta.hot.accept(() => { globalThis.ACCEPTED = (globalThis.ACCEPTED ?? 0) + 1; });`,
+  "src/a.js": `import { b } from "./b"; import table from "virtual:table"; export const name = "a"; export const run = () => [b(), table];`,
+  "src/b.js": `import { name } from "./a"; import text from "./text.custom"; export const b = () => name + " with " + text;`,
+  "src/text.custom": "one",
   "src/refused.js": `import "./secret.server";`,
   "src/secret.server.js": `export {};`,
 };
@@ -101,3 +106,74 @@ for (const [mode, bundle] of Object.entries({ release, development })) {
     expect(run(code)).toBe(JSON.stringify(["from a plugin", "defined"]));
   });
 }
+
+test("a file change runs the modules above it again, also with a cycle, and leaves out virtual modules that stay the same", async () => {
+  let table = "table";
+  let tableLoads = 0;
+  const custom: NativeFrameworkAdapter = {
+    ...adapter("live", "live"),
+    resolveId: (source) => (source === "virtual:table" ? "\0vite-native:table" : null),
+    load(id) {
+      if (id !== "\0vite-native:table") return null;
+      tableLoads++;
+      return { code: `export default ${JSON.stringify(table)};`, map: null };
+    },
+    onFileEvent: (_event, _file, _options, context) => context.invalidate("\0vite-native:table"),
+    transformPlugins: () => [
+      {
+        name: "custom",
+        transform(code, id) {
+          if (!id.endsWith(".custom")) return null;
+          if (code.includes("broken")) throw new Error("the text is broken");
+          return { code: `export default ${JSON.stringify(code)};`, map: null };
+        },
+      },
+    ],
+  };
+  const server = await startNativeDevServer({
+    root,
+    port: 0,
+    host: "127.0.0.1",
+    devMiddleware: false,
+    loadViteConfig: false,
+    adapter: custom,
+    platforms: ["android"],
+  });
+  try {
+    // The test reports the changes itself.
+    await server.server.watcher.close();
+    const bundler = server.bundlerFor("android");
+    const sandbox: Record<string, unknown> = { console };
+    sandbox.globalThis = sandbox;
+    const context = vm.createContext(sandbox);
+    vm.runInContext((await bundler.buildBundle()).code, context);
+
+    const text = join(root, "src/text.custom");
+    const save = async (content: string) => {
+      writeFileSync(text, content);
+      const patch = await bundler.handleFileEvent("change", text);
+      const apply = sandbox.__vn_apply as (...args: unknown[]) => boolean;
+      if (patch) expect(apply(patch.modules, patch.changedIds, patch.inverseDeps)).toBe(true);
+      return patch?.changedIds.map((id) => id.replace(`${root}/`, "")).sort();
+    };
+
+    expect(await save("two")).toEqual(["src/text.custom"]);
+    expect(tableLoads).toBe(2);
+    table = "new table";
+    expect(await save("three")).toEqual(["\0vite-native:table", "src/text.custom"]);
+    expect(JSON.stringify(sandbox.RUNS)).toBe(
+      JSON.stringify([
+        ["a with one", "table"],
+        ["a with two", "table"],
+        ["a with three", "new table"],
+      ]),
+    );
+    expect(sandbox.ACCEPTED).toBe(2);
+
+    expect(await save("broken").catch(String)).toContain("the text is broken");
+    // The app still shows the error, so it needs an update even though everything is as it was.
+    expect(await save("three")).toEqual(["\0vite-native:table", "src/text.custom"]);
+  } finally {
+    await server.close();
+  }
+});

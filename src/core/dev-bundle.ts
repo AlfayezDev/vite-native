@@ -494,7 +494,10 @@ ${METRO_EXPORTS_RUNTIME}(function () {
 
     function visit(id) {
       if (bailed) return;
-      if (stack[id]) throw CYCLE;
+      if (stack[id]) {
+        if (!USE_FAST_REFRESH) return;
+        throw CYCLE;
+      }
       if (visited[id]) return;
       stack[id] = true;
       var mod = cache[id];
@@ -532,6 +535,20 @@ ${METRO_EXPORTS_RUNTIME}(function () {
     if (bailed) return false;
 
     order.reverse();
+    if (!USE_FAST_REFRESH) {
+      // Without components to update in place, the accepting modules run again and load the others when they need them.
+      var accepting = [];
+      for (var o = 0; o < order.length; o++) {
+        if (acceptCallbacks[order[o]]) accepting.push([order[o], acceptCallbacks[order[o]]]);
+        runDisposes(order[o]);
+        delete cache[order[o]];
+      }
+      for (var ac = 0; ac < accepting.length; ac++) {
+        var accepted = load(accepting[ac][0]);
+        if (typeof accepting[ac][1] === "function") accepting[ac][1](accepted);
+      }
+      return true;
+    }
     var seen = Object.create(null);
     var didRefresh = false;
 
@@ -1173,6 +1190,9 @@ export class NativeDevBundler {
    */
   private readonly stale = new Set<string>();
 
+  /** Whether the last update failed. */
+  private showsError = false;
+
   private async compileStale(): Promise<CompiledDevModule[]> {
     const compiled: CompiledDevModule[] = [];
     try {
@@ -1190,11 +1210,14 @@ export class NativeDevBundler {
         this.modules.set(id, fresh);
         this.recordEdges(fresh);
         this.stale.delete(id);
-        compiled.push(fresh);
+        // Adapters recompile virtual modules after any edit that might change them. After an error, the app waits for an update.
+        if (!prev || !id.startsWith("\0") || this.showsError || prev.code !== fresh.code) compiled.push(fresh);
       }
+      this.showsError = false;
       return compiled;
     } catch (error) {
       for (const mod of compiled) this.stale.add(mod.id);
+      this.showsError = true;
       throw error;
     }
   }
@@ -1279,16 +1302,21 @@ export class NativeDevBundler {
     }
   }
 
+  private isSourceFile(file: string): boolean {
+    const added = this.options.adapter.extensions?.(this.options.platform) ?? [];
+    return SOURCE_FILE_RE.test(file) || added.some((ext) => file.endsWith(ext));
+  }
+
   async handleFileEvent(event: "change" | "add" | "unlink", changedFile: string): Promise<HmrPatchResult | null> {
     const t0 = performance.now();
     const abs = resolve(changedFile);
     const targets = new Set<string>();
 
     if (event === "change" && this.modules.has(abs)) targets.add(abs);
-    if (event !== "unlink" && !SOURCE_FILE_RE.test(abs)) {
+    if (event !== "unlink" && !this.isSourceFile(abs)) {
       for (const id of this.modules.keys()) if (id.startsWith(`${abs}?`)) targets.add(id);
     }
-    if (!SOURCE_FILE_RE.test(abs)) for (const id of this.refreshAssets(abs)) targets.add(id);
+    if (!this.isSourceFile(abs)) for (const id of this.refreshAssets(abs)) targets.add(id);
     for (const id of this.watchedBy.get(abs) ?? []) if (this.modules.has(id)) targets.add(id);
     if (event === "add" || event === "unlink") {
       this.resolveCtx.invalidateCaches();
@@ -1318,7 +1346,7 @@ export class NativeDevBundler {
       this.stale.delete(id);
       this.stale.add(id);
     }
-    const mayFixStale = event === "add" || SOURCE_FILE_RE.test(abs);
+    const mayFixStale = event === "add" || this.isSourceFile(abs);
     if (targets.size === 0 && !(mayFixStale && this.stale.size > 0)) return null;
 
     this.bundleDirty = true;
@@ -1329,6 +1357,7 @@ export class NativeDevBundler {
       await this.ensureGraph(roots, patches);
     } catch (error) {
       for (const mod of patches) this.stale.add(mod.id);
+      this.showsError = true;
       throw error;
     }
     this.diskCache.scheduleFlush();

@@ -741,7 +741,13 @@ export async function startNativeDevServer(input: NativeDevServerOptions = {}): 
         host,
         hmr: false,
         watch: {
-          ignored: ["**/.vite-native/**", "**/android/build/**", "**/ios/build/**", "**/ios/Pods/**"],
+          ignored: [
+            "**/.vite-native/**",
+            "**/android/build/**",
+            "**/ios/build/**",
+            "**/ios/Pods/**",
+            ...(input.cacheDir ? [`${resolve(input.cacheDir).replaceAll("\\", "/")}/**`] : []),
+          ],
         },
       },
       environments: setup.environments,

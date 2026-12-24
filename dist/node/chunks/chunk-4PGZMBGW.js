@@ -3640,10 +3640,12 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
     resolveId(source, importer, resolveOpts) {
       const request = { isRenamed: false };
       const resolveIt = () => resolveModule.call(this, source, importer, resolveOpts, request);
+      const resolveAlone = () => resolveIt().then((result) => replaceFile(result, importer));
+      if (!shared || !importer) return resolveAlone();
       const { kind, attributes = {} } = resolveOpts;
       const isPlain = !resolveOpts.isEntry && !resolveOpts.custom && Object.keys(attributes).length === 0;
-      const key = shared && importer && isPlain ? shared.key(source, importer, kind) : void 0;
-      if (!shared || !importer || !key) return resolveIt().then((result) => replaceFile(result, importer));
+      const key = isPlain ? shared.key(source, importer, kind) : void 0;
+      if (!key) return resolveAlone();
       const answer = shared.get(key, importer);
       if (answer && !options.adapter.resolveId?.(source, importer, options)) return replaceFile(answer, importer);
       return resolveIt().then((result) => {

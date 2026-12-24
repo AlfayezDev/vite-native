@@ -30,7 +30,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-6Q22CFH5.js";
+} from "./chunk-4PGZMBGW.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -582,7 +582,10 @@ ${METRO_EXPORTS_RUNTIME}(function () {
 
     function visit(id) {
       if (bailed) return;
-      if (stack[id]) throw CYCLE;
+      if (stack[id]) {
+        if (!USE_FAST_REFRESH) return;
+        throw CYCLE;
+      }
       if (visited[id]) return;
       stack[id] = true;
       var mod = cache[id];
@@ -620,6 +623,20 @@ ${METRO_EXPORTS_RUNTIME}(function () {
     if (bailed) return false;
 
     order.reverse();
+    if (!USE_FAST_REFRESH) {
+      // Without components to update in place, the accepting modules run again and load the others when they need them.
+      var accepting = [];
+      for (var o = 0; o < order.length; o++) {
+        if (acceptCallbacks[order[o]]) accepting.push([order[o], acceptCallbacks[order[o]]]);
+        runDisposes(order[o]);
+        delete cache[order[o]];
+      }
+      for (var ac = 0; ac < accepting.length; ac++) {
+        var accepted = load(accepting[ac][0]);
+        if (typeof accepting[ac][1] === "function") accepting[ac][1](accepted);
+      }
+      return true;
+    }
     var seen = Object.create(null);
     var didRefresh = false;
 
@@ -1173,6 +1190,8 @@ ${compiled}` : compiled;
    * the error instead of running the old code, and the next file event tries them again.
    */
   stale = /* @__PURE__ */ new Set();
+  /** Whether the last update failed. */
+  showsError = false;
   async compileStale() {
     const compiled = [];
     try {
@@ -1189,11 +1208,13 @@ ${compiled}` : compiled;
         this.modules.set(id, fresh);
         this.recordEdges(fresh);
         this.stale.delete(id);
-        compiled.push(fresh);
+        if (!prev || !id.startsWith("\0") || this.showsError || prev.code !== fresh.code) compiled.push(fresh);
       }
+      this.showsError = false;
       return compiled;
     } catch (error) {
       for (const mod of compiled) this.stale.add(mod.id);
+      this.showsError = true;
       throw error;
     }
   }
@@ -1275,15 +1296,19 @@ ${compiled}` : compiled;
       if (this.inFlightBuild === buildPromise) this.inFlightBuild = null;
     }
   }
+  isSourceFile(file) {
+    const added = this.options.adapter.extensions?.(this.options.platform) ?? [];
+    return SOURCE_FILE_RE.test(file) || added.some((ext) => file.endsWith(ext));
+  }
   async handleFileEvent(event, changedFile) {
     const t0 = performance.now();
     const abs = resolve2(changedFile);
     const targets = /* @__PURE__ */ new Set();
     if (event === "change" && this.modules.has(abs)) targets.add(abs);
-    if (event !== "unlink" && !SOURCE_FILE_RE.test(abs)) {
+    if (event !== "unlink" && !this.isSourceFile(abs)) {
       for (const id of this.modules.keys()) if (id.startsWith(`${abs}?`)) targets.add(id);
     }
-    if (!SOURCE_FILE_RE.test(abs)) for (const id of this.refreshAssets(abs)) targets.add(id);
+    if (!this.isSourceFile(abs)) for (const id of this.refreshAssets(abs)) targets.add(id);
     for (const id of this.watchedBy.get(abs) ?? []) if (this.modules.has(id)) targets.add(id);
     if (event === "add" || event === "unlink") {
       this.resolveCtx.invalidateCaches();
@@ -1311,7 +1336,7 @@ ${compiled}` : compiled;
       this.stale.delete(id);
       this.stale.add(id);
     }
-    const mayFixStale = event === "add" || SOURCE_FILE_RE.test(abs);
+    const mayFixStale = event === "add" || this.isSourceFile(abs);
     if (targets.size === 0 && !(mayFixStale && this.stale.size > 0)) return null;
     this.bundleDirty = true;
     const patches = await this.compileStale();
@@ -1321,6 +1346,7 @@ ${compiled}` : compiled;
       await this.ensureGraph(roots, patches);
     } catch (error) {
       for (const mod of patches) this.stale.add(mod.id);
+      this.showsError = true;
       throw error;
     }
     this.diskCache.scheduleFlush();
@@ -2045,7 +2071,13 @@ async function startNativeDevServer(input = {}) {
         host,
         hmr: false,
         watch: {
-          ignored: ["**/.vite-native/**", "**/android/build/**", "**/ios/build/**", "**/ios/Pods/**"]
+          ignored: [
+            "**/.vite-native/**",
+            "**/android/build/**",
+            "**/ios/build/**",
+            "**/ios/Pods/**",
+            ...input.cacheDir ? [`${resolve3(input.cacheDir).replaceAll("\\", "/")}/**`] : []
+          ]
         }
       },
       environments: setup.environments,
