@@ -3,13 +3,13 @@ import {
   attachNativeDevProtocol,
   createNativeEnvironmentSetup,
   matchesHookFilter
-} from "./chunk-HRP3CZR5.js";
+} from "./chunk-PN2PM62T.js";
 import {
   buildNativeBundle,
   isWebOnlyNativeAlias,
   toTransformResult,
   validatePort
-} from "./chunk-5OJFKJAE.js";
+} from "./chunk-25JLIARC.js";
 
 // src/plugins/vite.ts
 import { createServer as createHttpServer } from "node:http";

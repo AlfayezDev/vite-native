@@ -347,7 +347,8 @@ function metroDefaults(root: string, dev: boolean, reactNative: string | undefin
     return {
       sourceExtensions: [".js", ".jsx", ".json", ".ts", ".tsx"],
       exportsFromPackageRoot: minor === 0 || minor >= 89,
-      inlinePlatform: dev ? ("not-imported" as const) : ("react-native" as const),
+      // The preset of 0.89 is the first that also replaces those of `react-native` in development.
+      inlinePlatform: dev && minor !== 0 && minor < 89 ? ("not-imported" as const) : ("react-native" as const),
       babelPreset: "react-native" as const,
     };
   }

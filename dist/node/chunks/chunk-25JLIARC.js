@@ -15,9 +15,9 @@ import {
 // src/core/hermes.ts
 import { spawnSync } from "node:child_process";
 import { createHash as createHash4 } from "node:crypto";
-import { existsSync as existsSync10, mkdirSync as mkdirSync4, readFileSync as readFileSync10, rmSync as rmSync3, statSync as statSync5, writeFileSync as writeFileSync4 } from "node:fs";
+import { existsSync as existsSync11, mkdirSync as mkdirSync4, readFileSync as readFileSync10, rmSync as rmSync3, statSync as statSync5, writeFileSync as writeFileSync4 } from "node:fs";
 import { createRequire as createRequire9 } from "node:module";
-import { dirname as dirname12, join as join17, relative as relative6, resolve as resolve12 } from "node:path";
+import { dirname as dirname13, join as join17, relative as relative6, resolve as resolve12 } from "node:path";
 import { pathToFileURL as pathToFileURL3 } from "node:url";
 import remapping from "@jridgewell/remapping";
 
@@ -1699,9 +1699,9 @@ function createMixedModulesPlugin(options) {
 }
 
 // src/core/options.ts
-import { existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
+import { existsSync as existsSync7, readFileSync as readFileSync6 } from "node:fs";
 import { createRequire as createRequire5 } from "node:module";
-import { dirname as dirname7, join as join11, resolve as resolve7 } from "node:path";
+import { dirname as dirname8, join as join11, resolve as resolve7 } from "node:path";
 import { pathToFileURL as pathToFileURL2 } from "node:url";
 
 // src/react-native/adapter.ts
@@ -1744,7 +1744,8 @@ function toLoadResult(code, moduleType) {
 }
 
 // src/react-native/babel-compat.ts
-import { join as join8 } from "node:path";
+import { existsSync as existsSync5 } from "node:fs";
+import { dirname as dirname6, join as join8 } from "node:path";
 
 // src/core/babel-pool.ts
 import { availableParallelism } from "node:os";
@@ -2215,13 +2216,16 @@ function pickArm(arms, platform) {
   return byName.has(null) ? null : byName.get(platform) ?? byName.get("native") ?? byName.get("default");
 }
 var PLATFORM_RE = /\bPlatform\s*(?:\.\s*(?:select|OS)\b|\[)/;
+var INDIRECT_PLATFORM_RE = /\.\s*Platform\b|\bPlatform\s*:|\bPlatform\s+as\b|require\(\s*['"]react-native['"/]|['"]react-native\/Libraries\/Utilities\/Platform['"]/;
 function findPlatformConstants(code, id, platform, projectRoot, inline) {
   if (!PLATFORM_RE.test(code)) return [];
   const parsed = parseAstSync(code, id, { sourceType: "unambiguous", allowReturnOutsideFunction: true, projectRoot });
   if (!parsed) return [];
   if (inline !== "all") {
     const source = findImportSource(parsed.program, "Platform");
-    if (source !== null && !(inline === "react-native" && /^react-native(\/|$)/.test(source))) return [];
+    const isOwn = /[\\/]node_modules[\\/]react-native[\\/]/.test(id) && /^\.{1,2}\/(.*\/)?Platform$/.test(source ?? "");
+    const isReactNative = isOwn || /^react-native(\/|$)/.test(source ?? "");
+    if (source !== null && !(inline === "react-native" && isReactNative)) return [];
   }
   const replacements = [];
   const visit = (node, isShadowed, parent, parentKey) => {
@@ -2396,23 +2400,53 @@ function createReactBabelCompatPlugins(options) {
     );
   }
   if (options.inlinePlatform) {
+    const preset = options.babelPreset === "react-native" ? tryResolve("@react-native/babel-preset") : void 0;
+    const inlinePlugin = preset ? join8(dirname6(preset), "inline-platform-plugin.js") : "";
+    const hasInlinePlugin = existsSync5(inlinePlugin);
     plugins.push({
       name: "vite-native:platform-select-fold",
       transform: {
         filter: {
           id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/] },
-          code: { include: PLATFORM_RE }
+          code: { include: hasInlinePlugin ? /\bPlatform\b/ : PLATFORM_RE }
         },
-        handler(rawCode, rawId) {
+        async handler(rawCode, rawId) {
           const id = rawId.split("?")[0] ?? rawId;
+          let code = rawCode;
+          let map = null;
+          if (hasInlinePlugin && INDIRECT_PLATFORM_RE.test(code) && /\b(?:select|OS)\b/.test(code)) {
+            const key = sha256Short("inline-platform-v1", inlinePlugin, options.platform, id, code);
+            let entry = readDiskCache(babelCacheDir, key, options.resetCache);
+            if (!entry) {
+              const result = await transformWithBabel(options, code, {
+                filename: id,
+                babelrc: false,
+                configFile: false,
+                sourceMaps: true,
+                parserOpts: {
+                  plugins: [
+                    .../\.[cm]?tsx?$/.test(id) ? ["typescript"] : [],
+                    .../\.[cm]?ts$/.test(id) ? [] : ["jsx"]
+                  ]
+                },
+                plugins: [[inlinePlugin, { platform: options.platform }]]
+              });
+              if (result?.code == null) throw new Error(`vite-native: replacing Platform in ${id} returned nothing`);
+              entry = { code: result.code, map: result.map ?? null };
+              writeDiskCache(babelCacheDir, key, entry);
+            }
+            code = entry.code;
+            map = entry.map ?? null;
+          }
           const edits = cachedAnalysis(
             options,
             `platform-${options.inlinePlatform}-${options.platform}`,
-            rawCode,
+            code,
             id,
-            () => findPlatformConstants(rawCode, id, options.platform, options.root, options.inlinePlatform)
+            () => findPlatformConstants(code, id, options.platform, options.root, options.inlinePlatform)
           );
-          return edits.length === 0 ? null : { code: applyReplacements(rawCode, edits), map: null };
+          if (edits.length === 0 && code === rawCode) return null;
+          return toTransformResult(applyReplacements(code, edits), map);
         }
       }
     });
@@ -2421,9 +2455,9 @@ function createReactBabelCompatPlugins(options) {
 }
 
 // src/react-native/entry.ts
-import { existsSync as existsSync5, readFileSync as readFileSync5, statSync as statSync4 } from "node:fs";
+import { existsSync as existsSync6, readFileSync as readFileSync5, statSync as statSync4 } from "node:fs";
 import { createRequire as createRequire3 } from "node:module";
-import { dirname as dirname6, isAbsolute as isAbsolute2, join as join9, relative as relative3, resolve as resolve5 } from "node:path";
+import { dirname as dirname7, isAbsolute as isAbsolute2, join as join9, relative as relative3, resolve as resolve5 } from "node:path";
 var VIRTUAL_METRO_ENTRY_RE = /(?:\.expo[\\/]\.virtual-metro-entry|index\.bundle$)/;
 function isFile2(p) {
   try {
@@ -2461,7 +2495,7 @@ function probeEntryBase(base, platform) {
 }
 function readPackageMain(root) {
   const pkgPath = join9(root, "package.json");
-  if (!existsSync5(pkgPath)) return void 0;
+  if (!existsSync6(pkgPath)) return void 0;
   try {
     const pkg = JSON.parse(readFileSync5(pkgPath, "utf8"));
     return typeof pkg.main === "string" && pkg.main.trim().length > 0 ? pkg.main.trim() : void 0;
@@ -3060,7 +3094,7 @@ function isWebOnlyNativeAlias(key, replacement) {
 async function loadUserViteNativeConfig(root, command) {
   const empty = { alias: {}, define: {} };
   const absRoot = resolve7(root);
-  if (!USER_VITE_CONFIG_FILES.some((file) => existsSync6(join11(absRoot, file)))) return empty;
+  if (!USER_VITE_CONFIG_FILES.some((file) => existsSync7(join11(absRoot, file)))) return empty;
   try {
     return await withViteSafeErrorCapture(async () => {
       const { loadConfigFromFile } = await loadVite(absRoot);
@@ -3119,7 +3153,7 @@ async function loadUserViteNativeConfig(root, command) {
   }
 }
 function parseDotEnvFile(file) {
-  if (!existsSync6(file)) return {};
+  if (!existsSync7(file)) return {};
   const out = {};
   try {
     for (const rawLine of readFileSync6(file, "utf8").split(/\r?\n/)) {
@@ -3145,7 +3179,7 @@ function collectPublicEnv(root, extra) {
   let cur = root;
   for (let i = 0; i < 3; i++) {
     dirs.unshift(cur);
-    const parent = dirname7(cur);
+    const parent = dirname8(cur);
     if (parent === cur) break;
     cur = parent;
   }
@@ -3192,7 +3226,8 @@ function metroDefaults(root, dev, reactNative) {
     return {
       sourceExtensions: [".js", ".jsx", ".json", ".ts", ".tsx"],
       exportsFromPackageRoot: minor === 0 || minor >= 89,
-      inlinePlatform: dev ? "not-imported" : "react-native",
+      // The preset of 0.89 is the first that also replaces those of `react-native` in development.
+      inlinePlatform: dev && minor !== 0 && minor < 89 ? "not-imported" : "react-native",
       babelPreset: "react-native"
     };
   }
@@ -3239,14 +3274,14 @@ function resolveNativeOptions(options) {
 }
 
 // src/core/packages.ts
-import { existsSync as existsSync7, readFileSync as readFileSync7 } from "node:fs";
-import { basename as basename3, dirname as dirname8, extname as extname2, isAbsolute as isAbsolute3, join as join12, relative as relative4, resolve as resolve8 } from "node:path";
+import { existsSync as existsSync8, readFileSync as readFileSync7 } from "node:fs";
+import { basename as basename3, dirname as dirname9, extname as extname2, isAbsolute as isAbsolute3, join as join12, relative as relative4, resolve as resolve8 } from "node:path";
 function aliasFields(options) {
   return options.resolve.mainFields.filter((field) => field !== "main" && field !== "module").map((field) => [field]);
 }
 function lookupPackageAliasField(spec, importer, extensions, mainFields, cache) {
   if (!importer || importer.startsWith("\0")) return void 0;
-  let dir = dirname8(importer);
+  let dir = dirname9(importer);
   let entry;
   const visited = [];
   for (let depth = 0; depth < 8; depth++) {
@@ -3256,7 +3291,7 @@ function lookupPackageAliasField(spec, importer, extensions, mainFields, cache) 
     }
     visited.push(dir);
     const manifest = join12(dir, "package.json");
-    if (existsSync7(manifest)) {
+    if (existsSync8(manifest)) {
       try {
         const pkg = JSON.parse(readFileSync7(manifest, "utf8"));
         const merged = {};
@@ -3273,7 +3308,7 @@ function lookupPackageAliasField(spec, importer, extensions, mainFields, cache) 
       }
       break;
     }
-    const parent = dirname8(dir);
+    const parent = dirname9(dir);
     if (parent === dir) {
       entry = null;
       break;
@@ -3286,7 +3321,7 @@ function lookupPackageAliasField(spec, importer, extensions, mainFields, cache) 
   const { dir: pkgDir, map } = resolvedEntry;
   let mapped;
   if (spec.startsWith("./") || spec.startsWith("../")) {
-    const absTarget = resolve8(dirname8(importer), spec);
+    const absTarget = resolve8(dirname9(importer), spec);
     const rel = relative4(pkgDir, absTarget).replaceAll("\\", "/");
     if (!rel.startsWith("..")) {
       const normalized = `./${rel}`;
@@ -3348,7 +3383,7 @@ var PackageResolver = class {
   /** `answer` is only replaced when it is the ordinary one, and not that of a plugin or an alias. */
   correct(answer, specifier, importer, kind) {
     const { ordinary, exact, withoutMaps } = this.resolvers;
-    const directory = dirname8(realOr(importer));
+    const directory = dirname9(realOr(importer));
     const isOrdinary = !answer || ordinary[kind].sync(directory, specifier).path === answer.id;
     if (!isOrdinary) return answer;
     const found = specifier.startsWith("#") ? void 0 : this.findPackage(specifier, directory);
@@ -3396,17 +3431,17 @@ var PackageResolver = class {
     const { name, subpath } = splitSpecifier(specifier);
     if (!name) return void 0;
     for (const start of [from, this.options.root]) {
-      for (let parent = start; ; parent = dirname8(parent)) {
+      for (let parent = start; ; parent = dirname9(parent)) {
         const directory = join12(parent, "node_modules", name);
         const manifest = this.readManifest(directory);
         if (manifest) return { directory: realOr(directory), manifest, subpath };
-        if (parent === dirname8(parent)) break;
+        if (parent === dirname9(parent)) break;
       }
     }
     return void 0;
   }
   hasNestedManifest({ directory, subpath }) {
-    for (let nested = join12(directory, subpath); nested !== directory; nested = dirname8(nested)) {
+    for (let nested = join12(directory, subpath); nested !== directory; nested = dirname9(nested)) {
       if (this.readManifest(nested)) return true;
     }
     return false;
@@ -3417,7 +3452,7 @@ var PackageResolver = class {
     const path = manifest ? join12(target, main ?? "index") : target;
     const file = resolveWithPlatformExtensions(path, this.extensions);
     if (!file) return void 0;
-    return this.mapFile(`./${basename3(file)}`, dirname8(file)) ?? file;
+    return this.mapFile(`./${basename3(file)}`, dirname9(file)) ?? file;
   }
   mapFile(path, directory) {
     const importer = join12(directory, "package.json");
@@ -3430,11 +3465,11 @@ var PackageResolver = class {
 // src/core/resolve.ts
 import { readFileSync as readFileSync9 } from "node:fs";
 import { createRequire as createRequire6 } from "node:module";
-import { dirname as dirname10, extname as extname3, isAbsolute as isAbsolute4, join as join14, relative as relative5, resolve as resolve10, sep as sep4 } from "node:path";
+import { dirname as dirname11, extname as extname3, isAbsolute as isAbsolute4, join as join14, relative as relative5, resolve as resolve10, sep as sep4 } from "node:path";
 
 // src/core/shared-resolutions.ts
-import { existsSync as existsSync8, readFileSync as readFileSync8 } from "node:fs";
-import { basename as basename4, dirname as dirname9, join as join13, resolve as resolve9 } from "node:path";
+import { existsSync as existsSync9, readFileSync as readFileSync8 } from "node:fs";
+import { basename as basename4, dirname as dirname10, join as join13, resolve as resolve9 } from "node:path";
 var SCOPE_MARKERS = ["package.json", "node_modules", "tsconfig.json", "jsconfig.json"];
 var SharedResolutions = class {
   answers = /* @__PURE__ */ new Map();
@@ -3442,7 +3477,7 @@ var SharedResolutions = class {
   /** Undefined when the answer must not be shared. */
   key(source, importer, kind) {
     if (!importer || importer.startsWith("\0") || source.startsWith("\0") || source.includes("?")) return void 0;
-    const dir = dirname9(importer);
+    const dir = dirname10(importer);
     const scope = this.scopeOf(dir);
     if (scope === null) return void 0;
     let target = source;
@@ -3462,8 +3497,8 @@ var SharedResolutions = class {
   scopeOf(dir) {
     const known = this.scopes.get(dir);
     if (known !== void 0) return known;
-    const parent = dirname9(dir);
-    const isScope = parent === dir || basename4(parent) === "node_modules" || SCOPE_MARKERS.some((name) => existsSync8(join13(dir, name)));
+    const parent = dirname10(dir);
+    const isScope = parent === dir || basename4(parent) === "node_modules" || SCOPE_MARKERS.some((name) => existsSync9(join13(dir, name)));
     const scope = isScope ? hasProjectReferences(dir) ? null : dir : this.scopeOf(parent);
     this.scopes.set(dir, scope);
     return scope;
@@ -3534,7 +3569,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
   let reactNativeRoot;
   let requireFromRn;
   try {
-    reactNativeRoot = dirname10(requireFromApp.resolve("react-native/package.json"));
+    reactNativeRoot = dirname11(requireFromApp.resolve("react-native/package.json"));
     requireFromRn = createRequire6(join14(reactNativeRoot, "package.json"));
   } catch {
   }
@@ -3573,7 +3608,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
   const replacedHmrClient = (file) => {
     if (!file.replaceAll("\\", "/").endsWith("react-native/Libraries/Utilities/HMRClient.js")) return void 0;
     if (hmrClientPath || options.dev) return hmrClientPath;
-    const shim = join14(dirname10(file), "HMRClientProdShim.js");
+    const shim = join14(dirname11(file), "HMRClientProdShim.js");
     return isFile(shim) ? shim : void 0;
   };
   const packages = new PackageResolver(options);
@@ -3643,7 +3678,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       const params = new URLSearchParams(source.slice(qIdx + 1));
       if (params.has("raw")) {
         const bareSource = source.slice(0, qIdx);
-        const candidate = isAbsolute4(bareSource) ? bareSource : importer && !importer.startsWith("\0") && (bareSource.startsWith("./") || bareSource.startsWith("../")) ? resolve10(dirname10(importer), bareSource) : void 0;
+        const candidate = isAbsolute4(bareSource) ? bareSource : importer && !importer.startsWith("\0") && (bareSource.startsWith("./") || bareSource.startsWith("../")) ? resolve10(dirname11(importer), bareSource) : void 0;
         if (candidate && isFile(candidate)) return `${VIRTUAL_RAW_PREFIX}${candidate}`;
         const viaResolve = await this.resolve(bareSource, importer, { ...resolveOpts, skipSelf: true });
         const clean = viaResolve?.id.split("?")[0];
@@ -3669,7 +3704,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
     const stubbedPkg = options.stubbedPackages.find((name) => isInPackage(moduleName, name));
     if (stubbedPkg !== void 0) return registerStub(stubbedPkg);
     if (stubbedFiles.size > 0 && importer && (moduleName.startsWith("./") || moduleName.startsWith("../"))) {
-      const key = withoutExt(resolve10(dirname10(importer), moduleName));
+      const key = withoutExt(resolve10(dirname11(importer), moduleName));
       const label = stubbedFiles.get(key);
       if (label !== void 0) return registerStub(label);
     }
@@ -3725,7 +3760,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       }
     }
     if (isAssetPath(moduleName, assetExts)) {
-      const candidatePath = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../")) ? resolve10(dirname10(importer), moduleName) : applyFileAliasPrefix(moduleName, alias, options.root);
+      const candidatePath = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../")) ? resolve10(dirname11(importer), moduleName) : applyFileAliasPrefix(moduleName, alias, options.root);
       if (candidatePath) {
         const discovered = discoverAsset(candidatePath, options.root, options.platform);
         if (discovered) {
@@ -3770,7 +3805,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
         const platHit = resolveWithPlatformExtensions(aliasedPath, extensions, importer, dirEntriesCache, cachedRealOr);
         if (platHit) resolved = { id: platHit, external: false };
       } else if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute4(moduleName)) {
-        const base = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") ? resolve10(dirname10(importer), moduleName) : void 0;
+        const base = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") ? resolve10(dirname11(importer), moduleName) : void 0;
         const platHit = base ? resolveWithPlatformExtensions(base, extensions, importer, dirEntriesCache, cachedRealOr) : void 0;
         if (platHit) resolved = { id: platHit, external: false };
       }
@@ -4037,9 +4072,9 @@ function analyzeClassFields(code, id, projectRoot) {
 }
 
 // src/core/rn-imports.ts
-import { existsSync as existsSync9 } from "node:fs";
+import { existsSync as existsSync10 } from "node:fs";
 import { createRequire as createRequire7 } from "node:module";
-import { dirname as dirname11, join as join15, resolve as resolve11 } from "node:path";
+import { dirname as dirname12, join as join15, resolve as resolve11 } from "node:path";
 var def = (path) => ({ path, exportKind: "default" });
 var ns = (path) => ({ path, exportKind: "namespace" });
 var named = (path, exportName) => ({ path, exportKind: exportName });
@@ -4150,9 +4185,9 @@ function subpathExistsInRn(rnRoot, spec) {
   const rel = spec.replace(/^react-native\//, "");
   const base = join15(rnRoot, rel);
   for (const suffix of [".js", ".android.js", ".ios.js", ".native.js", ".ts", ".tsx", "/index.js"]) {
-    if (existsSync9(`${base}${suffix}`)) return true;
+    if (existsSync10(`${base}${suffix}`)) return true;
   }
-  return existsSync9(base);
+  return existsSync10(base);
 }
 function getValidatedSymbolMap(projectRoot) {
   if (!projectRoot) return RN_SYMBOL_IMPORTS;
@@ -4161,7 +4196,7 @@ function getValidatedSymbolMap(projectRoot) {
   if (cached) return cached;
   let rnRoot;
   try {
-    rnRoot = dirname11(createRequire7(join15(key, "package.json")).resolve("react-native/package.json"));
+    rnRoot = dirname12(createRequire7(join15(key, "package.json")).resolve("react-native/package.json"));
   } catch {
     validatedSymbolsByRoot.set(key, RN_SYMBOL_IMPORTS);
     return RN_SYMBOL_IMPORTS;
@@ -4676,22 +4711,22 @@ function findHermesc(projectRoot) {
   let compilerRoot;
   try {
     const rnPkg = appReq.resolve("react-native/package.json");
-    compilerRoot = dirname12(createRequire9(rnPkg).resolve("hermes-compiler/package.json"));
+    compilerRoot = dirname13(createRequire9(rnPkg).resolve("hermes-compiler/package.json"));
   } catch {
   }
   if (!compilerRoot) {
     try {
-      compilerRoot = dirname12(appReq.resolve("hermes-compiler/package.json"));
+      compilerRoot = dirname13(appReq.resolve("hermes-compiler/package.json"));
     } catch {
     }
   }
   if (!compilerRoot) {
-    compilerRoot = dirname12(createRequire9(import.meta.url).resolve("hermes-compiler/package.json"));
+    compilerRoot = dirname13(createRequire9(import.meta.url).resolve("hermes-compiler/package.json"));
   }
   const hostDir = process.platform === "darwin" ? "osx-bin" : process.platform === "win32" ? "win64-bin" : "linux64-bin";
   const binName = process.platform === "win32" ? "hermesc.exe" : "hermesc";
   const candidate = join17(compilerRoot, "hermesc", hostDir, binName);
-  if (!existsSync10(candidate)) {
+  if (!existsSync11(candidate)) {
     throw new Error(`vite-native: hermesc binary not found at ${candidate}`);
   }
   return candidate;
@@ -4733,7 +4768,7 @@ function compileToHermesBytecode(params) {
 ${res.stderr || res.stdout}`);
   }
   const emittedMapPath = `${params.hbcPath}.map`;
-  if (existsSync10(emittedMapPath)) {
+  if (existsSync11(emittedMapPath)) {
     if (params.jsMapJson) {
       const hbcMap = JSON.parse(readFileSync10(emittedMapPath, "utf8"));
       const jsMap = JSON.parse(params.jsMapJson);
@@ -4823,8 +4858,8 @@ async function buildNativeBundle(input) {
   const bundlePath = resolve12(input.bundleOutput ?? join17(outDir, defaultBundleName));
   const sourcemapPath = resolve12(input.sourcemapOutput ?? `${bundlePath}.map`);
   const assetsDir = resolve12(input.assetsDest ?? join17(outDir, "assets"));
-  mkdirSync4(dirname12(bundlePath), { recursive: true });
-  mkdirSync4(dirname12(sourcemapPath), { recursive: true });
+  mkdirSync4(dirname13(bundlePath), { recursive: true });
+  mkdirSync4(dirname13(sourcemapPath), { recursive: true });
   const mergedAlias = { ...userConfig.alias, ...input.alias ?? {} };
   const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
   const viteConfig = input.viteConfig ?? (userConfig.plugins?.length ? await resolveUserPlugins(rootDir, userConfig.plugins, options.dev) : void 0);
@@ -4985,7 +5020,7 @@ async function buildNativeBundle(input) {
     });
     hermescMs = compiled.hermescMs;
     hbcBytes = compiled.hbcBytes;
-    if (!input.keepJs && existsSync10(jsPath)) rmSync3(jsPath, { force: true });
+    if (!input.keepJs && existsSync11(jsPath)) rmSync3(jsPath, { force: true });
   } else {
     writeFileSync4(bundlePath, finalJsCode, "utf8");
     if (jsMapJson) writeFileSync4(sourcemapPath, jsMapJson, "utf8");

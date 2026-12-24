@@ -30,7 +30,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-5OJFKJAE.js";
+} from "./chunk-25JLIARC.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,

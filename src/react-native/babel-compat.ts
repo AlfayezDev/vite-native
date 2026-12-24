@@ -1,4 +1,5 @@
-import { join } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { SourceMapInput } from "@jridgewell/remapping";
 import type { Plugin } from "vite";
 import type { InlinePlatform, NativePlatform, ResolvedNativeOptions, WorkletsOption } from "../core/adapter.ts";
@@ -167,6 +168,9 @@ export function foldPlatformSelect(
 }
 
 const PLATFORM_RE = /\bPlatform\s*(?:\.\s*(?:select|OS)\b|\[)/;
+/** `Platform` reached through a namespace, another name, `require` or its own file. */
+const INDIRECT_PLATFORM_RE =
+  /\.\s*Platform\b|\bPlatform\s*:|\bPlatform\s+as\b|require\(\s*['"]react-native['"/]|['"]react-native\/Libraries\/Utilities\/Platform['"]/;
 
 function findPlatformConstants(
   code: string,
@@ -180,7 +184,9 @@ function findPlatformConstants(
   if (!parsed) return [];
   if (inline !== "all") {
     const source = findImportSource(parsed.program, "Platform");
-    if (source !== null && !(inline === "react-native" && /^react-native(\/|$)/.test(source))) return [];
+    const isOwn = /[\\/]node_modules[\\/]react-native[\\/]/.test(id) && /^\.{1,2}\/(.*\/)?Platform$/.test(source ?? "");
+    const isReactNative = isOwn || /^react-native(\/|$)/.test(source ?? "");
+    if (source !== null && !(inline === "react-native" && isReactNative)) return [];
   }
 
   const replacements: Replacement[] = [];
@@ -391,23 +397,54 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
   }
 
   if (options.inlinePlatform) {
+    // React Native 0.89 and later follow `Platform` through the file. Only few files need its plugin for that.
+    const preset = options.babelPreset === "react-native" ? tryResolve("@react-native/babel-preset") : undefined;
+    const inlinePlugin = preset ? join(dirname(preset), "inline-platform-plugin.js") : "";
+    const hasInlinePlugin = existsSync(inlinePlugin);
     plugins.push({
       name: "vite-native:platform-select-fold",
       transform: {
         filter: {
           id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/] },
-          code: { include: PLATFORM_RE },
+          code: { include: hasInlinePlugin ? /\bPlatform\b/ : PLATFORM_RE },
         },
-        handler(rawCode, rawId) {
+        async handler(rawCode, rawId) {
           const id = rawId.split("?")[0] ?? rawId;
+          let code = rawCode;
+          let map: SourceMapInput | null = null;
+          if (hasInlinePlugin && INDIRECT_PLATFORM_RE.test(code) && /\b(?:select|OS)\b/.test(code)) {
+            const key = sha256Short("inline-platform-v1", inlinePlugin, options.platform, id, code);
+            let entry = readDiskCache(babelCacheDir, key, options.resetCache);
+            if (!entry) {
+              const result = await transformWithBabel(options, code, {
+                filename: id,
+                babelrc: false,
+                configFile: false,
+                sourceMaps: true,
+                parserOpts: {
+                  plugins: [
+                    ...(/\.[cm]?tsx?$/.test(id) ? ["typescript"] : []),
+                    ...(/\.[cm]?ts$/.test(id) ? [] : ["jsx"]),
+                  ],
+                },
+                plugins: [[inlinePlugin, { platform: options.platform }]],
+              });
+              if (result?.code == null) throw new Error(`vite-native: replacing Platform in ${id} returned nothing`);
+              entry = { code: result.code, map: (result.map as SourceMapInput | null) ?? null };
+              writeDiskCache(babelCacheDir, key, entry);
+            }
+            code = entry.code;
+            map = entry.map ?? null;
+          }
           const edits = cachedAnalysis(
             options,
             `platform-${options.inlinePlatform}-${options.platform}`,
-            rawCode,
+            code,
             id,
-            () => findPlatformConstants(rawCode, id, options.platform, options.root, options.inlinePlatform),
+            () => findPlatformConstants(code, id, options.platform, options.root, options.inlinePlatform),
           );
-          return edits.length === 0 ? null : { code: applyReplacements(rawCode, edits), map: null };
+          if (edits.length === 0 && code === rawCode) return null;
+          return toTransformResult(applyReplacements(code, edits), map);
         },
       },
     });

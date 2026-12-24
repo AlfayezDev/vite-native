@@ -3,7 +3,7 @@ import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createBenchmarkFixture } from "../../benchmarks/fixtures.ts";
 import { repoRoot } from "../support/fixtures.ts";
-import { removeExpo, runInBoth } from "../support/metro.ts";
+import { bundleInBoth, removeExpo, runInBoth } from "../support/metro.ts";
 
 /** Listed in "Differences From Metro" of docs/guides.md. */
 function knownDifferences(app: string, dev: boolean): string[] {
@@ -55,6 +55,49 @@ Object.assign(exports, { ran, values });
           delete metro[name];
         }
         expect({ dev, ...ours }).toEqual({ dev, ...metro });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+/** Reaches React Native's `Platform` in every way that a preset follows. Each arm is named after its platform. */
+const PLATFORM_CODE = `import { Platform } from "react-native";
+import { Platform as Renamed } from "react-native";
+import * as RN from "react-native";
+import Deep from "react-native/Libraries/Utilities/Platform";
+import { Platform as Other } from "./language/platform-module";
+const arm = (name) => globalThis.seen.push(name);
+const { Platform: Required } = require("react-native");
+globalThis.seen = [];
+Platform.select({ ios: arm("named ios"), android: arm("named android") });
+Renamed.select({ ios: arm("renamed ios"), android: arm("renamed android") });
+RN.Platform.select({ ios: arm("namespace ios"), native: arm("namespace native") });
+Deep.select({ ios: arm("file ios"), default: arm("file default") });
+Required.select({ ios: arm("required ios"), android: arm("required android") });
+require("react-native").Platform.select({ ios: arm("direct ios"), android: arm("direct android") });
+Other.select({ ios: arm("other ios"), android: arm("other android") });
+globalThis.later = () => {
+  const Platform = globalThis.unknown;
+  return Platform.select({ ios: arm("local ios"), android: arm("local android") });
+};
+`;
+
+for (const app of ["Expo", "React Native"])
+  test(`the same code for other platforms is left out for ${app}`, async () => {
+    const { root } = createBenchmarkFixture("starter");
+    try {
+      cpSync(join(repoRoot, "tests/support/language"), join(root, "language"), { recursive: true });
+      if (app !== "Expo") removeExpo(root);
+      const find = (js: string) =>
+        [...js.matchAll(/["'`]((?:\w+) (?:ios|android|native|default))["'`]/g)]
+          .map((match) => match[1]!)
+          // Expo's preset takes a variable of a function for React Native's, see `docs/guides.md`.
+          .filter((arm) => app !== "Expo" || !arm.startsWith("local"));
+      for (const dev of [false, true]) {
+        const { metro, ours } = await bundleInBoth(root, PLATFORM_CODE, dev);
+        expect({ dev, arms: find(ours) }).toEqual({ dev, arms: find(metro) });
+        expect(find(metro)).toContain("named android");
       }
     } finally {
       rmSync(root, { recursive: true, force: true });

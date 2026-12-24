@@ -72,17 +72,15 @@ module.exports = mergeConfig(getDefaultConfig(__dirname), {
   );
 }
 
-/** Bundles a file that exports `results` and `done` with Metro and with `vite-native`, and runs both bundles. */
-export async function runInBoth(
+/** Bundles `entry`, the code of a file, with Metro and with `vite-native`. */
+export async function bundleInBoth(
   root: string,
-  file: string,
+  entry: string,
   dev: boolean,
   options: Partial<ViteNativeOptions> = {},
-): Promise<{ metro: Results; ours: Results }> {
-  const entry = `import { done, results } from ${JSON.stringify(file)};\nglobalThis.__results = results;\nglobalThis.__done = done;\n`;
+): Promise<{ metro: string; ours: string }> {
   writeFileSync(join(root, "parity-entry.js"), entry);
-
-  const metro = await run(bundleWithMetro(root, dev));
+  const metro = bundleWithMetro(root, dev);
 
   const adapter = { ...reactNativeAdapter(), virtualEntry: () => `import "./parity-entry.js";\n` };
   if (!dev) {
@@ -94,13 +92,25 @@ export async function runInBoth(
       bytecode: false,
       adapter,
     });
-    return { metro, ours: await run(readFileSync(release.bundlePath, "utf8")) };
+    return { metro, ours: readFileSync(release.bundlePath, "utf8") };
   }
   const server = await startNativeDevServer({ ...options, root, port: 0, adapter });
   try {
     const response = await fetch(`${server.url}/index.bundle?platform=android&dev=true`);
-    return { metro, ours: await run(await response.text()) };
+    return { metro, ours: await response.text() };
   } finally {
     await server.close();
   }
+}
+
+/** Bundles a file that exports `results` and `done` with Metro and with `vite-native`, and runs both bundles. */
+export async function runInBoth(
+  root: string,
+  file: string,
+  dev: boolean,
+  options: Partial<ViteNativeOptions> = {},
+): Promise<{ metro: Results; ours: Results }> {
+  const entry = `import { done, results } from ${JSON.stringify(file)};\nglobalThis.__results = results;\nglobalThis.__done = done;\n`;
+  const { metro, ours } = await bundleInBoth(root, entry, dev, options);
+  return { metro: await run(metro), ours: await run(ours) };
 }
