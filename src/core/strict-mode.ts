@@ -2,16 +2,35 @@ import { loadOxc } from "./oxc.ts";
 
 const DIRECTIVE_RE = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|(["'])(?!use strict)[^\n"']*\1;?)*(["'])use strict\2/;
 
+function parseModule(code: string, id: string, projectRoot?: string) {
+  const oxc = loadOxc(projectRoot);
+  if (!oxc) return undefined;
+  const lang = /\.[cm]?ts$/.test(id) ? "ts" : "tsx";
+  const result = oxc.parseSync(id, code, { lang, sourceType: "unambiguous" });
+  if (result.errors.length === 0) return result.module;
+  return oxc.parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" }).module;
+}
+
 /** Whether Metro runs this module in strict mode: ES modules always are, other files only when they ask for it. */
 export function isStrictModule(code: string, id: string, projectRoot?: string): boolean {
   if (DIRECTIVE_RE.test(code)) return true;
   if (!/\b(?:import|export)\b/.test(code)) return false;
-  const oxc = loadOxc(projectRoot);
-  if (!oxc) return /^\s*(?:import|export)\b/m.test(code);
-  const lang = /\.[cm]?ts$/.test(id) ? "ts" : "tsx";
-  let result = oxc.parseSync(id, code, { lang, sourceType: "unambiguous" });
-  if (result.errors.length > 0) result = oxc.parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" });
-  return result.module.hasModuleSyntax;
+  return parseModule(code, id, projectRoot)?.hasModuleSyntax ?? /^\s*(?:import|export)\b/m.test(code);
+}
+
+/** What a module imports. Its other dependencies come from `require`, which gets other files from some packages. */
+export function findImports(code: string, id: string, projectRoot?: string): ReadonlySet<string> {
+  const found = new Set<string>();
+  if (!/\b(?:import|export)\b/.test(code)) return found;
+  const module = parseModule(code, id, projectRoot);
+  for (const { moduleRequest } of module?.staticImports ?? []) found.add(moduleRequest.value);
+  for (const { entries } of module?.staticExports ?? []) {
+    for (const { moduleRequest } of entries) if (moduleRequest) found.add(moduleRequest.value);
+  }
+  for (const { moduleRequest } of module?.dynamicImports ?? []) {
+    found.add(code.slice(moduleRequest.start + 1, moduleRequest.end - 1));
+  }
+  return found;
 }
 
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";

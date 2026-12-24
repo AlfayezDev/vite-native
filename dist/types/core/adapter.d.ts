@@ -53,6 +53,24 @@ export type ViteNativeOptions = {
     stubbedDirectories?: readonly string[];
     /** Package names pinned to resolve from `root/package.json` to avoid duplicates in monorepos. */
     singletons?: readonly string[];
+    /** Which file of a package is used. The defaults are those of Metro. */
+    resolve?: {
+        /** Extra conditions for `exports` in `package.json`, like Metro's `resolver.unstable_conditionNames`. */
+        conditions?: readonly string[];
+        /** Fields of `package.json` that name the main file (default `["react-native", "browser", "main"]`). */
+        mainFields?: readonly string[];
+        /**
+         * Whether to always read `exports` from the root of the package, and to apply `browser` maps after them, like
+         * Metro's `resolver.unstable_resolveExportsFromPackageRoot` and `unstable_applyBrowserSpecAfterExports`
+         * (default: what the installed version of Expo or React Native does).
+         */
+        exportsFromPackageRoot?: boolean;
+        /**
+         * Paths or package names to use for packages that are not installed, like Metro's `resolver.extraNodeModules`.
+         * An `alias` also replaces the installed ones.
+         */
+        extraNodeModules?: Readonly<Record<string, string>>;
+    };
     /** Additional public env variables exposed on `process.env` and `import.meta.env`. */
     env?: Record<string, string>;
     /** Persistent disk cache directory (defaults to `<root>/.vite-native/cache`). */
@@ -83,6 +101,14 @@ export type ResolvedNativeOptions = {
     stubbedFiles: readonly string[];
     stubbedDirectories: readonly string[];
     singletons: readonly string[];
+    resolve: {
+        conditions: readonly string[];
+        mainFields: readonly string[];
+        exportsFromPackageRoot: boolean;
+        extraNodeModules: Readonly<Record<string, string>>;
+    };
+    /** In the order they are tried. Expo's Metro config and React Native's have different ones. */
+    sourceExtensions: readonly string[];
     publicEnv: Record<string, string>;
     cacheDir: string;
     resetCache: boolean;

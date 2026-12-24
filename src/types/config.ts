@@ -24,6 +24,11 @@ export function validateViteNativeOptions(options: ViteNativeOptions): void {
   if (options.singletons !== undefined && !Array.isArray(options.singletons)) {
     throw new Error("vite-native: `singletons` must be an array of package names");
   }
+  for (const key of ["conditions", "mainFields"] as const) {
+    if (options.resolve?.[key] !== undefined && !Array.isArray(options.resolve[key])) {
+      throw new Error(`vite-native: \`resolve.${key}\` must be an array of strings`);
+    }
+  }
 }
 
 export function validatePort(port: unknown, label = "port"): number {

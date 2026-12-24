@@ -9,6 +9,7 @@ import {
   discoverAsset,
   expectsJavaScript,
   findHermesc,
+  findImports,
   hashContent,
   isStrictModule,
   isUserNativePlugin,
@@ -29,7 +30,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-YAV63MQV.js";
+} from "./chunk-YVEVMBMJ.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -117,6 +118,12 @@ function runDoctor(projectRoot) {
       warn(
         name,
         "customizes `resolver.assetExts` -> pass custom extensions via `viteNative({ assetExtensions: [...] })`"
+      );
+    }
+    if (/unstable_conditionNames|resolverMainFields/.test(text)) {
+      warn(
+        name,
+        "customizes which package files are used -> set the same in `viteNative({ resolve: { conditions, mainFields } })`"
       );
     }
   }
@@ -720,10 +727,11 @@ var NativeDevBundler = class {
   flushCache() {
     this.diskCache.flushSync();
   }
-  async resolveDep(spec, importer, optional = false) {
+  async resolveDep(spec, importer, { optional = false, required = false }) {
+    const request = { kind: required ? "require-call" : "import-statement" };
     if (spec === "react-native" || spec.startsWith("react-native/")) {
       if (this.hasUserResolvers) {
-        const viaPlugins = await this.env.pluginContainer.resolveId(spec, importer);
+        const viaPlugins = await this.env.pluginContainer.resolveId(spec, importer, request);
         if (viaPlugins && !viaPlugins.external && !/[\\/]react-native-web[\\/]/.test(viaPlugins.id)) {
           return stripScriptQuery(viaPlugins.id);
         }
@@ -743,7 +751,7 @@ var NativeDevBundler = class {
         if (directId) return stripScriptQuery(directId);
       }
     }
-    const resolved = await this.env.pluginContainer.resolveId(spec, importer);
+    const resolved = await this.env.pluginContainer.resolveId(spec, importer, request);
     if (!resolved) {
       if (optional) return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
       throw new Error(`[vite-native] Could not resolve ${JSON.stringify(spec)} from ${importer}`);
@@ -898,7 +906,8 @@ var NativeDevBundler = class {
   async resolveDepsFromCache(id, cached) {
     const deps = {};
     if (cached.specs.length === 0) return deps;
-    const optSet = cached.optionalSpecs.length > 0 ? new Set(cached.optionalSpecs) : null;
+    const optional = new Set(cached.optionalSpecs);
+    const required = new Set(cached.requiredSpecs);
     const resolved = /* @__PURE__ */ new Map();
     const toResolve = [];
     for (const spec of cached.specs) {
@@ -911,7 +920,13 @@ var NativeDevBundler = class {
     }
     if (toResolve.length > 0) {
       const resolvedList = await Promise.all(
-        toResolve.map(async (spec) => [spec, await this.resolveDep(spec, id, optSet?.has(spec) ?? false)])
+        toResolve.map(async (spec) => {
+          const target = await this.resolveDep(spec, id, {
+            optional: optional.has(spec),
+            required: required.has(spec)
+          });
+          return [spec, target];
+        })
       );
       for (const [spec, target] of resolvedList) {
         resolved.set(spec, target);
@@ -1025,9 +1040,16 @@ ${compiled}` : compiled;
     }
     const specs = extractStaticRequires(cjsCode);
     const optionalSpecs = specs.length > 0 && TRY_BLOCK_RE.test(cjsCode) ? findTryGuardedRequires(cjsCode, id, this.options.root) : null;
+    const imports = findImports(transformedCode, id, this.options.root);
     const deps = {};
     const resolvedList = await Promise.all(
-      specs.map(async (spec) => [spec, await this.resolveDep(spec, id, optionalSpecs?.has(spec) ?? false)])
+      specs.map(async (spec) => {
+        const target = await this.resolveDep(spec, id, {
+          optional: optionalSpecs?.has(spec),
+          required: !imports.has(spec)
+        });
+        return [spec, target];
+      })
     );
     for (const [spec, target] of resolvedList) deps[spec] = target;
     const lineCount = countLines(cjsCode);
@@ -1056,6 +1078,7 @@ ${compiled}` : compiled;
           lineCount,
           specs,
           optionalSpecs: optionalSpecs ? [...optionalSpecs] : [],
+          requiredSpecs: specs.filter((spec) => !imports.has(spec)),
           ...resolvedDeps ? { resolvedDeps } : {}
         },
         rawMap
@@ -1579,7 +1602,6 @@ function createNativeEnvironmentSetup(input, platforms, userConfig) {
     const { plugins: transformPlugins } = createNativeTransformPlugins(resolved);
     ctxByPlatform.set(platform, resolveCtx);
     pluginsByPlatform.set(platform, { resolve: resolvePlugin, transforms: transformPlugins });
-    const extraExts = resolved.adapter.extensions?.(platform) ?? [];
     for (const p of [resolvePlugin, ...transformPlugins]) {
       plugins.push({
         ...p,
@@ -1600,9 +1622,9 @@ function createNativeEnvironmentSetup(input, platforms, userConfig) {
     environments[platform] = {
       consumer: "server",
       resolve: {
-        extensions: [...platformExtensions(platform, extraExts)],
-        mainFields: ["react-native", "browser", "module", "main"],
-        conditions: ["react-native", "import", "module", "default"],
+        extensions: [...platformExtensions(resolved)],
+        mainFields: [...resolved.resolve.mainFields],
+        conditions: [...resolved.resolve.conditions],
         ...envAliases.length > 0 ? { alias: envAliases } : {}
       }
     };

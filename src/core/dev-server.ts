@@ -24,6 +24,7 @@ import { discoverAsset } from "./assets.ts";
 import { HMR_PATH, NativeDevBundler } from "./dev-bundle.ts";
 import { describeCompileError } from "./dev-errors.ts";
 import { createDeviceLogger } from "./device-log.ts";
+import { platformExtensions } from "./files.ts";
 import {
   loadUserViteNativeConfig,
   loadVite,
@@ -32,7 +33,7 @@ import {
   type UserViteNativeConfig,
   withViteSafeErrorCapture,
 } from "./options.ts";
-import { createNativeResolvePlugin, type NativeResolverContext, platformExtensions } from "./resolve.ts";
+import { createNativeResolvePlugin, type NativeResolverContext } from "./resolve.ts";
 import { createNativeTransformPlugins } from "./transform.ts";
 
 const MIME_BY_EXT: Readonly<Record<string, string>> = {
@@ -212,7 +213,6 @@ export function createNativeEnvironmentSetup(
     const { plugins: transformPlugins } = createNativeTransformPlugins(resolved);
     ctxByPlatform.set(platform, resolveCtx);
     pluginsByPlatform.set(platform, { resolve: resolvePlugin, transforms: transformPlugins });
-    const extraExts = resolved.adapter.extensions?.(platform) ?? [];
     for (const p of [resolvePlugin, ...transformPlugins]) {
       plugins.push({
         ...p,
@@ -233,9 +233,9 @@ export function createNativeEnvironmentSetup(
     environments[platform] = {
       consumer: "server",
       resolve: {
-        extensions: [...platformExtensions(platform, extraExts)],
-        mainFields: ["react-native", "browser", "module", "main"],
-        conditions: ["react-native", "import", "module", "default"],
+        extensions: [...platformExtensions(resolved)],
+        mainFields: [...resolved.resolve.mainFields],
+        conditions: [...resolved.resolve.conditions],
         ...(envAliases.length > 0 ? { alias: envAliases } : {}),
       },
     };

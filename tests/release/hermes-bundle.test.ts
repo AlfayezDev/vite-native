@@ -542,7 +542,7 @@ export default function App() {
       write("both.ts", `export default "BOTH_FILE";`);
       write("both/index.ts", `export default "BOTH_FOLDER";`);
       late("use-folder", reexport("./both/"));
-      // A variant importing the file it replaces, before and after another file asks for the same name.
+      // A platform variant importing the shared file, which others get too when they name its extension.
       for (const name of ["first", "last"]) {
         write(`${name}.ts`, `export default "${name}_SHARED";`);
         write(`${name}.android.ts`, `import shared from "./${name}.ts";\nexport default "ANDROID+" + shared;`);
@@ -587,8 +587,8 @@ export default { dep, user, a, b, file, folder, first, useFirst, useLast, last }
         file: "BOTH_FILE",
         folder: "BOTH_FOLDER",
         first: "ANDROID+first_SHARED",
-        useFirst: "ANDROID+first_SHARED",
-        useLast: "ANDROID+last_SHARED",
+        useFirst: "first_SHARED",
+        useLast: "last_SHARED",
         last: "ANDROID+last_SHARED",
       };
       expect(await run()).toEqual(expected);

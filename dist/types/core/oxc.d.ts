@@ -15,6 +15,24 @@ type OxcParseResult = {
     program: AstNode;
     module: {
         hasModuleSyntax: boolean;
+        staticImports: readonly {
+            moduleRequest: {
+                value: string;
+            };
+        }[];
+        staticExports: readonly {
+            entries: readonly {
+                moduleRequest: {
+                    value: string;
+                } | null;
+            }[];
+        }[];
+        dynamicImports: readonly {
+            moduleRequest: {
+                start: number;
+                end: number;
+            };
+        }[];
     };
     errors: readonly {
         message: string;
@@ -27,7 +45,20 @@ type OxcTransformResult = {
         message: string;
     }[];
 };
+export type OxcResolver = {
+    sync(directory: string, request: string): {
+        path?: string;
+        error?: string;
+    };
+    clearCache(): void;
+};
 type OxcExperimentalApi = {
+    ResolverFactory: new (options: {
+        extensions: string[];
+        mainFields: string[];
+        aliasFields: string[][];
+        conditionNames: string[];
+    }) => OxcResolver;
     parseSync: (filename: string, sourceText: string, options?: {
         lang?: "js" | "jsx" | "ts" | "tsx";
         sourceType?: "module" | "script" | "unambiguous";

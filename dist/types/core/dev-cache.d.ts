@@ -8,6 +8,8 @@ export type CachedDevModuleEntry = {
     lineCount: number;
     specs: string[];
     optionalSpecs: string[];
+    /** The ones that only `require` loads. */
+    requiredSpecs: string[];
     /** Non-virtual resolved targets for `node_modules` files (virtual/asset targets are always re-resolved). */
     resolvedDeps?: Record<string, string>;
 };

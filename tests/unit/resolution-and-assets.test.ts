@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { launcherArgs } from "../../src/cli/launcher-args.ts";
 import {
   androidResourceIdentifier,
@@ -14,8 +14,9 @@ import {
   readImageDimensions,
   writeReleaseAssets,
 } from "../../src/core/assets.ts";
+import { platformExtensions, resolveWithPlatformExtensions } from "../../src/core/files.ts";
 import { resolveNativeOptions } from "../../src/core/options.ts";
-import { createNativeResolvePlugin, resolveWithPlatformExtensions } from "../../src/core/resolve.ts";
+import { createNativeResolvePlugin } from "../../src/core/resolve.ts";
 import { rewriteReactNativeImports } from "../../src/core/rn-imports.ts";
 import { applyGradleViteBundler, applyXcodeViteEnv } from "../../src/plugins/expo.ts";
 import { foldPlatformSelect } from "../../src/react-native/babel-compat.ts";
@@ -65,14 +66,23 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
     }
   });
 
-  test("platform extension resolution prefers platform > native > generic", () => {
+  test("each extension is tried for the platform, then `.native`, then all platforms, before the next one", () => {
     const dir = mkdtempSync(join(tmpdir(), "vn-resolve-"));
     try {
-      writeFileSync(join(dir, "Btn.tsx"), "");
-      writeFileSync(join(dir, "Btn.native.tsx"), "");
-      writeFileSync(join(dir, "Btn.ios.tsx"), "");
-      expect(resolveWithPlatformExtensions(join(dir, "Btn"), "ios")).toBe(join(dir, "Btn.ios.tsx"));
-      expect(resolveWithPlatformExtensions(join(dir, "Btn"), "android")).toBe(join(dir, "Btn.native.tsx"));
+      for (const file of ["Btn.tsx", "Btn.native.tsx", "Btn.ios.tsx", "Btn.ios.js", "Btn.android.js"]) {
+        writeFileSync(join(dir, file), "");
+      }
+      const pick = (platform: "ios" | "android", sourceExtensions: string[]) => {
+        const extensions = platformExtensions({
+          platform,
+          sourceExtensions,
+          adapter: { name: "test", virtualEntry: () => "" },
+        });
+        return basename(resolveWithPlatformExtensions(join(dir, "Btn"), extensions) ?? "");
+      };
+      expect(pick("ios", [".ts", ".tsx", ".js"])).toBe("Btn.ios.tsx");
+      expect(pick("android", [".ts", ".tsx", ".js"])).toBe("Btn.native.tsx");
+      expect(pick("android", [".js", ".ts", ".tsx"])).toBe("Btn.android.js");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

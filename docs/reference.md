@@ -39,6 +39,10 @@ import { viteNative, type ViteNativePluginOptions } from "vite-native/vite";
 | `maxWorkers` | `number` | up to `4` | Most threads that may run Babel at once, when many files need it |
 | `css` | `"ignore" \| "error"` | `"ignore"` | Fallback for unhandled `.css` imports on native |
 | `singletons` | `readonly string[]` | RN/React/Expo core | Additional package names pinned to resolve from `<root>/package.json` |
+| `resolve.conditions` | `readonly string[]` | `[]` | Extra conditions for `exports` in `package.json`, like Metro's `unstable_conditionNames`. `react-native` and `import` or `require` always apply |
+| `resolve.mainFields` | `readonly string[]` | `["react-native", "browser", "main"]` | Fields of `package.json` that name the main file. Adding `"module"` can make bundles smaller, but uses files that Metro does not |
+| `resolve.exportsFromPackageRoot` | `boolean` | as Expo or React Native | Metro's `unstable_resolveExportsFromPackageRoot` and `unstable_applyBrowserSpecAfterExports`: on since Expo 59 and React Native 0.89 |
+| `resolve.extraNodeModules` | `Record<string, string>` | `{}` | Paths or package names to use for packages that are not installed, like Metro's `extraNodeModules` |
 | `stubbedPackages` / `stubbedFiles` / `stubbedDirectories` | `readonly string[]` | `[]` | Modules replaced with runtime-throwing stubs in native bundles |
 | `env` | `Record<string, string>` | `{}` | Extra public env variables inlined onto `process.env` & `import.meta.env` |
 | `cacheDir` | `string` | `.vite-native/cache` | Persistent SHA-256 disk transform cache directory |

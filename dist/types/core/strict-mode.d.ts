@@ -1,5 +1,7 @@
 /** Whether Metro runs this module in strict mode: ES modules always are, other files only when they ask for it. */
 export declare function isStrictModule(code: string, id: string, projectRoot?: string): boolean;
+/** What a module imports. Its other dependencies come from `require`, which gets other files from some packages. */
+export declare function findImports(code: string, id: string, projectRoot?: string): ReadonlySet<string>;
 export type LineBlock = {
     from: number;
     to: number;

@@ -83,6 +83,12 @@ export function runDoctor(projectRoot: string): number {
         "customizes `resolver.assetExts` -> pass custom extensions via `viteNative({ assetExtensions: [...] })`",
       );
     }
+    if (/unstable_conditionNames|resolverMainFields/.test(text)) {
+      warn(
+        name,
+        "customizes which package files are used -> set the same in `viteNative({ resolve: { conditions, mainFields } })`",
+      );
+    }
   }
 
   const gradlePath = join(absRoot, "android", "app", "build.gradle");

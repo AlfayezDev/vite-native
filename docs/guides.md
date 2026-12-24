@@ -130,9 +130,12 @@ Run `npx vite-native doctor` first—it scans your `metro.config.*` and flags Me
 
 | Metro (`metro.config.js` / `babel.config.js`) | `vite-native` (`vite.config.ts`) |
 |---|---|
-| `resolver.extraNodeModules` / `babel-plugin-module-resolver` | Standard Vite `resolve.alias` |
+| `resolver.extraNodeModules` | `viteNative({ resolve: { extraNodeModules: { ... } } })`. An alias would also replace the copy that a package brings itself |
+| `babel-plugin-module-resolver` | Standard Vite `resolve.alias` |
 | `resolver.assetExts.push("db")` | `viteNative({ assetExtensions: [".db"] })` |
-| `resolver.sourceExts` | Handled automatically (`.ios`/`.android`/`.native` + `.ts`/`.tsx`/`.js`/`.jsx`). `./file.js` also finds `file.android.js`, where Metro only takes the exact file |
+| `resolver.sourceExts` | Handled automatically (`.ios`/`.android`/`.native` + `.ts`/`.tsx`/`.js`/`.jsx`), in the order of Expo's or React Native's default config |
+| `resolver.unstable_conditionNames` | `viteNative({ resolve: { conditions: ["browser", "require"] } })` |
+| `resolver.resolverMainFields` | `viteNative({ resolve: { mainFields: ["react-native", "main"] } })` |
 | `maxWorkers` / `--max-workers` | `viteNative({ maxWorkers: 2 })` / `--max-workers` |
 | `transformer.babelTransformerPath` (`react-native-svg-transformer`) | Standard Vite plugin in `plugins: [...]` |
 | `withNativeWind(config, ...)` | Not supported yet |

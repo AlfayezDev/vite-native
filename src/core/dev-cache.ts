@@ -6,7 +6,7 @@ import { deserialize, serialize } from "node:v8";
 import type { SourceMapInput } from "@jridgewell/remapping";
 import type { ResolvedNativeOptions } from "./adapter.ts";
 
-const DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v5";
+const DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v6";
 
 const CONFIG_FILES = [
   "package.json",
@@ -37,6 +37,8 @@ export type CachedDevModuleEntry = {
   lineCount: number;
   specs: string[];
   optionalSpecs: string[];
+  /** The ones that only `require` loads. */
+  requiredSpecs: string[];
   /** Non-virtual resolved targets for `node_modules` files (virtual/asset targets are always re-resolved). */
   resolvedDeps?: Record<string, string>;
 };
@@ -104,6 +106,8 @@ export function computeDevCacheFingerprint(params: {
       stubbedFiles: options.stubbedFiles,
       stubbedDirectories: options.stubbedDirectories,
       singletons: options.singletons,
+      resolve: options.resolve,
+      sourceExtensions: options.sourceExtensions,
       adapter: options.adapter.name,
       define: Object.entries(define).sort(([a], [b]) => a.localeCompare(b)),
       alias: Object.entries(alias).sort(([a], [b]) => a.localeCompare(b)),

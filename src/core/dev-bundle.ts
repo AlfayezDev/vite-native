@@ -17,7 +17,7 @@ import {
   VIRTUAL_EMPTY,
   VIRTUAL_ENTRY,
 } from "./resolve.ts";
-import { isStrictModule } from "./strict-mode.ts";
+import { findImports, isStrictModule } from "./strict-mode.ts";
 import { expectsJavaScript, isUserNativePlugin, isWebOnlyPlugin, toJavaScript } from "./user-plugins.ts";
 
 export { VIRTUAL_EMPTY };
@@ -682,12 +682,17 @@ export class NativeDevBundler {
     this.diskCache.flushSync();
   }
 
-  private async resolveDep(spec: string, importer: string, optional = false): Promise<string> {
+  private async resolveDep(
+    spec: string,
+    importer: string,
+    { optional = false, required = false }: { optional?: boolean; required?: boolean },
+  ): Promise<string> {
+    const request = { kind: required ? ("require-call" as const) : ("import-statement" as const) };
     // Resolve `react-native` & `react-native/*` through `vite-native`'s own resolver first so a shared
     // web `resolve.alias: { "react-native": "react-native-web" }` in `vite.config.ts` never hijacks native.
     if (spec === "react-native" || spec.startsWith("react-native/")) {
       if (this.hasUserResolvers) {
-        const viaPlugins = await this.env.pluginContainer.resolveId(spec, importer);
+        const viaPlugins = await this.env.pluginContainer.resolveId(spec, importer, request);
         if (viaPlugins && !viaPlugins.external && !/[\\/]react-native-web[\\/]/.test(viaPlugins.id)) {
           return stripScriptQuery(viaPlugins.id);
         }
@@ -715,7 +720,7 @@ export class NativeDevBundler {
         if (directId) return stripScriptQuery(directId);
       }
     }
-    const resolved = await this.env.pluginContainer.resolveId(spec, importer);
+    const resolved = await this.env.pluginContainer.resolveId(spec, importer, request);
     if (!resolved) {
       if (optional) return `${VIRTUAL_OPTIONAL_PREFIX}${spec}`;
       throw new Error(`[vite-native] Could not resolve ${JSON.stringify(spec)} from ${importer}`);
@@ -890,7 +895,8 @@ export class NativeDevBundler {
   private async resolveDepsFromCache(id: string, cached: CachedDevModuleEntry): Promise<Record<string, string>> {
     const deps: Record<string, string> = {};
     if (cached.specs.length === 0) return deps;
-    const optSet = cached.optionalSpecs.length > 0 ? new Set(cached.optionalSpecs) : null;
+    const optional = new Set(cached.optionalSpecs);
+    const required = new Set(cached.requiredSpecs);
     const resolved = new Map<string, string>();
     const toResolve: string[] = [];
 
@@ -905,7 +911,13 @@ export class NativeDevBundler {
 
     if (toResolve.length > 0) {
       const resolvedList = await Promise.all(
-        toResolve.map(async (spec) => [spec, await this.resolveDep(spec, id, optSet?.has(spec) ?? false)] as const),
+        toResolve.map(async (spec) => {
+          const target = await this.resolveDep(spec, id, {
+            optional: optional.has(spec),
+            required: required.has(spec),
+          });
+          return [spec, target] as const;
+        }),
       );
       for (const [spec, target] of resolvedList) {
         resolved.set(spec, target);
@@ -1029,9 +1041,16 @@ export class NativeDevBundler {
     const specs = extractStaticRequires(cjsCode);
     const optionalSpecs =
       specs.length > 0 && TRY_BLOCK_RE.test(cjsCode) ? findTryGuardedRequires(cjsCode, id, this.options.root) : null;
+    const imports = findImports(transformedCode, id, this.options.root);
     const deps: Record<string, string> = {};
     const resolvedList = await Promise.all(
-      specs.map(async (spec) => [spec, await this.resolveDep(spec, id, optionalSpecs?.has(spec) ?? false)] as const),
+      specs.map(async (spec) => {
+        const target = await this.resolveDep(spec, id, {
+          optional: optionalSpecs?.has(spec),
+          required: !imports.has(spec),
+        });
+        return [spec, target] as const;
+      }),
     );
     for (const [spec, target] of resolvedList) deps[spec] = target;
 
@@ -1067,6 +1086,7 @@ export class NativeDevBundler {
           lineCount,
           specs,
           optionalSpecs: optionalSpecs ? [...optionalSpecs] : [],
+          requiredSpecs: specs.filter((spec) => !imports.has(spec)),
           ...(resolvedDeps ? { resolvedDeps } : {}),
         },
         rawMap,

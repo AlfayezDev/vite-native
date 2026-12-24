@@ -27,6 +27,7 @@ export type UserViteNativeConfig = Partial<
     | "stubbedFiles"
     | "stubbedDirectories"
     | "singletons"
+    | "resolve"
     | "adapter"
   >
 > & {
@@ -62,6 +63,7 @@ const SHARED_OPTION_KEYS = [
   "stubbedFiles",
   "stubbedDirectories",
   "singletons",
+  "resolve",
   "adapter",
 ] as const;
 
@@ -172,10 +174,15 @@ const COPY_PROPS_RE =
 const UNSAFE_COPY_PROPS_RE =
   /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,300}?:\s*\(\)\s*=>/;
 
-/** Patches esbuild/Rolldown's `__copyProps` helper for Hermes single-slot `for (let ...)` safety. */
+/**
+ * Patches esbuild/Rolldown's `__copyProps` helper for Hermes single-slot `for (let ...)` safety, and `__toESM` so that
+ * a default import from `.mjs` and `"type": "module"` files respects `__esModule`, as it does in Metro.
+ */
 export function patchCopyPropsForHermes(code: string, bundler: string): string {
   if (!code.includes("var __copyProps")) return code;
-  const patched = code.replace(COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),");
+  const patched = code
+    .replace(COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),")
+    .replace("isNodeMode || !mod || !mod.__esModule", "!mod || !mod.__esModule");
   if (UNSAFE_COPY_PROPS_RE.test(patched)) {
     throw new Error(`vite-native: failed to patch ${bundler} __copyProps for Hermes block-scoping safety`);
   }
@@ -337,10 +344,31 @@ export function readReactNativeVersion(root: string): string | undefined {
   return version;
 }
 
+/**
+ * What the default Metro config of the app would be: Expo's when it is installed, or else React Native's.
+ * Metro 0.88 reads `exports` from the package's root, which Expo 59 and React Native 0.89 are the first to do.
+ */
+function metroDefaults(root: string, reactNative: string | undefined) {
+  try {
+    const expo = createRequire(join(root, "package.json"))("expo/package.json") as { version: string };
+    return {
+      sourceExtensions: [".ts", ".tsx", ".mjs", ".js", ".jsx", ".json", ".cjs"],
+      exportsFromPackageRoot: Number.parseInt(expo.version, 10) >= 59,
+    };
+  } catch {
+    // Nightly versions are 0.0.0.
+    const minor = Number(reactNative?.split(".")[1]);
+    return {
+      sourceExtensions: [".js", ".jsx", ".json", ".ts", ".tsx"],
+      exportsFromPackageRoot: minor === 0 || minor >= 89,
+    };
+  }
+}
+
 export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNativeOptions {
   validateViteNativeOptions(options);
   const root = resolve(options.root ?? process.cwd());
-  readReactNativeVersion(root);
+  const defaults = metroDefaults(root, readReactNativeVersion(root));
   const dev = options.dev ?? false;
   const singletons = options.singletons
     ? [...new Set([...DEFAULT_SINGLETONS, ...options.singletons])]
@@ -365,6 +393,13 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
     stubbedFiles: options.stubbedFiles ?? [],
     stubbedDirectories: options.stubbedDirectories ?? [],
     singletons,
+    resolve: {
+      conditions: ["react-native", ...(options.resolve?.conditions ?? [])],
+      mainFields: options.resolve?.mainFields ?? ["react-native", "browser", "main"],
+      exportsFromPackageRoot: options.resolve?.exportsFromPackageRoot ?? defaults.exportsFromPackageRoot,
+      extraNodeModules: options.resolve?.extraNodeModules ?? {},
+    },
+    sourceExtensions: defaults.sourceExtensions,
     publicEnv: collectPublicEnv(root, options.env),
     cacheDir: options.cacheDir ?? join(root, ".vite-native", "cache"),
     resetCache: options.resetCache ?? false,

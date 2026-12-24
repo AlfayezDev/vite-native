@@ -12,6 +12,7 @@ import type { NativePlatform, ViteNativeOptions } from "./adapter.ts";
 import { saveAnalysisCache } from "./analysis-cache.ts";
 import { type DiscoveredAsset, writeReleaseAssets } from "./assets.ts";
 import { setDefaultNodeEnv } from "./babel.ts";
+import { platformExtensions } from "./files.ts";
 import {
   buildNativeDefines,
   loadUserViteNativeConfig,
@@ -21,7 +22,8 @@ import {
   type UserViteNativeConfig,
 } from "./options.ts";
 import { loadOxc } from "./oxc.ts";
-import { createNativeResolvePlugin, platformExtensions, VIRTUAL_ENTRY } from "./resolve.ts";
+import { aliasFields } from "./packages.ts";
+import { createNativeResolvePlugin, VIRTUAL_ENTRY } from "./resolve.ts";
 import { isStrictModule, separateStrictModules } from "./strict-mode.ts";
 import { createNativeTransformPlugins, type TransformStats } from "./transform.ts";
 import { createUserBuildPlugins, resolveUserPlugins } from "./user-plugins.ts";
@@ -279,7 +281,6 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
 
   const define = buildNativeDefines(options, userConfig.define);
   const minify = input.minify ?? !options.dev;
-  const extraExts = options.adapter.extensions?.(options.platform) ?? [];
 
   const tBundle0 = performance.now();
   const rolldown = await loadRolldown(options.root);
@@ -300,10 +301,10 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
       typescript: { onlyRemoveTypeImports: false },
     },
     resolve: {
-      extensions: [...platformExtensions(options.platform, extraExts)],
-      mainFields: ["react-native", "browser", "module", "main"],
-      aliasFields: [["react-native"], ["browser"]],
-      conditionNames: ["react-native", "import", "module", "default"],
+      extensions: [...platformExtensions(options)],
+      mainFields: options.resolve.mainFields,
+      aliasFields: aliasFields(options),
+      conditionNames: options.resolve.conditions,
       alias: Object.keys(mergedAlias).length > 0 ? mergedAlias : undefined,
     },
     plugins: [
