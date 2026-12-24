@@ -183,3 +183,30 @@ test("a file change runs the modules above it again, also with a cycle, and leav
     await server.close();
   }
 });
+
+test("a second save right after the first is not lost", async () => {
+  const options = { root, port: 0, host: "127.0.0.1", devMiddleware: false, loadViteConfig: false } as const;
+  const custom: NativeFrameworkAdapter = {
+    name: "saves",
+    virtualEntry: () => `require("./src/saved.js"); import.meta.hot.accept();`,
+  };
+  const saved = join(root, "src/saved.js");
+  writeFileSync(saved, `globalThis.RESULT = "before";`);
+  const server = await startNativeDevServer({ ...options, adapter: custom, platforms: ["android"] });
+  try {
+    await (await fetch(`${server.url}/index.bundle?platform=android&dev=true`)).text();
+    const socket = new WebSocket(`ws://127.0.0.1:${server.port}/__vite_native_hmr?platform=android`);
+    const formatted = new Promise<void>((done) => {
+      socket.addEventListener("message", ({ data }) => {
+        if (String(data).includes("saved")) writeFileSync(saved, `globalThis.RESULT = "formatted";`);
+        if (String(data).includes("formatted")) done();
+      });
+    });
+    await new Promise((done) => socket.addEventListener("open", done));
+    writeFileSync(saved, `globalThis.RESULT = "saved";`);
+    await formatted;
+    socket.close();
+  } finally {
+    await server.close();
+  }
+}, 10_000);

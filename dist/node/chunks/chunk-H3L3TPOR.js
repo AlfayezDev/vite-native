@@ -39,7 +39,7 @@ import {
 
 // src/core/dev-server.ts
 import { spawn } from "node:child_process";
-import { existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
+import { existsSync as existsSync3, readFileSync as readFileSync4, statSync as statSync2 } from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
 import { connect } from "node:net";
 import { extname as extname2, join as join2, relative as relative2, resolve as resolve3 } from "node:path";
@@ -1751,9 +1751,17 @@ function attachNativeDevProtocol(viteServer, setup, options) {
     }
   };
   let hmrChain = Promise.resolve();
-  const onFileEvent = (event) => (filePath) => {
+  const compiledVersion = /* @__PURE__ */ new Map();
+  const versionOf = (file) => statSync2(file, { throwIfNoEntry: false })?.mtimeMs;
+  const onFileEvent = (event, isRecheck = false) => (filePath) => {
     if (bundlers.size === 0) return;
+    if (!isRecheck && event !== "unlink") {
+      setTimeout(() => onFileEvent("change", true)(filePath), 75).unref();
+    }
     hmrChain = hmrChain.then(async () => {
+      const version = versionOf(filePath);
+      if (isRecheck && (version === void 0 || version === compiledVersion.get(filePath))) return;
+      compiledVersion.set(filePath, version);
       for (const [platform, bundler] of bundlers) {
         try {
           const patch = await bundler.handleFileEvent(event, filePath);
@@ -2010,6 +2018,7 @@ ${message}`);
       viteServer.watcher.off("add", onAdd);
       viteServer.watcher.off("unlink", onUnlink);
       for (const bundler of bundlers.values()) bundler.flushCache();
+      bundlers.clear();
       hmrWss.close();
       messageWss.close();
       for (const endpoint of Object.values(devMiddlewareEndpoints)) endpoint.close();

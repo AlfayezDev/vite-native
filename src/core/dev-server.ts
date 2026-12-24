@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import type { Server as HttpServer, IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
@@ -357,32 +357,44 @@ export function attachNativeDevProtocol(
   };
 
   let hmrChain = Promise.resolve();
-  const onFileEvent = (event: "change" | "add" | "unlink") => (filePath: string) => {
-    if (bundlers.size === 0) return;
-    hmrChain = hmrChain.then(async () => {
-      for (const [platform, bundler] of bundlers) {
-        try {
-          const patch = await bundler.handleFileEvent(event, filePath);
-          if (!patch) continue;
-          broadcastHmr(platform, {
-            type: "update",
-            modules: patch.modules,
-            changedIds: patch.changedIds,
-            inverseDeps: patch.inverseDeps,
-            changeId: patch.changeId,
-            elapsedMs: Math.round(patch.elapsedMs),
-          });
-          console.log(
-            `  [vite-native:${platform}] hmr ${patch.modules.length} module${patch.modules.length === 1 ? "" : "s"} (${Math.round(patch.elapsedMs)}ms)`,
-          );
-        } catch (error) {
-          const info = describeCompileError(error);
-          console.error(`  [vite-native:${platform}] compile error:\n${info.message}`);
-          broadcastHmr(platform, { type: "error", ...info });
-        }
+  /** When the version of a file that was last compiled was saved. */
+  const compiledVersion = new Map<string, number | undefined>();
+  const versionOf = (file: string) => statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+  const onFileEvent =
+    (event: "change" | "add" | "unlink", isRecheck = false) =>
+    (filePath: string) => {
+      if (bundlers.size === 0) return;
+      if (!isRecheck && event !== "unlink") {
+        // Vite's watcher leaves out a second change within 50 ms, such as that of a formatter.
+        setTimeout(() => onFileEvent("change", true)(filePath), 75).unref();
       }
-    });
-  };
+      hmrChain = hmrChain.then(async () => {
+        const version = versionOf(filePath);
+        if (isRecheck && (version === undefined || version === compiledVersion.get(filePath))) return;
+        compiledVersion.set(filePath, version);
+        for (const [platform, bundler] of bundlers) {
+          try {
+            const patch = await bundler.handleFileEvent(event, filePath);
+            if (!patch) continue;
+            broadcastHmr(platform, {
+              type: "update",
+              modules: patch.modules,
+              changedIds: patch.changedIds,
+              inverseDeps: patch.inverseDeps,
+              changeId: patch.changeId,
+              elapsedMs: Math.round(patch.elapsedMs),
+            });
+            console.log(
+              `  [vite-native:${platform}] hmr ${patch.modules.length} module${patch.modules.length === 1 ? "" : "s"} (${Math.round(patch.elapsedMs)}ms)`,
+            );
+          } catch (error) {
+            const info = describeCompileError(error);
+            console.error(`  [vite-native:${platform}] compile error:\n${info.message}`);
+            broadcastHmr(platform, { type: "error", ...info });
+          }
+        }
+      });
+    };
   const onChange = onFileEvent("change");
   const onAdd = onFileEvent("add");
   const onUnlink = onFileEvent("unlink");
@@ -661,6 +673,7 @@ export function attachNativeDevProtocol(
       viteServer.watcher.off("add", onAdd);
       viteServer.watcher.off("unlink", onUnlink);
       for (const bundler of bundlers.values()) bundler.flushCache();
+      bundlers.clear();
       hmrWss.close();
       messageWss.close();
       for (const endpoint of Object.values(devMiddlewareEndpoints)) endpoint.close();
@@ -668,10 +681,6 @@ export function attachNativeDevProtocol(
   };
 }
 
-/**
- * Starts a standalone Vite 8 dev server speaking React Native & Expo's `:8081` HTTP + WebSocket protocol
- * for both `android` and `ios` concurrently.
- */
 /** A wildcard listener can start next to one bound to a loopback address, and each then gets part of the requests. */
 export async function assertPortFree(port: number): Promise<void> {
   if (port === 0) return;
@@ -692,6 +701,10 @@ export async function assertPortFree(port: number): Promise<void> {
   }
 }
 
+/**
+ * Starts a standalone Vite 8 dev server speaking React Native & Expo's `:8081` HTTP + WebSocket protocol
+ * for both `android` and `ios` concurrently.
+ */
 export async function startNativeDevServer(input: NativeDevServerOptions = {}): Promise<NativeDevServerHandle> {
   const root = resolve(input.root ?? process.cwd());
   const port = validatePort(input.port ?? 8081, "startNativeDevServer({ port })");
