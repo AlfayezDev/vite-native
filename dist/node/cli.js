@@ -8,7 +8,7 @@ import {
   hasInstalledPackage,
   runDoctor,
   startNativeDevServer
-} from "./chunks/chunk-WD6RKEZM.js";
+} from "./chunks/chunk-UNMEUYPN.js";
 import {
   buildNativeBundle,
   validatePort
