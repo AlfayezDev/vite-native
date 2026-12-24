@@ -319,9 +319,28 @@ function collectPublicEnv(root: string, extra: Record<string, string> | undefine
   return out;
 }
 
+const MIN_REACT_NATIVE_MINOR = 84;
+
+/** Before 0.84, React Native's Hermes had no classes or private fields, and could not run this output. */
+export function readReactNativeVersion(root: string): string | undefined {
+  let version: string;
+  try {
+    ({ version } = createRequire(join(root, "package.json"))("react-native/package.json") as { version: string });
+  } catch {
+    return undefined;
+  }
+  const minor = Number(/^0\.(\d+)\./.exec(version)?.[1]);
+  // Nightly versions are 0.0.0.
+  if (minor > 0 && minor < MIN_REACT_NATIVE_MINOR) {
+    throw new Error(`vite-native: found React Native ${version}, 0.${MIN_REACT_NATIVE_MINOR}+ is required`);
+  }
+  return version;
+}
+
 export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNativeOptions {
   validateViteNativeOptions(options);
   const root = resolve(options.root ?? process.cwd());
+  readReactNativeVersion(root);
   const dev = options.dev ?? false;
   const singletons = options.singletons
     ? [...new Set([...DEFAULT_SINGLETONS, ...options.singletons])]

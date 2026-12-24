@@ -24,5 +24,7 @@ export declare function buildNativeDefines(options: Pick<ResolvedNativeOptions, 
 export declare function patchCopyPropsForHermes(code: string, bundler: string): string;
 export declare function isWebOnlyNativeAlias(key: string, replacement: string): boolean;
 export declare function loadUserViteNativeConfig(root: string, command: "serve" | "build"): Promise<UserViteNativeConfig>;
+/** Before 0.84, React Native's Hermes had no classes or private fields, and could not run this output. */
+export declare function readReactNativeVersion(root: string): string | undefined;
 export declare function resolveNativeOptions(options: ViteNativeOptions): ResolvedNativeOptions;
 export {};

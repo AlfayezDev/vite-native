@@ -2912,9 +2912,24 @@ function collectPublicEnv(root, extra) {
   }
   return out;
 }
+var MIN_REACT_NATIVE_MINOR = 84;
+function readReactNativeVersion(root) {
+  let version;
+  try {
+    ({ version } = createRequire5(join10(root, "package.json"))("react-native/package.json"));
+  } catch {
+    return void 0;
+  }
+  const minor = Number(/^0\.(\d+)\./.exec(version)?.[1]);
+  if (minor > 0 && minor < MIN_REACT_NATIVE_MINOR) {
+    throw new Error(`vite-native: found React Native ${version}, 0.${MIN_REACT_NATIVE_MINOR}+ is required`);
+  }
+  return version;
+}
 function resolveNativeOptions(options) {
   validateViteNativeOptions(options);
   const root = resolve7(options.root ?? process.cwd());
+  readReactNativeVersion(root);
   const dev = options.dev ?? false;
   const singletons = options.singletons ? [.../* @__PURE__ */ new Set([...DEFAULT_SINGLETONS, ...options.singletons])] : [...DEFAULT_SINGLETONS];
   return {
@@ -3267,7 +3282,6 @@ function applyPackageAlias(spec, alias) {
 function createNativeResolvePlugin(options, alias = {}, otherResolvers = { before: false, after: false }) {
   const appPkgAnchor = join12(options.root, "package.json");
   const requireFromApp = createRequire6(appPkgAnchor);
-  const requireFromPkg = createRequire6(join12(packageRoot, "package.json"));
   let reactNativeRoot;
   let requireFromRn;
   try {
@@ -3438,6 +3452,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
           extraExts
         );
         if (hit) return hit;
+        return requireFromRn?.resolve("@react-native/assets-registry/registry");
       }
       if (moduleName.startsWith("react-native/Libraries/") || moduleName.startsWith("react-native/src/")) {
         const subpath = moduleName.slice("react-native/".length);
@@ -3506,8 +3521,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       for (const candidate of [`${bareName}/`, bareName]) {
         for (const req of [
           ...importer && !importer.startsWith("\0") ? [createRequire6(importer)] : [],
-          requireFromApp,
-          requireFromPkg
+          requireFromApp
         ]) {
           try {
             const hit = req.resolve(candidate);
@@ -4484,6 +4498,7 @@ export {
   patchCopyPropsForHermes,
   isWebOnlyNativeAlias,
   loadUserViteNativeConfig,
+  readReactNativeVersion,
   resolveNativeOptions,
   VIRTUAL_ENTRY,
   VIRTUAL_EMPTY,

@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { findHermesc } from "../core/hermes.ts";
+import { readReactNativeVersion } from "../core/options.ts";
 import { resolveAppEntry } from "../react-native/entry.ts";
 
 export function hasInstalledPackage(projectRoot: string, pkgName: string): boolean {
@@ -37,8 +38,9 @@ export function runDoctor(projectRoot: string): number {
     return `v${pkg.version}`;
   });
   check("react-native", () => {
-    const pkg = req("react-native/package.json") as { version: string };
-    return `v${pkg.version}`;
+    const version = readReactNativeVersion(absRoot);
+    if (!version) throw new Error("not installed");
+    return `v${version}`;
   });
   check("hermesc", () => findHermesc(absRoot));
   check("entry (android)", () => {

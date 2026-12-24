@@ -22,6 +22,7 @@ import icon from "../assets/icon.png";
 export const output = { GREETING, UTIL_TAG, icon };
 `,
   );
+  symlinkWorkspacePackages(dir, ["react-native"]);
   return dir;
 }
 

@@ -104,9 +104,9 @@
   },
   "peerDependencies": {
     "@babel/core": "*",
-    "expo": ">=52.0.0",
-    "react": ">=18.0.0",
-    "react-native": ">=0.76.0",
+    "expo": ">=56.0.0",
+    "react": ">=19.0.0",
+    "react-native": ">=0.84.0",
     "react-refresh": ">=0.14.0",
     "vite": "^8.0.0"
   },

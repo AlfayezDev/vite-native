@@ -362,7 +362,6 @@ export function createNativeResolvePlugin(
 } {
   const appPkgAnchor = join(options.root, "package.json");
   const requireFromApp = createRequire(appPkgAnchor);
-  const requireFromPkg = createRequire(join(packageRoot, "package.json"));
   let reactNativeRoot: string | undefined;
   let requireFromRn: NodeRequire | undefined;
   try {
@@ -583,6 +582,8 @@ export function createNativeResolvePlugin(
           extraExts,
         );
         if (hit) return hit;
+        // Before 0.87, `Image` reads the registry of this separate package.
+        return requireFromRn?.resolve("@react-native/assets-registry/registry");
       }
       if (moduleName.startsWith("react-native/Libraries/") || moduleName.startsWith("react-native/src/")) {
         const subpath = moduleName.slice("react-native/".length);
@@ -678,7 +679,6 @@ export function createNativeResolvePlugin(
         for (const req of [
           ...(importer && !importer.startsWith("\0") ? [createRequire(importer)] : []),
           requireFromApp,
-          requireFromPkg,
         ]) {
           try {
             const hit = req.resolve(candidate);

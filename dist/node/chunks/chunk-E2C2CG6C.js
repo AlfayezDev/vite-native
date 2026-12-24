@@ -18,6 +18,7 @@ import {
   parseAstSync,
   patchCopyPropsForHermes,
   platformExtensions,
+  readReactNativeVersion,
   readStringLiteral,
   resolveAppEntry,
   resolveMainModuleName,
@@ -27,7 +28,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-LKZKHU7O.js";
+} from "./chunk-E6A5Y7A6.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -75,8 +76,9 @@ function runDoctor(projectRoot) {
     return `v${pkg.version}`;
   });
   check("react-native", () => {
-    const pkg = req("react-native/package.json");
-    return `v${pkg.version}`;
+    const version = readReactNativeVersion(absRoot);
+    if (!version) throw new Error("not installed");
+    return `v${version}`;
   });
   check("hermesc", () => findHermesc(absRoot));
   check("entry (android)", () => {

@@ -2,13 +2,13 @@ import {
   assertPortFree,
   attachNativeDevProtocol,
   createNativeEnvironmentSetup
-} from "./chunk-CQWTAKTZ.js";
+} from "./chunk-E2C2CG6C.js";
 import {
   buildNativeBundle,
   isWebOnlyNativeAlias,
   toTransformResult,
   validatePort
-} from "./chunk-LKZKHU7O.js";
+} from "./chunk-E6A5Y7A6.js";
 
 // src/plugins/vite.ts
 import { createServer as createHttpServer } from "node:http";

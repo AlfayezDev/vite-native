@@ -26,7 +26,45 @@ import {
 } from "../../src/react-native/expo-router.ts";
 import { PNG_2X2, repoRoot } from "../support/fixtures.ts";
 
+function callResolveId(
+  plugin: ReturnType<typeof createNativeResolvePlugin>["plugin"],
+  source: string,
+  importer: string,
+) {
+  const hook = plugin.resolveId;
+  const handler = (typeof hook === "function" ? hook : hook!.handler) as unknown as (
+    this: { resolve(): Promise<null> },
+    source: string,
+    importer: string,
+    options: unknown,
+  ) => Promise<unknown>;
+  return handler.call({ resolve: async () => null }, source, importer, {});
+}
+
 describe("Unit: Resolution, assets, expo-router & config patchers", () => {
+  test("refuses React Native versions whose Hermes cannot run the output", () => {
+    const dir = mkdtempSync(join(tmpdir(), "vn-rn-version-"));
+    const resolveWith = (version: string) => {
+      const root = mkdtempSync(join(dir, "app-"));
+      mkdirSync(join(root, "node_modules/react-native"), { recursive: true });
+      writeFileSync(join(root, "node_modules/react-native/package.json"), JSON.stringify({ version }));
+      try {
+        resolveNativeOptions({ root, platform: "android" });
+        return "accepted";
+      } catch (error) {
+        return (error as Error).message;
+      }
+    };
+    try {
+      expect(resolveWith("0.83.10")).toContain("found React Native 0.83.10, 0.84+ is required");
+      for (const version of ["0.84.0", "0.89.1", "0.90.0-rc.0", "0.0.0-20261224-nightly", "1.0.0"]) {
+        expect(resolveWith(version)).toBe("accepted");
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("platform extension resolution prefers platform > native > generic", () => {
     const dir = mkdtempSync(join(tmpdir(), "vn-resolve-"));
     try {
@@ -272,20 +310,46 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
 
       const opts = resolveNativeOptions({ root: dir, platform: "android", dev: false });
       const { plugin, context } = createNativeResolvePlugin(opts, { "@app": join(dir, "src") });
-      const hook = plugin.resolveId;
-      const handler = typeof hook === "function" ? hook : hook!.handler;
-      const resolved = await (
-        handler as unknown as (
-          this: { resolve(): Promise<null> },
-          s: string,
-          i?: string,
-          o?: unknown,
-        ) => Promise<unknown>
-      ).call({ resolve: async () => null }, "@app/assets/hero.png", join(dir, "src/Screen.tsx"), {});
+      const resolved = await callResolveId(plugin, "@app/assets/hero.png", join(dir, "src/Screen.tsx"));
 
       expect(typeof resolved).toBe("string");
       expect(String(resolved)).toContain("\0vite-native:asset:");
       expect(context.assets.size).toBe(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("registers images where the installed React Native reads them", async () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "vn-registry-")));
+    try {
+      const write = (file: string, content = "") => {
+        mkdirSync(join(dir, file, ".."), { recursive: true });
+        writeFileSync(join(dir, file), content);
+        return join(dir, file);
+      };
+      write("package.json", "{}");
+      write("node_modules/react-native/package.json", JSON.stringify({ version: "0.86.3" }));
+      const separate = write("node_modules/@react-native/assets-registry/registry.js");
+      const resolveRegistry = () => {
+        const { plugin } = createNativeResolvePlugin(resolveNativeOptions({ root: dir, platform: "android" }), {});
+        return callResolveId(plugin, "react-native/asset-registry", join(dir, "logo.png"));
+      };
+
+      expect(await resolveRegistry()).toBe(separate);
+      const builtIn = write("node_modules/react-native/src/asset-registry.js");
+      expect(await resolveRegistry()).toBe(builtIn);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("never resolves an app's missing import from vite-native's own dependencies", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "vn-missing-"));
+    try {
+      writeFileSync(join(dir, "package.json"), "{}");
+      const { plugin } = createNativeResolvePlugin(resolveNativeOptions({ root: dir, platform: "android" }), {});
+      expect(await callResolveId(plugin, "@babel/types", join(dir, "App.tsx"))).toBeNull();
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

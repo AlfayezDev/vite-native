@@ -1,10 +1,12 @@
 # Getting Started
 
-`vite-native` requires **Node 22+**, **Vite 8+**, and **React Native 0.76+**. It ships zero native C++/Kotlin/Swift code—it is a pure JavaScript/TypeScript devDependency that plugs into React Native's existing Gradle, Xcode, and `:8081` packager hooks.
+`vite-native` requires **Node 22+**, **Vite 8+**, and **React Native 0.84+** (Expo SDK 56+). It ships zero native C++/Kotlin/Swift code—it is a pure JavaScript/TypeScript devDependency that plugs into React Native's existing Gradle, Xcode, and `:8081` packager hooks.
 
 ```bash
 pnpm add -D vite-native vite
 ```
+
+Older React Native versions are refused with an error: their Hermes cannot run classes or private fields, which `vite-native` leaves in the output. `npx vite-native doctor` checks the versions of an app.
 
 > Make sure `@babel/core` is installed (already present in Expo projects and standard React Native templates) so selective Babel transforms can strip Flow from `node_modules/react-native` and run RN codegen.
 
