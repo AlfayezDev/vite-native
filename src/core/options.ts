@@ -348,12 +348,14 @@ export function readReactNativeVersion(root: string): string | undefined {
  * What the default Metro config of the app would be: Expo's when it is installed, or else React Native's.
  * Metro 0.88 reads `exports` from the package's root, which Expo 59 and React Native 0.89 are the first to do.
  */
-function metroDefaults(root: string, reactNative: string | undefined) {
+function metroDefaults(root: string, dev: boolean, reactNative: string | undefined) {
   try {
     const expo = createRequire(join(root, "package.json"))("expo/package.json") as { version: string };
     return {
       sourceExtensions: [".ts", ".tsx", ".mjs", ".js", ".jsx", ".json", ".cjs"],
       exportsFromPackageRoot: Number.parseInt(expo.version, 10) >= 59,
+      inlinePlatform: dev ? (false as const) : ("all" as const),
+      strictModules: true,
     };
   } catch {
     // Nightly versions are 0.0.0.
@@ -361,6 +363,8 @@ function metroDefaults(root: string, reactNative: string | undefined) {
     return {
       sourceExtensions: [".js", ".jsx", ".json", ".ts", ".tsx"],
       exportsFromPackageRoot: minor === 0 || minor >= 89,
+      inlinePlatform: dev ? ("not-imported" as const) : ("react-native" as const),
+      strictModules: false,
     };
   }
 }
@@ -368,8 +372,8 @@ function metroDefaults(root: string, reactNative: string | undefined) {
 export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNativeOptions {
   validateViteNativeOptions(options);
   const root = resolve(options.root ?? process.cwd());
-  const defaults = metroDefaults(root, readReactNativeVersion(root));
   const dev = options.dev ?? false;
+  const defaults = metroDefaults(root, dev, readReactNativeVersion(root));
   const singletons = options.singletons
     ? [...new Set([...DEFAULT_SINGLETONS, ...options.singletons])]
     : [...DEFAULT_SINGLETONS];
@@ -400,6 +404,8 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
       extraNodeModules: options.resolve?.extraNodeModules ?? {},
     },
     sourceExtensions: defaults.sourceExtensions,
+    inlinePlatform: defaults.inlinePlatform,
+    strictModules: defaults.strictModules,
     publicEnv: collectPublicEnv(root, options.env),
     cacheDir: options.cacheDir ?? join(root, ".vite-native", "cache"),
     resetCache: options.resetCache ?? false,

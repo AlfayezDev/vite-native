@@ -208,7 +208,7 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
     expect(foldPlatformSelect(dynamicSpread, "a.ts", "ios")).toBeNull();
 
     const unimported = `const z = Platform.select({ ios: 1, android: 2 });`;
-    expect(foldPlatformSelect(unimported, "a.ts", "ios")).toBeNull();
+    expect(foldPlatformSelect(unimported, "a.ts", "ios")).toBe("const z = (1);");
   });
 
   test("expo-router env rewrite and require.context virtualizer filter platforms cleanly", () => {

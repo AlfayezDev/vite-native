@@ -33,6 +33,11 @@ record("ES modules are strict", () => {
     return [self, named(), "throws"];
   }
 });
+for (const file of ["imported", "required"])
+  record(`Platform is replaced when ${file}`, () => {
+    const { values, ran } = file === "imported" ? require("./platform") : require("./platform-required");
+    return { ...(values as object), ran };
+  });
 const loose = require("./loose");
 record("other files are not", () => ({ ...loose, strict: 0, module: 0 }));
 record("unless they ask for it", () => ({ ...(loose.strict as () => object)() }));

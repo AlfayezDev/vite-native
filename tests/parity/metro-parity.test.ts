@@ -225,7 +225,7 @@ ${writeTrickyAssets(fx.root)}`,
     }
   }, 120_000);
 
-  test("foldPlatformSelect folds verified RN Platform.select & Platform.OS (including aliases) and never mutates shadowed bindings", () => {
+  test("foldPlatformSelect leaves renamed imports and local variables named Platform alone", () => {
     const src = `import { Platform, Platform as RNPlatform } from "react-native";
 export const realOs = Platform.OS;
 export const realSelect = Platform.select({ ios: "IOS_VAL", android: "ANDROID_VAL", default: "DEF" });
@@ -243,14 +243,14 @@ export function shadowedBlock() {
     expect(out).toContain(`export const realOs = "android";`);
     expect(out).toContain(`"ANDROID_VAL"`);
     expect(out).not.toContain(`"IOS_VAL"`);
-    expect(out).toContain(`"ALIAS_ANDROID"`);
-    expect(out).not.toContain(`"ALIAS_IOS"`);
+    expect(out).toContain(`RNPlatform.select({ ios: "ALIAS_IOS", android: "ALIAS_ANDROID" })`);
 
     // Execute transformed logic (stripping import) to prove shadowed bindings preserve runtime behavior.
-    const runnable = `${out!
-      .replace(/^import .*$/m, "")
-      .replaceAll("export const ", "const ")
-      .replaceAll("export function ", "function ")}
+    const runnable = `const RNPlatform = { select: (arms) => arms.android };
+${out!
+  .replace(/^import .*$/m, "")
+  .replaceAll("export const ", "const ")
+  .replaceAll("export function ", "function ")}
 globalThis.__OUT = {
   realOs,
   realSelect,

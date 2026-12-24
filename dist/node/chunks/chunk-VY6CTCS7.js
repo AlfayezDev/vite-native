@@ -30,7 +30,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-YVEVMBMJ.js";
+} from "./chunk-UCGTDS6F.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -1009,7 +1009,7 @@ var NativeDevBundler = class {
     }
     const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
     const loader = isVirtual ? id.endsWith(".ts") ? "ts" : "js" : esbuildLoaderFor(id);
-    const strict = isStrictModule(transformedCode, id, this.options.root);
+    const strict = isStrictModule(transformedCode, id, this.options);
     const cjs = await esbuildTransform(transformedCode, {
       loader,
       format: "cjs",

@@ -321,7 +321,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
             const marker = id.startsWith("\0")
               ? id.replaceAll("\0", "\\0")
               : relative(options.root, id).replaceAll("\\", "/");
-            isStrict.set(marker, () => isStrictModule(this.getModuleInfo(id)?.code ?? "", id, options.root));
+            isStrict.set(marker, () => isStrictModule(this.getModuleInfo(id)?.code ?? "", id, options));
           }
           const patched = patchRolldownCopyPropsForHermes(code);
           return patched === code ? null : { code: patched, map: null };
@@ -390,6 +390,7 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
     chunk.code.replace(/\n\/\/# sourceMappingURL=.*\s*$/, "\n"),
     map.mappings,
     isStrict,
+    options.strictModules,
   );
   map.mappings = separated.mappings;
   const bundled = minify ? minifyBundle(separated.code, map, options.root) : { code: separated.code, map };

@@ -1966,11 +1966,6 @@ function resolveReactCompilerConfig(options, tryResolve) {
     }
   };
 }
-var PLATFORM_MODULE_SOURCES = /* @__PURE__ */ new Set([
-  "react-native",
-  "react-native/Libraries/Utilities/Platform",
-  "react-native/Libraries/Utilities/Platform.js"
-]);
 function collectPatternNames2(pattern, out) {
   if (!pattern) return;
   if (pattern.type === "Identifier" && typeof pattern.name === "string") {
@@ -1992,157 +1987,99 @@ function collectPatternNames2(pattern, out) {
     }
   }
 }
-function collectRnPlatformBindings(program) {
-  const bindings = /* @__PURE__ */ new Set();
-  const body = Array.isArray(program.body) ? program.body : [];
-  for (const stmt of body) {
-    if (stmt.type === "ImportDeclaration" && stmt.importKind !== "type") {
-      const src = readStringLiteral(stmt.source);
-      if (!src || !PLATFORM_MODULE_SOURCES.has(src)) continue;
-      const specs = Array.isArray(stmt.specifiers) ? stmt.specifiers : [];
-      for (const spec of specs) {
-        if (spec.importKind === "type") continue;
-        const local = spec.local;
-        if (!local || typeof local.name !== "string") continue;
-        if (spec.type === "ImportDefaultSpecifier" && src !== "react-native") {
-          bindings.add(local.name);
-        } else if (spec.type === "ImportSpecifier") {
-          const imported = readKeyName(spec.imported);
-          if (imported === "Platform") bindings.add(local.name);
-        }
-      }
-    } else if (stmt.type === "VariableDeclaration" && Array.isArray(stmt.declarations)) {
-      for (const decl of stmt.declarations) {
-        const init = decl.init;
-        const id = decl.id;
-        if (!init || !id) continue;
-        const call = init.type === "CallExpression" ? init : init.type === "MemberExpression" && init.object?.type === "CallExpression" && readKeyName(init.property) === "Platform" ? init.object : null;
-        if (!call) continue;
-        const callee = call.callee;
-        const args = Array.isArray(call.arguments) ? call.arguments : [];
-        if (!callee || callee.type !== "Identifier" || callee.name !== "require" || args.length !== 1) continue;
-        const src = readStringLiteral(args[0]);
-        if (!src || !PLATFORM_MODULE_SOURCES.has(src)) continue;
-        if (init.type === "MemberExpression" && id.type === "Identifier" && typeof id.name === "string") {
-          bindings.add(id.name);
-        } else if (src !== "react-native" && id.type === "Identifier" && typeof id.name === "string") {
-          bindings.add(id.name);
-        } else if (id.type === "ObjectPattern" && Array.isArray(id.properties)) {
-          for (const prop of id.properties) {
-            if (!isObjectPropertyNode(prop) || prop.computed) continue;
-            if (readKeyName(prop.key) !== "Platform") continue;
-            const val = prop.value;
-            if (val?.type === "Identifier" && typeof val.name === "string") bindings.add(val.name);
-          }
-        }
-      }
+function collectBlockDeclarations(statements, out) {
+  for (const statement of statements) {
+    if (statement?.type === "VariableDeclaration") {
+      for (const { id } of statement.declarations) collectPatternNames2(id, out);
+    } else if (statement?.type === "FunctionDeclaration" || statement?.type === "ClassDeclaration") {
+      collectPatternNames2(statement.id, out);
     }
   }
-  return bindings;
 }
-function collectBlockDeclarations(stmts) {
-  const names = /* @__PURE__ */ new Set();
-  for (const stmt of stmts) {
-    if (stmt.type === "VariableDeclaration" && Array.isArray(stmt.declarations)) {
-      for (const d of stmt.declarations) collectPatternNames2(d.id, names);
-    } else if ((stmt.type === "FunctionDeclaration" || stmt.type === "ClassDeclaration") && stmt.id?.type === "Identifier") {
-      const name = stmt.id.name;
-      if (typeof name === "string") names.add(name);
-    }
+function isPlatformMember(value, property) {
+  const node = value;
+  if (node.type !== "MemberExpression" || node.optional) return false;
+  const object = node.object;
+  const key = node.property;
+  const name = node.computed ? readStringLiteral(key) : readKeyName(key);
+  return object.type === "Identifier" && object.name === "Platform" && name === property;
+}
+function findImportSource(program, name) {
+  for (const statement of program.body) {
+    if (statement.type !== "ImportDeclaration") continue;
+    const locals = statement.specifiers.map(({ local }) => local.name);
+    if (locals.includes(name)) return readStringLiteral(statement.source);
   }
-  return names;
+  return null;
 }
-var mayUsePlatform = (code) => code.includes("react-native") && (code.includes(".select") || code.includes(".OS"));
-function findPlatformConstants(code, id, platform, projectRoot) {
-  if (!mayUsePlatform(code)) return [];
+function pickArm(arms, platform) {
+  const byName = /* @__PURE__ */ new Map();
+  for (const arm of arms.properties) {
+    if (!isObjectPropertyNode(arm) || arm.computed) return null;
+    byName.set(readKeyName(arm.key), arm);
+  }
+  return byName.has(null) ? null : byName.get(platform) ?? byName.get("native") ?? byName.get("default");
+}
+var PLATFORM_RE = /\bPlatform\s*(?:\.\s*(?:select|OS)\b|\[)/;
+function findPlatformConstants(code, id, platform, projectRoot, inline) {
+  if (!PLATFORM_RE.test(code)) return [];
   const parsed = parseAstSync(code, id, { sourceType: "unambiguous", allowReturnOutsideFunction: true, projectRoot });
   if (!parsed) return [];
-  const platformNames = collectRnPlatformBindings(parsed.program);
-  if (platformNames.size === 0) return [];
+  if (inline !== "all") {
+    const source = findImportSource(parsed.program, "Platform");
+    if (source !== null && !(inline === "react-native" && /^react-native(\/|$)/.test(source))) return [];
+  }
   const replacements = [];
-  const visit = (node, shadowed, parent, parentKey) => {
-    if (!node || typeof node !== "object" || typeof node.type !== "string") return;
-    if (node.type === "CallExpression" && node.start != null && node.end != null) {
-      const callee = node.callee;
-      if (callee?.type === "MemberExpression" && !callee.computed && callee.object?.type === "Identifier" && typeof callee.object.name === "string" && platformNames.has(callee.object.name) && !shadowed.has(callee.object.name) && callee.property?.type === "Identifier" && callee.property.name === "select") {
-        const args = Array.isArray(node.arguments) ? node.arguments : [];
-        const obj = args.length === 1 ? args[0] : void 0;
-        if (obj?.type === "ObjectExpression" && Array.isArray(obj.properties)) {
-          const byKey = /* @__PURE__ */ new Map();
-          let canFold = true;
-          for (const prop of obj.properties) {
-            if (!isObjectPropertyNode(prop) || prop.computed || prop.method || prop.shorthand === void 0 && prop.type === "SpreadElement") {
-              canFold = false;
-              break;
-            }
-            const key = readKeyName(prop.key);
-            const value = prop.value;
-            if (!key || !value || value.start == null || value.end == null) {
-              canFold = false;
-              break;
-            }
-            byKey.set(key, value);
-          }
-          if (canFold) {
-            const picked = byKey.get(platform) ?? byKey.get("native") ?? byKey.get("default");
-            const linesBefore = picked ? "\n".repeat(countLines(code.slice(node.start, picked.start))) : "";
-            const text = picked ? `(${linesBefore}${code.slice(picked.start, picked.end)})` : "undefined";
-            replacements.push({ start: node.start, end: node.end, text });
-            return;
-          }
-        }
+  const visit = (node, isShadowed, parent, parentKey) => {
+    if (node.type === "CallExpression" && !node.optional && !isShadowed && isPlatformMember(node.callee, "select")) {
+      const [arms] = node.arguments;
+      const picked = arms?.type === "ObjectExpression" ? pickArm(arms, platform) : null;
+      if (picked === void 0) {
+        replacements.push({ start: node.start, end: node.end, text: "undefined" });
+        return;
       }
-    }
-    if (node.type === "MemberExpression" && !node.computed && node.start != null && node.end != null && !(parent?.type === "AssignmentExpression" && parentKey === "left") && !(parent?.type === "UpdateExpression" && parentKey === "argument")) {
-      const obj = node.object;
-      const prop = node.property;
-      if (obj?.type === "Identifier" && typeof obj.name === "string" && platformNames.has(obj.name) && !shadowed.has(obj.name) && prop?.type === "Identifier" && prop.name === "OS") {
-        replacements.push({ start: node.start, end: node.end, text: JSON.stringify(platform) });
+      if (picked) {
+        const value = picked.method ? picked : picked.value;
+        const key = JSON.stringify(readKeyName(picked.key));
+        replacements.push(
+          { start: node.start, end: value.start, text: picked.method ? "({" : "(" },
+          { start: value.end, end: node.end, text: picked.method ? `})[${key}]` : ")" }
+        );
+        visit(value, isShadowed, picked, "value");
         return;
       }
     }
-    let nextShadowed = shadowed;
-    const addShadowed = (names) => {
-      for (const n of names) {
-        if (platformNames.has(n)) {
-          if (nextShadowed === shadowed) nextShadowed = new Set(shadowed);
-          nextShadowed.add(n);
-        }
-      }
-    };
-    if (node.type === "FunctionDeclaration" || node.type === "FunctionExpression" || node.type === "ArrowFunctionExpression") {
-      const localNames = /* @__PURE__ */ new Set();
-      if (node.id?.type === "Identifier" && typeof node.id.name === "string") {
-        localNames.add(node.id.name);
-      }
-      if (Array.isArray(node.params)) {
-        for (const p of node.params) collectPatternNames2(p, localNames);
-      }
-      addShadowed(localNames);
-    } else if (node.type === "CatchClause") {
-      const localNames = /* @__PURE__ */ new Set();
-      collectPatternNames2(node.param, localNames);
-      addShadowed(localNames);
-    } else if (node.type === "BlockStatement" && Array.isArray(node.body)) {
-      addShadowed(collectBlockDeclarations(node.body));
-    } else if ((node.type === "ForStatement" || node.type === "ForInStatement" || node.type === "ForOfStatement") && (node.init?.type === "VariableDeclaration" || node.left?.type === "VariableDeclaration")) {
-      const decl = node.init ?? node.left;
-      addShadowed(collectBlockDeclarations([decl]));
+    const isWritten = parent?.type === "AssignmentExpression" && parentKey === "left" || parent?.type === "UpdateExpression";
+    if (!isShadowed && !isWritten && isPlatformMember(node, "OS") && (inline === "all" || !node.computed)) {
+      replacements.push({ start: node.start, end: node.end, text: JSON.stringify(platform) });
+      return;
     }
+    const declared = /* @__PURE__ */ new Set();
+    if (/Function/.test(node.type)) {
+      collectPatternNames2(node.id, declared);
+      for (const param of node.params ?? []) collectPatternNames2(param, declared);
+    } else if (node.type === "CatchClause") {
+      collectPatternNames2(node.param, declared);
+    } else if (node.type === "BlockStatement") {
+      collectBlockDeclarations(node.body, declared);
+    } else if (/^For/.test(node.type)) {
+      collectBlockDeclarations([node.init ?? node.left], declared);
+    }
+    const isInnerShadowed = isShadowed || declared.has("Platform");
     for (const [key, val] of Object.entries(node)) {
       if (key === "start" || key === "end" || key === "loc" || key === "range") continue;
       if (Array.isArray(val)) {
         for (const item of val) {
           if (item && typeof item === "object" && typeof item.type === "string") {
-            visit(item, nextShadowed, node, key);
+            visit(item, isInnerShadowed, node, key);
           }
         }
       } else if (val && typeof val === "object" && typeof val.type === "string") {
-        visit(val, nextShadowed, node, key);
+        visit(val, isInnerShadowed, node, key);
       }
     }
   };
-  visit(parsed.program, /* @__PURE__ */ new Set());
+  visit(parsed.program, false);
   return replacements;
 }
 function createReactBabelCompatPlugins(options) {
@@ -2249,23 +2186,22 @@ function createReactBabelCompatPlugins(options) {
       ] : []
     );
   }
-  if (!options.dev) {
+  if (options.inlinePlatform) {
     plugins.push({
       name: "vite-native:platform-select-fold",
       transform: {
         filter: {
           id: { include: /\.[cm]?[jt]sx?$/, exclude: [/^\0/] },
-          code: { include: /\.(?:select|OS)\b/ }
+          code: { include: PLATFORM_RE }
         },
         handler(rawCode, rawId) {
-          if (!mayUsePlatform(rawCode)) return null;
           const id = rawId.split("?")[0] ?? rawId;
           const edits = cachedAnalysis(
             options,
-            `platform-${options.platform}`,
+            `platform-${options.inlinePlatform}-${options.platform}`,
             rawCode,
             id,
-            () => findPlatformConstants(rawCode, id, options.platform, options.root)
+            () => findPlatformConstants(rawCode, id, options.platform, options.root, options.inlinePlatform)
           );
           return edits.length === 0 ? null : { code: applyReplacements(rawCode, edits), map: null };
         }
@@ -3016,26 +2952,30 @@ function readReactNativeVersion(root) {
   }
   return version;
 }
-function metroDefaults(root, reactNative) {
+function metroDefaults(root, dev, reactNative) {
   try {
     const expo = createRequire5(join11(root, "package.json"))("expo/package.json");
     return {
       sourceExtensions: [".ts", ".tsx", ".mjs", ".js", ".jsx", ".json", ".cjs"],
-      exportsFromPackageRoot: Number.parseInt(expo.version, 10) >= 59
+      exportsFromPackageRoot: Number.parseInt(expo.version, 10) >= 59,
+      inlinePlatform: dev ? false : "all",
+      strictModules: true
     };
   } catch {
     const minor = Number(reactNative?.split(".")[1]);
     return {
       sourceExtensions: [".js", ".jsx", ".json", ".ts", ".tsx"],
-      exportsFromPackageRoot: minor === 0 || minor >= 89
+      exportsFromPackageRoot: minor === 0 || minor >= 89,
+      inlinePlatform: dev ? "not-imported" : "react-native",
+      strictModules: false
     };
   }
 }
 function resolveNativeOptions(options) {
   validateViteNativeOptions(options);
   const root = resolve7(options.root ?? process.cwd());
-  const defaults = metroDefaults(root, readReactNativeVersion(root));
   const dev = options.dev ?? false;
+  const defaults = metroDefaults(root, dev, readReactNativeVersion(root));
   const singletons = options.singletons ? [.../* @__PURE__ */ new Set([...DEFAULT_SINGLETONS, ...options.singletons])] : [...DEFAULT_SINGLETONS];
   return {
     root,
@@ -3063,6 +3003,8 @@ function resolveNativeOptions(options) {
       extraNodeModules: options.resolve?.extraNodeModules ?? {}
     },
     sourceExtensions: defaults.sourceExtensions,
+    inlinePlatform: defaults.inlinePlatform,
+    strictModules: defaults.strictModules,
     publicEnv: collectPublicEnv(root, options.env),
     cacheDir: options.cacheDir ?? join11(root, ".vite-native", "cache"),
     resetCache: options.resetCache ?? false,
@@ -3649,10 +3591,10 @@ function parseModule(code, id, projectRoot) {
   if (result.errors.length === 0) return result.module;
   return oxc.parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" }).module;
 }
-function isStrictModule(code, id, projectRoot) {
+function isStrictModule(code, id, { root, strictModules }) {
   if (DIRECTIVE_RE.test(code)) return true;
-  if (!/\b(?:import|export)\b/.test(code)) return false;
-  return parseModule(code, id, projectRoot)?.hasModuleSyntax ?? /^\s*(?:import|export)\b/m.test(code);
+  if (!strictModules || !/\b(?:import|export)\b/.test(code)) return false;
+  return parseModule(code, id, root)?.hasModuleSyntax ?? /^\s*(?:import|export)\b/m.test(code);
 }
 function findImports(code, id, projectRoot) {
   const found = /* @__PURE__ */ new Set();
@@ -3763,7 +3705,7 @@ function moveMappings(mappings, order) {
 }
 var WRAPPED_CJS_RE = /^\tvar [\w$]+ = (?:\/\* @__PURE__ \*\/ )?__commonJSMin\(/;
 var SHARED_NAME_RE = /^\tvar ([\w$]+) = (?=(?:\/\* @__PURE__ \*\/ )?(?:__esmMin|__exportAll|__commonJSMin)\()/;
-function separateStrictModules(code, mappings, isStrict) {
+function separateStrictModules(code, mappings, isStrict, strictModules) {
   const lines = code.split("\n");
   const starts = [];
   for (let i = 1; i < lines.length; i++) {
@@ -3774,12 +3716,14 @@ function separateStrictModules(code, mappings, isStrict) {
   }
   const end = lines.lastIndexOf("})();");
   if (starts.length === 0 || end < 0) throw new Error("vite-native: could not find the modules in Rolldown's output");
+  const helpers = [];
   const loose = [];
   const strict = [];
   starts.forEach(({ line, marker }, index) => {
     const block = { from: line, to: starts[index + 1]?.line ?? end };
-    const isLoose = marker.startsWith("\\0rolldown/") || WRAPPED_CJS_RE.test(lines[line + 1] ?? "") && !isStrict.get(marker)();
-    (isLoose ? loose : strict).push(block);
+    const isCommonJs = WRAPPED_CJS_RE.test(lines[line + 1] ?? "");
+    if (marker.startsWith("\\0rolldown/")) helpers.push(block);
+    else ((isCommonJs ? isStrict.get(marker)() : strictModules) ? strict : loose).push(block);
   });
   const helper = lines.findIndex((line) => line.startsWith("	var __commonJSMin = "));
   if (helper >= 0) lines[helper] = lines[helper].replace("mod, mod.exports)", "mod, globalThis)");
@@ -3806,9 +3750,14 @@ function separateStrictModules(code, mappings, isStrict) {
   const open = `${shared.length > 0 ? `var ${shared.join(", ")};` : ""}(function() { "use strict";`;
   const text = (block) => lines.slice(block.from, block.to).join("\n");
   const tail = { from: end, to: lines.length };
+  const inner = [open, ...strict, "})();"];
+  const parts = [head, ...helpers, ...strictModules ? [...loose, ...inner] : [...inner, ...loose], tail];
   return {
-    code: [text(head), ...loose.map(text), open, ...strict.map(text), "})();", text(tail)].join("\n"),
-    mappings: moveMappings(mappings, [head, ...loose, null, ...strict, null, tail])
+    code: parts.map((part) => typeof part === "string" ? part : text(part)).join("\n"),
+    mappings: moveMappings(
+      mappings,
+      parts.map((part) => typeof part === "string" ? null : part)
+    )
   };
 }
 
@@ -4639,7 +4588,7 @@ async function buildNativeBundle(input) {
         renderChunk(code, { modules: modules2 }) {
           for (const id of Object.keys(modules2)) {
             const marker = id.startsWith("\0") ? id.replaceAll("\0", "\\0") : relative6(options.root, id).replaceAll("\\", "/");
-            isStrict.set(marker, () => isStrictModule(this.getModuleInfo(id)?.code ?? "", id, options.root));
+            isStrict.set(marker, () => isStrictModule(this.getModuleInfo(id)?.code ?? "", id, options));
           }
           const patched = patchRolldownCopyPropsForHermes(code);
           return patched === code ? null : { code: patched, map: null };
@@ -4690,7 +4639,8 @@ async function buildNativeBundle(input) {
   const separated = separateStrictModules(
     chunk.code.replace(/\n\/\/# sourceMappingURL=.*\s*$/, "\n"),
     map.mappings,
-    isStrict
+    isStrict,
+    options.strictModules
   );
   map.mappings = separated.mappings;
   const bundled = minify ? minifyBundle(separated.code, map, options.root) : { code: separated.code, map };

@@ -91,6 +91,9 @@ export type ViteNativeOptions = {
   adapter?: NativeFrameworkAdapter;
 };
 
+/** Expo replaces `"all"`, React Native those that are not imported, where `"react-native"` makes bundles smaller. */
+export type InlinePlatform = "all" | "react-native" | "not-imported" | false;
+
 export type ResolvedNativeOptions = {
   root: string;
   platform: NativePlatform;
@@ -118,6 +121,10 @@ export type ResolvedNativeOptions = {
   };
   /** In the order they are tried. Expo's Metro config and React Native's have different ones. */
   sourceExtensions: readonly string[];
+  /** Which `Platform.OS` and `Platform.select()` are replaced, depending on what `Platform` was imported from. */
+  inlinePlatform: InlinePlatform;
+  /** Whether ES modules run in strict mode without asking for it. */
+  strictModules: boolean;
   publicEnv: Record<string, string>;
   cacheDir: string;
   resetCache: boolean;

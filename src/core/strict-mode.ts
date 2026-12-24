@@ -1,3 +1,4 @@
+import type { ResolvedNativeOptions } from "./adapter.ts";
 import { loadOxc } from "./oxc.ts";
 
 const DIRECTIVE_RE = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|(["'])(?!use strict)[^\n"']*\1;?)*(["'])use strict\2/;
@@ -11,11 +12,15 @@ function parseModule(code: string, id: string, projectRoot?: string) {
   return oxc.parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" }).module;
 }
 
-/** Whether Metro runs this module in strict mode: ES modules always are, other files only when they ask for it. */
-export function isStrictModule(code: string, id: string, projectRoot?: string): boolean {
+/** Whether Metro runs this module in strict mode: those that ask for it, and with Expo's Babel preset all ES modules. */
+export function isStrictModule(
+  code: string,
+  id: string,
+  { root, strictModules }: Pick<ResolvedNativeOptions, "root" | "strictModules">,
+): boolean {
   if (DIRECTIVE_RE.test(code)) return true;
-  if (!/\b(?:import|export)\b/.test(code)) return false;
-  return parseModule(code, id, projectRoot)?.hasModuleSyntax ?? /^\s*(?:import|export)\b/m.test(code);
+  if (!strictModules || !/\b(?:import|export)\b/.test(code)) return false;
+  return parseModule(code, id, root)?.hasModuleSyntax ?? /^\s*(?:import|export)\b/m.test(code);
 }
 
 /** What a module imports. Its other dependencies come from `require`, which gets other files from some packages. */
@@ -143,11 +148,13 @@ const SHARED_NAME_RE = /^\tvar ([\w$]+) = (?=(?:\/\* @__PURE__ \*\/ )?(?:__esmMi
 /**
  * Rolldown puts every module in one function, which can only be strict or not as a whole. Metro decides per module, so
  * this leaves files that never asked for strict mode in the outer function and moves the rest into a strict one.
+ * ES modules share a scope, so they are all strict (`strictModules`), or none is.
  */
 export function separateStrictModules(
   code: string,
   mappings: string,
   isStrict: ReadonlyMap<string, () => boolean>,
+  strictModules: boolean,
 ): { code: string; mappings: string } {
   const lines = code.split("\n");
   const starts: { line: number; marker: string }[] = [];
@@ -160,13 +167,14 @@ export function separateStrictModules(
   const end = lines.lastIndexOf("})();");
   if (starts.length === 0 || end < 0) throw new Error("vite-native: could not find the modules in Rolldown's output");
 
+  const helpers: LineBlock[] = [];
   const loose: LineBlock[] = [];
   const strict: LineBlock[] = [];
   starts.forEach(({ line, marker }, index) => {
     const block = { from: line, to: starts[index + 1]?.line ?? end };
-    const isLoose =
-      marker.startsWith("\\0rolldown/") || (WRAPPED_CJS_RE.test(lines[line + 1] ?? "") && !isStrict.get(marker)!());
-    (isLoose ? loose : strict).push(block);
+    const isCommonJs = WRAPPED_CJS_RE.test(lines[line + 1] ?? "");
+    if (marker.startsWith("\\0rolldown/")) helpers.push(block);
+    else ((isCommonJs ? isStrict.get(marker)!() : strictModules) ? strict : loose).push(block);
   });
 
   // Rolldown passes `module.exports` as the top-level `this`. In Metro it is the global object, or nothing if strict.
@@ -198,8 +206,14 @@ export function separateStrictModules(
   const open = `${shared.length > 0 ? `var ${shared.join(", ")};` : ""}(function() { "use strict";`;
   const text = (block: LineBlock) => lines.slice(block.from, block.to).join("\n");
   const tail = { from: end, to: lines.length };
+  // ES modules run right away, so what they use comes first.
+  const inner = [open, ...strict, "})();"];
+  const parts = [head, ...helpers, ...(strictModules ? [...loose, ...inner] : [...inner, ...loose]), tail];
   return {
-    code: [text(head), ...loose.map(text), open, ...strict.map(text), "})();", text(tail)].join("\n"),
-    mappings: moveMappings(mappings, [head, ...loose, null, ...strict, null, tail]),
+    code: parts.map((part) => (typeof part === "string" ? part : text(part))).join("\n"),
+    mappings: moveMappings(
+      mappings,
+      parts.map((part) => (typeof part === "string" ? null : part)),
+    ),
   };
 }

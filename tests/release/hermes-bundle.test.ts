@@ -486,9 +486,10 @@ export default function App() {
       const cacheFile = join(dir, ".vite-native/cache/analysis-android.v8");
       const mark = () => {
         const saved = deserialize(readFileSync(cacheFile)) as { results: Map<string, unknown> };
-        for (const [key, edits] of saved.results) {
-          if (!key.startsWith("platform-") || !Array.isArray(edits)) continue;
-          for (const edit of edits as { text: string }[]) if (edit.text.includes("FIRST")) edit.text = '"FROM_CACHE"';
+        const start = readFileSync(app, "utf8").indexOf("Platform.select");
+        for (const edits of saved.results.values()) {
+          if (!Array.isArray(edits) || edits.length !== 2 || edits[0].start !== start) continue;
+          edits[1].text = ', "FROM_CACHE")';
         }
         writeFileSync(cacheFile, serialize(saved));
       };

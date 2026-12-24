@@ -1,10 +1,16 @@
 import { expect, test } from "bun:test";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { createBenchmarkFixture } from "../../benchmarks/fixtures.ts";
-import { runInBoth } from "../support/metro.ts";
+import { removeExpo, runInBoth } from "../support/metro.ts";
 
-type Package = { json?: Record<string, unknown>; files: string[]; paths?: string[]; sources?: Record<string, string> };
+type Package = {
+  json?: Record<string, unknown>;
+  files: string[];
+  paths?: string[];
+  sources?: Record<string, string>;
+  onlyExpo?: boolean;
+};
 
 const conditions = { import: "./import.mjs", require: "./require.cjs", default: "./default.js" };
 const variants = ["import.mjs", "require.cjs", "default.js"];
@@ -54,22 +60,12 @@ const packages: Record<string, Package> = {
     paths: ["a", "deep/b.js", "hidden/c", "lib/a"],
   },
   "subpaths-without-exports": {
-    files: [
-      "index.js",
-      "a.js",
-      "a.android.js",
-      "b.native.js",
-      "b.js",
-      "c/index.js",
-      "d.json",
-      "e.mjs",
-      "e.cjs",
-      "f.ts",
-      "f.js",
-    ],
-    paths: ["a", "a.js", "b", "b.js", "c", "d", "e", "f"],
+    files: ["index.js", "a.js", "a.android.js", "b.native.js", "b.js", "c/index.js", "d.json", "f.ts", "f.js"],
+    paths: ["a", "a.js", "b", "b.js", "c", "d", "f"],
     sources: { "d.json": `{ "file": "subpaths-without-exports/d.json" }` },
   },
+  // React Native's config only finds these by their full name.
+  "module-extensions": { files: ["index.js", "a.mjs", "a.cjs", "b.cjs"], paths: ["a", "b"], onlyExpo: true },
   "extension-order": {
     files: [
       "index.js",
@@ -148,7 +144,7 @@ const packages: Record<string, Package> = {
   // A CommonJS file and an ES module of a package, which load others.
   "loads-others": {
     files: [],
-    paths: ["module"],
+    paths: ["module.mjs"],
     sources: {
       "index.js": `module.exports = { file: [require("conditions").file, require("main-module").file, require("native-map-main").file] };`,
       "module.mjs": `import { file as a } from "conditions"; import { file as b } from "main-module"; export { file as c } from "condition-module"; export const file = [a, b];`,
@@ -181,7 +177,7 @@ const packages: Record<string, Package> = {
   // Both kinds of module, each loading CommonJS files.
   interop: {
     files: ["index.js"],
-    paths: ["typed", "script"],
+    paths: ["typed.mjs", "script"],
     sources: {
       "index.js": `module.exports = { file: "interop" };`,
       "compiled.js": `Object.defineProperty(exports, "__esModule", { value: true }); exports.default = "default"; exports.named = "named";`,
@@ -199,14 +195,15 @@ const packages: Record<string, Package> = {
   },
 };
 
-function writePackages(root: string): void {
+function writePackages(root: string, isExpo: boolean): void {
+  const included = Object.entries(packages).filter(([, { onlyExpo }]) => isExpo || !onlyExpo);
   const write = (file: string, text: string) => {
     mkdirSync(dirname(file), { recursive: true });
     writeFileSync(file, text);
   };
   const imports: string[] = [];
   const records: string[] = [];
-  for (const [name, { json, files, paths = [], sources = {} }] of Object.entries(packages)) {
+  for (const [name, { json, files, paths = [], sources = {} }] of included) {
     const dir = join(root, "node_modules", name);
     write(join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0", ...json }));
     for (const file of files) {
@@ -222,10 +219,7 @@ function writePackages(root: string): void {
       records.push(`lazy(${JSON.stringify(`import() ${id}`)}, () => import(${JSON.stringify(id)}));`);
     }
   }
-  const ids = Object.entries(packages).flatMap(([name, { paths = [] }]) => [
-    name,
-    ...paths.map((path) => `${name}/${path}`),
-  ]);
+  const ids = included.flatMap(([name, { paths = [] }]) => [name, ...paths.map((path) => `${name}/${path}`)]);
   write(
     join(root, "required.js"),
     ids.map((id) => `exports[${JSON.stringify(id)}] = () => require(${JSON.stringify(id)});`).join("\n"),
@@ -244,52 +238,55 @@ export const done = Promise.all(pending);
   );
 }
 
-test("imports and requires get the files that Metro picks", async () => {
-  const { root } = createBenchmarkFixture("starter");
-  try {
-    writePackages(root);
-    const installed = (path: string) => join(root, "node_modules", path);
-    const extraNodeModules = {
-      path: installed("main-directory"),
-      "extra-file": installed("subpaths/lib/a.js"),
-      "extra-package": installed("subpaths-without-exports"),
-      "extra-exports": installed("conditions"),
-      "extra-installed": installed("conditions"),
-      events: installed("conditions"),
-    };
-    const writeConfig = (settings: Record<string, unknown>) =>
-      writeFileSync(
-        join(root, "metro.config.js"),
-        `const config = require("expo/metro-config").getDefaultConfig(__dirname);
+for (const app of ["Expo", "React Native"])
+  test(`imports and requires get the files that Metro picks for ${app}`, async () => {
+    const { root } = createBenchmarkFixture("starter");
+    try {
+      if (app !== "Expo") removeExpo(root);
+      renameSync(join(root, "metro.config.js"), join(root, "metro.base.js"));
+      writePackages(root, app === "Expo");
+      const installed = (path: string) => join(root, "node_modules", path);
+      const extraNodeModules = {
+        path: installed("main-directory"),
+        "extra-file": installed("subpaths/lib/a.js"),
+        "extra-package": installed("subpaths-without-exports"),
+        "extra-exports": installed("conditions"),
+        "extra-installed": installed("conditions"),
+        events: installed("conditions"),
+      };
+      const writeConfig = (settings: Record<string, unknown>) =>
+        writeFileSync(
+          join(root, "metro.config.js"),
+          `const config = require("./metro.base");
 module.exports = { ...config, resolver: { ...config.resolver, ...${JSON.stringify(settings)} } };`,
-      );
-    writeConfig({ extraNodeModules });
-    for (const dev of [false, true]) {
-      const { metro, ours } = await runInBoth(root, "./packages", dev, { resolve: { extraNodeModules } });
-      expect({ dev, ...ours }).toEqual({ dev, ...metro });
-    }
+        );
+      writeConfig({ extraNodeModules });
+      for (const dev of [false, true]) {
+        const { metro, ours } = await runInBoth(root, "./packages", dev, { resolve: { extraNodeModules } });
+        expect({ dev, ...ours }).toEqual({ dev, ...metro });
+      }
 
-    // The same settings in both configs.
-    writeConfig({
-      extraNodeModules,
-      unstable_conditionNames: ["browser", "require", "react-native"],
-      resolverMainFields: ["browser", "main"],
-      unstable_resolveExportsFromPackageRoot: false,
-      unstable_applyBrowserSpecAfterExports: false,
-    });
-    const resolve = {
-      extraNodeModules,
-      conditions: ["browser", "require"],
-      mainFields: ["browser", "main"],
-      exportsFromPackageRoot: false,
-    };
-    for (const dev of [false, true]) {
-      const { metro, ours } = await runInBoth(root, "./packages", dev, { resolve });
-      expect(metro["import conditions"]).toBe("conditions/import.mjs");
-      expect(metro["import native-main"]).toBe("native-main/browser.js");
-      expect({ dev, ...ours }).toEqual({ dev, ...metro });
+      // The same settings in both configs.
+      writeConfig({
+        extraNodeModules,
+        unstable_conditionNames: ["browser", "require", "react-native"],
+        resolverMainFields: ["browser", "main"],
+        unstable_resolveExportsFromPackageRoot: false,
+        unstable_applyBrowserSpecAfterExports: false,
+      });
+      const resolve = {
+        extraNodeModules,
+        conditions: ["browser", "require"],
+        mainFields: ["browser", "main"],
+        exportsFromPackageRoot: false,
+      };
+      for (const dev of [false, true]) {
+        const { metro, ours } = await runInBoth(root, "./packages", dev, { resolve });
+        expect(metro["import conditions"]).toBe("conditions/import.mjs");
+        expect(metro["import native-main"]).toBe("native-main/browser.js");
+        expect({ dev, ...ours }).toEqual({ dev, ...metro });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
-}, 120_000);
+  }, 120_000);

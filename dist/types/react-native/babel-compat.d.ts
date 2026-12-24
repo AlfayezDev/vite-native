@@ -1,10 +1,10 @@
 import type { Plugin } from "vite";
-import type { NativePlatform, ResolvedNativeOptions } from "../core/adapter.js";
+import type { InlinePlatform, NativePlatform, ResolvedNativeOptions } from "../core/adapter.js";
 /**
- * Scope-safe constant folding for React Native's `Platform.select({ ios, android, native, default })`
- * and `Platform.OS` in production. Only folds verified imports of `Platform` from `react-native`
- * (including aliases like `import { Platform as RNPlatform }`) and never touches shadowed local bindings.
+ * Replaces `Platform.OS` and `Platform.select({ ios, android, native, default })` as Metro does: wherever the name is
+ * `Platform`, even if it is not React Native's. So code for the other platform is neither run nor bundled. Unlike
+ * Expo's Babel preset, this leaves a parameter or a local variable of that name alone.
  */
-export declare function foldPlatformSelect(code: string, id: string, platform: NativePlatform, projectRoot?: string): string | null;
+export declare function foldPlatformSelect(code: string, id: string, platform: NativePlatform, projectRoot?: string, inline?: InlinePlatform): string | null;
 /** Creates selective Babel plugins for Worklets/Reanimated, React Compiler, user Babel plugins, and prod `Platform.select`. */
 export declare function createReactBabelCompatPlugins(options: ResolvedNativeOptions): Plugin[];

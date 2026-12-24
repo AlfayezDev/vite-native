@@ -147,6 +147,17 @@ Run `npx vite-native doctor` first—it scans your `metro.config.*` and flags Me
 | Custom Babel plugin in `babel.config.js` | `viteNative({ babel: { plugins: [...], include: [...] } })` |
 | `metro.config.js` `watchFolders` (monorepos) | Native Vite / pnpm workspace resolution + `singletons` |
 
+### Differences From Metro
+
+`tests/parity` bundles the same code with Metro and `vite-native`, runs both and compares the results: which file each import gets, strict mode, class fields, `Platform`, module interop and more. It does so for Expo and for bare React Native, in development and release. These differences are known:
+
+- Release builds leave out code that nothing uses, which Metro keeps and runs. A module that only does something when it loads is kept, unless its package sets `"sideEffects": false`.
+- Class and function names are shortened in release builds, as Metro does, but to other names. Do not rely on `constructor.name`.
+- In a function that has its own variable or parameter called `Platform`, `Platform.OS` is left alone. Expo's Babel preset replaces that too.
+- In development, a file that both imports and requires the same package gets one file of it for both.
+- Bare React Native: ES modules with their own `"use strict"` do not run in strict mode in release builds.
+- Bare React Native before 0.89: Metro assigns class fields (`this.a = 1`) in release builds, where `vite-native` defines them.
+
 ### Known Boundaries
 
 - **`eas update` / `expo export`:** these run Metro when they bundle. To publish an update built by `vite-native`, export it first and tell EAS to skip its own bundler:
