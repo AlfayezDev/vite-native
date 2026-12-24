@@ -22,7 +22,7 @@ import {
 import type { NativePlatform, ResolvedNativeOptions, ViteNativeOptions } from "./adapter.ts";
 import { discoverAsset } from "./assets.ts";
 import { HMR_PATH, NativeDevBundler } from "./dev-bundle.ts";
-import { describeCompileError } from "./dev-errors.ts";
+import { codeFrameOf, describeCompileError } from "./dev-errors.ts";
 import { createDeviceLogger } from "./device-log.ts";
 import { platformExtensions } from "./files.ts";
 import {
@@ -554,18 +554,16 @@ export function attachNativeDevProtocol(
       const platform: NativePlatform =
         requested === "ios" || !(requested || bundlers.has("android")) ? "ios" : "android";
       const bundler = bundlers.get(platform);
-      const response: SymbolicateResponse = {
-        stack: bundler
-          ? bundler.symbolicate(body.stack)
-          : body.stack.map((f) => ({
-              file: f.file ?? null,
-              lineNumber: f.lineNumber ?? null,
-              column: f.column ?? null,
-              methodName: f.methodName ?? null,
-              collapse: false,
-            })),
-        codeFrame: null,
-      };
+      const stack = bundler
+        ? bundler.symbolicate(body.stack)
+        : body.stack.map((f) => ({
+            file: f.file ?? null,
+            lineNumber: f.lineNumber ?? null,
+            column: f.column ?? null,
+            methodName: f.methodName ?? null,
+            collapse: false,
+          }));
+      const response: SymbolicateResponse = { stack, codeFrame: codeFrameOf(stack) };
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.end(JSON.stringify(response));

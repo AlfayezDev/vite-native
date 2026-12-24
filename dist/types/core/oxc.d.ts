@@ -21,10 +21,21 @@ type OxcParseResult = {
             };
         }[];
         staticExports: readonly {
+            start: number;
+            end: number;
             entries: readonly {
+                exportName: {
+                    kind: "Name" | "Default" | "None";
+                    name: string | null;
+                    start: number | null;
+                };
+                importName: {
+                    kind: "Name" | "All" | "AllButDefault" | "None";
+                };
                 moduleRequest: {
                     value: string;
                 } | null;
+                isType: boolean;
             }[];
         }[];
         dynamicImports: readonly {

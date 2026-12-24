@@ -33,7 +33,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, s
 import { writeFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { deserialize, serialize } from "node:v8";
-var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v6";
+var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v7";
 var CONFIG_FILES = [
   "package.json",
   "tsconfig.json",
@@ -1523,6 +1523,143 @@ function resolveWithPlatformExtensions(basePath, extensions, importer, dirCache,
   return stem && [".ts", ".tsx", ".mts", ".cts", ".jsx"].map((ext) => stem + ext).find(isOk);
 }
 
+// src/core/module-interop.ts
+var DIRECTIVE_RE = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|(["'])(?!use strict)[^\n"']*\1;?)*(["'])use strict\2/;
+var FUNCTION_RE = /export\s+(?:async\s+)?function\b/y;
+var NONE = /* @__PURE__ */ new Set();
+function parseModule(code, id, projectRoot) {
+  const oxc = loadOxc(projectRoot);
+  if (!oxc) return void 0;
+  const lang = /\.[cm]?ts$/.test(id) ? "ts" : "tsx";
+  const result = oxc.parseSync(id, code, { lang, sourceType: "unambiguous" });
+  if (result.errors.length === 0) return result.module;
+  return oxc.parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" }).module;
+}
+function readModuleSyntax(code, id, { root, babelPreset }) {
+  const hasDirective = DIRECTIVE_RE.test(code);
+  const module = /\b(?:import|export)\b/.test(code) ? parseModule(code, id, root) : void 0;
+  if (!module) {
+    return {
+      isStrict: hasDirective,
+      imports: NONE,
+      exports: { names: [], stars: [], functions: NONE, writable: NONE }
+    };
+  }
+  const imports = new Set(module.staticImports.map(({ moduleRequest }) => moduleRequest.value));
+  for (const { moduleRequest } of module.dynamicImports) {
+    imports.add(code.slice(moduleRequest.start + 1, moduleRequest.end - 1));
+  }
+  const found = [];
+  const stars = [];
+  const functions = /* @__PURE__ */ new Set();
+  const local = /* @__PURE__ */ new Set();
+  for (const { start, end, entries } of module.staticExports) {
+    FUNCTION_RE.lastIndex = start;
+    const isFunction = FUNCTION_RE.test(code);
+    const isFrom = /^export\b[\s\S]*\}\s*from\b/.test(code.slice(start, end));
+    for (const { exportName, importName, moduleRequest, isType } of entries) {
+      if (moduleRequest) imports.add(moduleRequest.value);
+      if (isType) continue;
+      if (importName.kind === "AllButDefault") {
+        stars.push(moduleRequest.value);
+        continue;
+      }
+      const isDefault = exportName.kind === "Default";
+      const name = isDefault ? "default" : exportName.name;
+      if (isFunction) functions.add(name);
+      if (!moduleRequest) local.add(name);
+      found.push({ name, at: exportName.start ?? start, isFirst: isDefault || isFrom });
+    }
+  }
+  const isExpo = babelPreset === "expo";
+  const names = isExpo ? found.sort((a, b) => Number(b.isFirst) - Number(a.isFirst) || a.at - b.at).map(({ name }) => name) : found.map(({ name }) => name).sort();
+  return {
+    isStrict: hasDirective || isExpo && module.hasModuleSyntax,
+    imports,
+    exports: { names, stars, functions, writable: isExpo ? functions : local }
+  };
+}
+var COPY_PROPS_RE = /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,300}?:\s*)\(\)\s*=>\s*\3\[\2\],/g;
+var UNSAFE_COPY_PROPS_RE = /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,300}?:\s*\(\)\s*=>/;
+var TO_ESM = `(mod) => { if (mod && mod.__esModule) return mod; var target = Object.create(Object(mod) === mod ? mod : Object.prototype); if (mod) Object.keys(mod).forEach((key) => key === "default" || Object.defineProperty(target, key, { get: () => mod[key], enumerable: true })); return Object.defineProperty(target, "default", { value: mod, enumerable: true }); }`;
+function replaceHelpers(code, bundler, helpers) {
+  let patched = code.replace(COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),");
+  if (UNSAFE_COPY_PROPS_RE.test(patched)) {
+    throw new Error(`vite-native: failed to patch ${bundler} __copyProps for Hermes block-scoping safety`);
+  }
+  for (const [name, helper] of Object.entries(helpers)) {
+    const start = patched.search(new RegExp(`^\\t*var ${name} = `, "m"));
+    if (start < 0) continue;
+    const indent = /\t*/.exec(patched.slice(start))[0];
+    const length = patched.slice(start).search(new RegExp(`\\n(?=${indent}(?:var |//|__export\\()|\\n)`));
+    const lines = patched.slice(start, start + length).split("\n").length;
+    const replacement = `${indent}var ${name} = ${helper};${"\n".repeat(lines - 1)}`;
+    patched = patched.slice(0, start) + replacement + patched.slice(start + length);
+  }
+  return patched;
+}
+function sortExports(items, names) {
+  const position = new Map(names.map((name, index) => [name, index]));
+  const at = (name) => position.get(name) ?? names.length;
+  return items.map((item) => {
+    const [, quoted, plain, getter] = /^\s*(?:("(?:[^"\\]|\\.)*")|([^\s:]+)): (.*?),?\s*$/.exec(item);
+    return { name: quoted ? JSON.parse(quoted) : plain, getter: `${quoted ?? plain}: ${getter}` };
+  }).sort((a, b) => at(a.name) - at(b.name));
+}
+var METRO_EXPORTS_RUNTIME = `
+globalThis.__vn_interop = {
+  exportAll: function (target, all, writable) {
+    Object.keys(all).forEach(function (name) {
+      var set = writable && writable.indexOf(name) >= 0 ? function (value) {
+        Object.defineProperty(target, name, { value: value, writable: true, enumerable: true, configurable: true });
+      } : undefined;
+      Object.defineProperty(target, name, { get: all[name], set: set, enumerable: true, configurable: Boolean(set) });
+    });
+  },
+  toCommonJS: function (exports) {
+    return Object.defineProperty(exports, "__esModule", { value: true });
+  },
+  toESM: ${TO_ESM},
+};
+`;
+function applyMetroExports(code, { names, writable }) {
+  const patched = replaceHelpers(code, "esbuild", {
+    __export: "globalThis.__vn_interop.exportAll",
+    __toCommonJS: "globalThis.__vn_interop.toCommonJS",
+    __toESM: "globalThis.__vn_interop.toESM"
+  });
+  return patched.replace(/^(__export\([\w$]+, \{\n)([\s\S]*?)\n\}\);$/m, (_, start, items) => {
+    const lines = sortExports(items.split("\n"), names).map(({ getter }) => `  ${getter}`);
+    return `${start}${lines.join(",\n")}
+}${writable.size > 0 ? `, ${JSON.stringify([...writable])}` : ""});`;
+  });
+}
+async function applyMetroExportsToBundle(code, exportsOf) {
+  const patched = replaceHelpers(code, "Rolldown", {
+    __exportAll: `(all) => { var target = {}; Object.keys(all).forEach((name) => Object.defineProperty(target, name, { get: all[name][0] || all[name], set: all[name][1], enumerable: true })); return "__esModule" in target ? target : Object.defineProperty(target, "__esModule", { value: true }); }`,
+    __toCommonJS: "(mod) => mod",
+    __requireESM: "(mod) => mod",
+    __toESM: TO_ESM
+  });
+  let result = "";
+  let done = 0;
+  for (const match of patched.matchAll(/__exportAll\(\{(\s)([\s\S]*?)\s+\}(?:, \d+)?\);/g)) {
+    const [text, space, items] = match;
+    const above = patched.lastIndexOf("\n// ", match.index);
+    const list = await exportsOf(patched.slice(above + 4, patched.indexOf("\n", above + 4)));
+    if (!list) continue;
+    const sorted = sortExports(items.split("\n"), list.names).map(({ name, getter }) => {
+      const [, before, local] = /^(.*: )\(\) => ([\w$]+)$/.exec(getter) ?? [];
+      return local && list.functions.has(name) ? `${before}[() => ${local}, (_vn) => ${local} = _vn]` : getter;
+    });
+    const indent = /^\t*/.exec(items)[0];
+    result += `${patched.slice(done, match.index)}__exportAll({${space}${indent}${sorted.join(`,
+${indent}`)}${text.slice(text.lastIndexOf(items) + items.length)}`;
+    done = match.index + text.length;
+  }
+  return result + patched.slice(done);
+}
+
 // src/core/options.ts
 import { existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
 import { createRequire as createRequire5 } from "node:module";
@@ -2817,16 +2954,6 @@ function buildNativeDefines(options, extraDefine) {
   define["import.meta.env.MODE"] = JSON.stringify(mode);
   return define;
 }
-var COPY_PROPS_RE = /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,300}?:\s*)\(\)\s*=>\s*\3\[\2\],/g;
-var UNSAFE_COPY_PROPS_RE = /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,300}?:\s*\(\)\s*=>/;
-function patchCopyPropsForHermes(code, bundler) {
-  if (!code.includes("var __copyProps")) return code;
-  const patched = code.replace(COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),").replace("isNodeMode || !mod || !mod.__esModule", "!mod || !mod.__esModule");
-  if (UNSAFE_COPY_PROPS_RE.test(patched)) {
-    throw new Error(`vite-native: failed to patch ${bundler} __copyProps for Hermes block-scoping safety`);
-  }
-  return patched;
-}
 function isWebOnlyNativeAlias(key, replacement) {
   const normTarget = replacement.replaceAll("\\", "/");
   return (key === "react-native" || key.startsWith("react-native/")) && (normTarget === "react-native-web" || normTarget.startsWith("react-native-web/") || normTarget.includes("/react-native-web/"));
@@ -2959,7 +3086,7 @@ function metroDefaults(root, dev, reactNative) {
       sourceExtensions: [".ts", ".tsx", ".mjs", ".js", ".jsx", ".json", ".cjs"],
       exportsFromPackageRoot: Number.parseInt(expo.version, 10) >= 59,
       inlinePlatform: dev ? false : "all",
-      strictModules: true
+      babelPreset: "expo"
     };
   } catch {
     const minor = Number(reactNative?.split(".")[1]);
@@ -2967,7 +3094,7 @@ function metroDefaults(root, dev, reactNative) {
       sourceExtensions: [".js", ".jsx", ".json", ".ts", ".tsx"],
       exportsFromPackageRoot: minor === 0 || minor >= 89,
       inlinePlatform: dev ? "not-imported" : "react-native",
-      strictModules: false
+      babelPreset: "react-native"
     };
   }
 }
@@ -3004,7 +3131,7 @@ function resolveNativeOptions(options) {
     },
     sourceExtensions: defaults.sourceExtensions,
     inlinePlatform: defaults.inlinePlatform,
-    strictModules: defaults.strictModules,
+    babelPreset: defaults.babelPreset,
     publicEnv: collectPublicEnv(root, options.env),
     cacheDir: options.cacheDir ?? join11(root, ".vite-native", "cache"),
     resetCache: options.resetCache ?? false,
@@ -3582,33 +3709,6 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
 }
 
 // src/core/strict-mode.ts
-var DIRECTIVE_RE = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|(["'])(?!use strict)[^\n"']*\1;?)*(["'])use strict\2/;
-function parseModule(code, id, projectRoot) {
-  const oxc = loadOxc(projectRoot);
-  if (!oxc) return void 0;
-  const lang = /\.[cm]?ts$/.test(id) ? "ts" : "tsx";
-  const result = oxc.parseSync(id, code, { lang, sourceType: "unambiguous" });
-  if (result.errors.length === 0) return result.module;
-  return oxc.parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" }).module;
-}
-function isStrictModule(code, id, { root, strictModules }) {
-  if (DIRECTIVE_RE.test(code)) return true;
-  if (!strictModules || !/\b(?:import|export)\b/.test(code)) return false;
-  return parseModule(code, id, root)?.hasModuleSyntax ?? /^\s*(?:import|export)\b/m.test(code);
-}
-function findImports(code, id, projectRoot) {
-  const found = /* @__PURE__ */ new Set();
-  if (!/\b(?:import|export)\b/.test(code)) return found;
-  const module = parseModule(code, id, projectRoot);
-  for (const { moduleRequest } of module?.staticImports ?? []) found.add(moduleRequest.value);
-  for (const { entries } of module?.staticExports ?? []) {
-    for (const { moduleRequest } of entries) if (moduleRequest) found.add(moduleRequest.value);
-  }
-  for (const { moduleRequest } of module?.dynamicImports ?? []) {
-    found.add(code.slice(moduleRequest.start + 1, moduleRequest.end - 1));
-  }
-  return found;
-}
 var BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 var DIGITS = new Uint8Array(128);
 for (let i = 0; i < BASE64.length; i++) DIGITS[BASE64.charCodeAt(i)] = i;
@@ -3705,12 +3805,12 @@ function moveMappings(mappings, order) {
 }
 var WRAPPED_CJS_RE = /^\tvar [\w$]+ = (?:\/\* @__PURE__ \*\/ )?__commonJSMin\(/;
 var SHARED_NAME_RE = /^\tvar ([\w$]+) = (?=(?:\/\* @__PURE__ \*\/ )?(?:__esmMin|__exportAll|__commonJSMin)\()/;
-function separateStrictModules(code, mappings, isStrict, strictModules) {
+function separateStrictModules(code, mappings, syntaxOf, strictModules) {
   const lines = code.split("\n");
   const starts = [];
   for (let i = 1; i < lines.length; i++) {
     const text2 = lines[i];
-    if (text2.startsWith("// ") && lines[i - 1] === "" && isStrict.has(text2.slice(3))) {
+    if (text2.startsWith("// ") && lines[i - 1] === "" && syntaxOf.has(text2.slice(3))) {
       starts.push({ line: i, marker: text2.slice(3) });
     }
   }
@@ -3723,7 +3823,7 @@ function separateStrictModules(code, mappings, isStrict, strictModules) {
     const block = { from: line, to: starts[index + 1]?.line ?? end };
     const isCommonJs = WRAPPED_CJS_RE.test(lines[line + 1] ?? "");
     if (marker.startsWith("\\0rolldown/")) helpers.push(block);
-    else ((isCommonJs ? isStrict.get(marker)() : strictModules) ? strict : loose).push(block);
+    else ((isCommonJs ? syntaxOf.get(marker)().isStrict : strictModules) ? strict : loose).push(block);
   });
   const helper = lines.findIndex((line) => line.startsWith("	var __commonJSMin = "));
   if (helper >= 0) lines[helper] = lines[helper].replace("mod, mod.exports)", "mod, globalThis)");
@@ -4465,9 +4565,6 @@ ${res.stderr || res.stdout}`);
   }
   return { hermescMs, hbcBytes: statSync5(params.hbcPath).size };
 }
-function patchRolldownCopyPropsForHermes(code) {
-  return patchCopyPropsForHermes(code, "Rolldown");
-}
 async function loadRolldown(projectRoot) {
   const tryLoadFrom = async (anchor) => {
     try {
@@ -4554,7 +4651,7 @@ async function buildNativeBundle(input) {
   const minify = input.minify ?? !options.dev;
   const tBundle0 = performance.now();
   const rolldown = await loadRolldown(options.root);
-  const isStrict = /* @__PURE__ */ new Map();
+  const syntaxOf = /* @__PURE__ */ new Map();
   const bundle = await rolldown({
     input: VIRTUAL_ENTRY,
     cwd: options.root,
@@ -4584,13 +4681,35 @@ async function buildNativeBundle(input) {
       ...transformPlugins,
       ...userPlugins.normal,
       {
-        name: "vite-native:hermes-copy-props",
-        renderChunk(code, { modules: modules2 }) {
+        name: "vite-native:metro-interop",
+        async renderChunk(code, { modules: modules2 }) {
+          const idOf = /* @__PURE__ */ new Map();
+          const known = /* @__PURE__ */ new Map();
+          const read = (id) => {
+            const syntax = known.get(id) ?? readModuleSyntax(this.getModuleInfo(id)?.code ?? "", id, options);
+            known.set(id, syntax);
+            return syntax;
+          };
+          const listNames = async (id, seen) => {
+            if (seen.has(id)) return [];
+            seen.add(id);
+            const { names, stars } = read(id).exports;
+            const found = [...names];
+            for (const star of stars) {
+              const target = await this.resolve(star, id);
+              if (target) found.push(...await listNames(target.id, seen));
+            }
+            return found;
+          };
           for (const id of Object.keys(modules2)) {
             const marker = id.startsWith("\0") ? id.replaceAll("\0", "\\0") : relative6(options.root, id).replaceAll("\\", "/");
-            isStrict.set(marker, () => isStrictModule(this.getModuleInfo(id)?.code ?? "", id, options));
+            idOf.set(marker, id);
+            syntaxOf.set(marker, () => read(id));
           }
-          const patched = patchRolldownCopyPropsForHermes(code);
+          const patched = await applyMetroExportsToBundle(code, async (marker) => {
+            const id = idOf.get(marker);
+            return id === void 0 ? void 0 : { ...read(id).exports, names: [...new Set(await listNames(id, /* @__PURE__ */ new Set()))] };
+          });
           return patched === code ? null : { code: patched, map: null };
         }
       }
@@ -4639,8 +4758,8 @@ async function buildNativeBundle(input) {
   const separated = separateStrictModules(
     chunk.code.replace(/\n\/\/# sourceMappingURL=.*\s*$/, "\n"),
     map.mappings,
-    isStrict,
-    options.strictModules
+    syntaxOf,
+    options.babelPreset === "expo"
   );
   map.mappings = separated.mappings;
   const bundled = minify ? minifyBundle(separated.code, map, options.root) : { code: separated.code, map };
@@ -4767,6 +4886,9 @@ export {
   walkAst,
   readStringLiteral,
   platformExtensions,
+  readModuleSyntax,
+  METRO_EXPORTS_RUNTIME,
+  applyMetroExports,
   toTransformResult,
   resolveAppEntry,
   resolveMainModuleName,
@@ -4780,7 +4902,6 @@ export {
   loadVite,
   mergeUserViteConfig,
   buildNativeDefines,
-  patchCopyPropsForHermes,
   isWebOnlyNativeAlias,
   loadUserViteNativeConfig,
   readReactNativeVersion,
@@ -4790,11 +4911,8 @@ export {
   VIRTUAL_ASSET_PREFIX,
   stripScriptQuery,
   createNativeResolvePlugin,
-  isStrictModule,
-  findImports,
   createNativeTransformPlugins,
   findHermesc,
   compileToHermesBytecode,
-  patchRolldownCopyPropsForHermes,
   buildNativeBundle
 };

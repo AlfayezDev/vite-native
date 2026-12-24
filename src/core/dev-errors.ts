@@ -1,4 +1,7 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute } from "node:path";
+import { codeFrameColumns } from "@babel/code-frame";
+import type { SymbolicateOutputFrame, SymbolicateResponse } from "../types/protocol.ts";
 
 export type CompileErrorInfo = {
   /** Worded so LogBox shows a "Syntax Error" screen with a code frame instead of a JS exception. */
@@ -20,17 +23,19 @@ type BundlerError = {
   errors?: readonly BundlerError[];
 };
 
-function codeFrame(source: string, line: number, column: number): string {
-  const lines = source.split("\n");
-  const first = Math.max(1, line - 2);
-  const last = Math.min(lines.length, line + 3);
-  const width = String(last).length;
-  const out: string[] = [];
-  for (let n = first; n <= last; n++) {
-    out.push(`${n === line ? ">" : " "} ${String(n).padStart(width)} | ${lines[n - 1]}`);
-    if (n === line) out.push(`  ${" ".repeat(width)} | ${" ".repeat(column)}^`);
+/** The code around the first frame outside of packages, or the first frame if there is none, as Metro picks it. */
+export function codeFrameOf(stack: readonly SymbolicateOutputFrame[]): SymbolicateResponse["codeFrame"] {
+  const isCollapsed = stack.every(({ collapse }) => collapse);
+  for (const { file, lineNumber, column, collapse } of stack) {
+    if ((collapse && !isCollapsed) || lineNumber === null || !file || !isAbsolute(file) || !existsSync(file)) continue;
+    const start = { line: lineNumber, column: (column ?? 0) + 1 };
+    return {
+      content: codeFrameColumns(readFileSync(file, "utf8"), { start }, { forceColor: true }),
+      location: { row: lineNumber, column: column ?? 0 },
+      fileName: file,
+    };
   }
-  return out.join("\n");
+  return null;
 }
 
 export function describeCompileError(error: unknown): CompileErrorInfo {
@@ -57,7 +62,7 @@ export function describeCompileError(error: unknown): CompileErrorInfo {
   const isOriginalLine = loc.lineText === undefined || source?.split("\n")[line - 1] === loc.lineText;
   if (source === undefined || !isOriginalLine) return { message: err.message ?? String(error), filename };
   return {
-    message: `SyntaxError: ${filename}: ${text} (${line}:${column})\n\n${codeFrame(source, line, column)}`,
+    message: `SyntaxError: ${filename}: ${text} (${line}:${column})\n\n${codeFrameColumns(source, { start: { line, column: column + 1 } })}`,
     filename,
     line,
     column,

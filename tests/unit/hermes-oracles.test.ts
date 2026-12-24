@@ -4,12 +4,16 @@ import { transformSync as esbuildTransformSync } from "esbuild";
 import {
   extractStaticRequires,
   findTryGuardedRequires,
-  patchEsbuildCopyPropsForHermes,
   rewriteDynamicImportsForHermes,
 } from "../../src/core/dev-bundle.ts";
-import { patchRolldownCopyPropsForHermes } from "../../src/core/hermes.ts";
+import {
+  applyMetroExports,
+  applyMetroExportsToBundle,
+  METRO_EXPORTS_RUNTIME,
+  readModuleSyntax,
+} from "../../src/core/module-interop.ts";
 import { isFlowFile, needsLoopBlockScoping } from "../../src/core/transform.ts";
-import { loadRolldownForTest } from "../support/fixtures.ts";
+import { loadRolldownForTest, repoRoot } from "../support/fixtures.ts";
 
 function simulateHermesLegacyForLet(code: string): string {
   return code.replace(/for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\b/g, "var $1; for ($1 of");
@@ -17,21 +21,27 @@ function simulateHermesLegacyForLet(code: string): string {
 
 describe("Unit: Hermes mutation oracles & require scanner", () => {
   test("Hermes single-slot for-let mutation proof: esbuild __copyProps", () => {
-    const src = `
-      export const key = "collide";
-      export function alpha() { return "ALPHA"; }
-      export function beta() { return "BETA"; }
-    `;
+    const src = `export const key = "collide"; export * from "./star";`;
+    const star = { alpha: () => "ALPHA", beta: () => "BETA" };
     const cjs = esbuildTransformSync(src, { format: "cjs", target: "es2022" }).code;
     expect(cjs).toContain("for (let key2 of __getOwnPropNames(from))");
 
     const broken = { exports: {} as Record<string, unknown> };
-    vm.runInNewContext(simulateHermesLegacyForLet(cjs), { module: broken, exports: broken.exports });
-    expect(broken.exports.alpha).toBe("collide");
+    vm.runInNewContext(simulateHermesLegacyForLet(cjs), {
+      module: broken,
+      exports: broken.exports,
+      require: () => star,
+    });
+    expect((broken.exports.alpha as () => string)()).toBe("BETA");
 
-    const patched = patchEsbuildCopyPropsForHermes(cjs);
+    const { exports } = readModuleSyntax(src, "a.js", { root: repoRoot, babelPreset: "expo" });
+    const patched = METRO_EXPORTS_RUNTIME + applyMetroExports(cjs, exports);
     const fixed = { exports: {} as Record<string, () => string> };
-    vm.runInNewContext(simulateHermesLegacyForLet(patched), { module: fixed, exports: fixed.exports });
+    vm.runInNewContext(simulateHermesLegacyForLet(patched), {
+      module: fixed,
+      exports: fixed.exports,
+      require: () => star,
+    });
     expect(fixed.exports.alpha!()).toBe("ALPHA");
     expect(fixed.exports.beta!()).toBe("BETA");
   });
@@ -47,7 +57,8 @@ describe("Unit: Hermes mutation oracles & require scanner", () => {
           name: "inline-copy-props",
           resolveId: (id: string) => id,
           load: (id: string) => {
-            if (id === "\0entry") return `import * as m from "\0cjs"; globalThis.__RES = [m.a(), m.b()];`;
+            if (id === "\0entry") return `import * as m from "\0star"; globalThis.__RES = [m.a(), m.b()];`;
+            if (id === "\0star") return `export * from "\0cjs";`;
             if (id === "\0cjs") return `module.exports = { a() { return "A"; }, b() { return "B"; } };`;
             return null;
           },
@@ -66,7 +77,7 @@ describe("Unit: Hermes mutation oracles & require scanner", () => {
     vm.runInNewContext(simulateHermesLegacyForLet(raw), broken);
     expect(broken.__RES).toEqual(["B", "B"]);
 
-    const patched = patchRolldownCopyPropsForHermes(raw);
+    const patched = await applyMetroExportsToBundle(raw, async () => undefined);
     const fixed: Record<string, unknown> = {};
     fixed.globalThis = fixed;
     vm.runInNewContext(simulateHermesLegacyForLet(patched), fixed);

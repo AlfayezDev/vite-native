@@ -13,18 +13,18 @@ import { saveAnalysisCache } from "./analysis-cache.ts";
 import { type DiscoveredAsset, writeReleaseAssets } from "./assets.ts";
 import { setDefaultNodeEnv } from "./babel.ts";
 import { platformExtensions } from "./files.ts";
+import { applyMetroExportsToBundle, type ModuleSyntax, readModuleSyntax } from "./module-interop.ts";
 import {
   buildNativeDefines,
   loadUserViteNativeConfig,
   mergeUserViteConfig,
-  patchCopyPropsForHermes,
   resolveNativeOptions,
   type UserViteNativeConfig,
 } from "./options.ts";
 import { loadOxc } from "./oxc.ts";
 import { aliasFields } from "./packages.ts";
 import { createNativeResolvePlugin, VIRTUAL_ENTRY } from "./resolve.ts";
-import { isStrictModule, separateStrictModules } from "./strict-mode.ts";
+import { separateStrictModules } from "./strict-mode.ts";
 import { createNativeTransformPlugins, type TransformStats } from "./transform.ts";
 import { createUserBuildPlugins, resolveUserPlugins } from "./user-plugins.ts";
 
@@ -171,10 +171,6 @@ export function compileToHermesBytecode(params: {
   return { hermescMs, hbcBytes: statSync(params.hbcPath).size };
 }
 
-export function patchRolldownCopyPropsForHermes(code: string): string {
-  return patchCopyPropsForHermes(code, "Rolldown");
-}
-
 async function loadRolldown(projectRoot: string): Promise<RolldownFn> {
   const tryLoadFrom = async (anchor: string): Promise<RolldownFn | undefined> => {
     try {
@@ -284,7 +280,8 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
 
   const tBundle0 = performance.now();
   const rolldown = await loadRolldown(options.root);
-  const isStrict = new Map<string, () => boolean>();
+  /** By the comment that Rolldown writes above each module. */
+  const syntaxOf = new Map<string, () => ModuleSyntax>();
   const bundle = await rolldown({
     input: VIRTUAL_ENTRY,
     cwd: options.root,
@@ -314,16 +311,39 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
       ...transformPlugins,
       ...userPlugins.normal,
       {
-        name: "vite-native:hermes-copy-props",
-        renderChunk(code, { modules }) {
+        name: "vite-native:metro-interop",
+        async renderChunk(code, { modules }) {
+          const idOf = new Map<string, string>();
+          const known = new Map<string, ModuleSyntax>();
+          const read = (id: string): ModuleSyntax => {
+            const syntax = known.get(id) ?? readModuleSyntax(this.getModuleInfo(id)?.code ?? "", id, options);
+            known.set(id, syntax);
+            return syntax;
+          };
+          const listNames = async (id: string, seen: Set<string>): Promise<string[]> => {
+            if (seen.has(id)) return [];
+            seen.add(id);
+            const { names, stars } = read(id).exports;
+            const found = [...names];
+            for (const star of stars) {
+              const target = await this.resolve(star, id);
+              if (target) found.push(...(await listNames(target.id, seen)));
+            }
+            return found;
+          };
           for (const id of Object.keys(modules)) {
-            // The comment Rolldown writes above each module.
             const marker = id.startsWith("\0")
               ? id.replaceAll("\0", "\\0")
               : relative(options.root, id).replaceAll("\\", "/");
-            isStrict.set(marker, () => isStrictModule(this.getModuleInfo(id)?.code ?? "", id, options));
+            idOf.set(marker, id);
+            syntaxOf.set(marker, () => read(id));
           }
-          const patched = patchRolldownCopyPropsForHermes(code);
+          const patched = await applyMetroExportsToBundle(code, async (marker) => {
+            const id = idOf.get(marker);
+            return id === undefined
+              ? undefined
+              : { ...read(id).exports, names: [...new Set(await listNames(id, new Set()))] };
+          });
           return patched === code ? null : { code: patched, map: null };
         },
       } satisfies Plugin,
@@ -389,8 +409,8 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   const separated = separateStrictModules(
     chunk.code.replace(/\n\/\/# sourceMappingURL=.*\s*$/, "\n"),
     map.mappings,
-    isStrict,
-    options.strictModules,
+    syntaxOf,
+    options.babelPreset === "expo",
   );
   map.mappings = separated.mappings;
   const bundled = minify ? minifyBundle(separated.code, map, options.root) : { code: separated.code, map };

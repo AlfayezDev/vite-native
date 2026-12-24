@@ -8,7 +8,8 @@ import type { HmrPatchModule, SymbolicateInputFrame, SymbolicateOutputFrame } fr
 import type { ResolvedNativeOptions } from "./adapter.ts";
 import { type DiscoveredAsset, discoverAsset } from "./assets.ts";
 import { type CachedDevModuleEntry, DevModuleDiskCache, hashContent } from "./dev-cache.ts";
-import { buildNativeDefines, patchCopyPropsForHermes } from "./options.ts";
+import { applyMetroExports, METRO_EXPORTS_RUNTIME, readModuleSyntax } from "./module-interop.ts";
+import { buildNativeDefines } from "./options.ts";
 import { type AstNode, parseAstSync, readStringLiteral, walkAst } from "./oxc.ts";
 import {
   type NativeResolverContext,
@@ -17,7 +18,6 @@ import {
   VIRTUAL_EMPTY,
   VIRTUAL_ENTRY,
 } from "./resolve.ts";
-import { findImports, isStrictModule } from "./strict-mode.ts";
 import { expectsJavaScript, isUserNativePlugin, isWebOnlyPlugin, toJavaScript } from "./user-plugins.ts";
 
 export { VIRTUAL_EMPTY };
@@ -298,7 +298,7 @@ var process = globalThis.process || (globalThis.process = {});
 process.env = process.env || {};
 process.env.NODE_ENV = process.env.NODE_ENV || "${nodeEnv}";
 if (!globalThis.__ExpoImportMetaRegistry) globalThis.__ExpoImportMetaRegistry = { url: "" };
-(function () {
+${METRO_EXPORTS_RUNTIME}(function () {
   var registry = Object.create(null);
   var cache = Object.create(null);
   var inverseDeps = Object.create(null);
@@ -597,10 +597,6 @@ function countLines(text: string): number {
     if (text.charCodeAt(i) === 10) count++;
   }
   return count;
-}
-
-export function patchEsbuildCopyPropsForHermes(code: string): string {
-  return patchCopyPropsForHermes(code, "esbuild");
 }
 
 const BUILTIN_VIRTUAL_LOAD_PLUGINS = new Set(["vite-native:resolve", "vite-native:react-native-adapter"]);
@@ -1006,7 +1002,7 @@ export class NativeDevBundler {
     const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
 
     const loader = isVirtual ? (id.endsWith(".ts") ? "ts" : "js") : esbuildLoaderFor(id);
-    const strict = isStrictModule(transformedCode, id, this.options);
+    const { isStrict: strict, imports, exports } = readModuleSyntax(transformedCode, id, this.options);
     const cjs = await esbuildTransform(transformedCode, {
       loader,
       format: "cjs",
@@ -1021,7 +1017,7 @@ export class NativeDevBundler {
       keepNames: true,
     });
 
-    const compiled = rewriteDynamicImportsForHermes(patchEsbuildCopyPropsForHermes(cjs.code), id, this.options.root);
+    const compiled = rewriteDynamicImportsForHermes(applyMetroExports(cjs.code, exports), id, this.options.root);
     const cjsCode = strict ? `"use strict";\n${compiled}` : compiled;
 
     let rawMap: SourceMapInput | null = null;
@@ -1041,7 +1037,6 @@ export class NativeDevBundler {
     const specs = extractStaticRequires(cjsCode);
     const optionalSpecs =
       specs.length > 0 && TRY_BLOCK_RE.test(cjsCode) ? findTryGuardedRequires(cjsCode, id, this.options.root) : null;
-    const imports = findImports(transformedCode, id, this.options.root);
     const deps: Record<string, string> = {};
     const resolvedList = await Promise.all(
       specs.map(async (spec) => {

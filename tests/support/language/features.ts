@@ -1,5 +1,12 @@
 // Read by language-parity.test.ts, which runs it through Metro and vite-native and compares the results.
 import callableDefault, * as callable from "./callable";
+import late, { addedLate, addLate, hidden, inherited, own } from "./cjs-late";
+import * as lateNamespace from "./cjs-late";
+import data, { apple as dataApple } from "./data.json";
+import * as dataNamespace from "./data.json";
+import byDefault, * as exported from "./exported";
+import { again } from "./exported-other";
+import { apple } from "./exported-star";
 import { order } from "./order";
 import named, { Child } from "./plain";
 import { type Id as InlineId } from "./types-only";
@@ -106,6 +113,53 @@ record("enums and namespaces", () => [Level, Level[5], Tools]);
 record("imports used only as types", () => [1 as Id, 2 as InlineId, order]);
 record("a function as a module", () => [typeof callableDefault, callable.extra, Object.keys(callable).sort()]);
 record("`module` in an ES module", () => [typeof module, Boolean(module.hot), typeof module.exports]);
+const value = (item: unknown) => (typeof item === "function" && !/^class/.test(String(item)) ? item() : typeof item);
+record("the exports of a module", () => {
+  const required = require("./exported");
+  return [
+    Object.keys(exported),
+    Object.keys(required),
+    [exported === required, required === require("./exported"), required.nested === require("./exported-star")],
+    [String(exported), String(required), Object.getPrototypeOf(required) === Object.prototype, required.__esModule],
+  ];
+});
+record("imports from CommonJS", () => {
+  addLate("addedLate");
+  return [own, late === require("./cjs-late"), late.own, Object.keys(require("./cjs-late"))];
+});
+record("imports of what a CommonJS module inherits, hides or gets later", () => [inherited(), hidden, addedLate]);
+record("the namespace of CommonJS", () => [Object.keys(lateNamespace), typeof lateNamespace]);
+record("imports from JSON", () => {
+  const required = require("./data.json");
+  return [data, dataApple, Object.keys(dataNamespace).sort(), required === data, required.__esModule];
+});
+record("exports that change", () => {
+  const before = exported.changing;
+  exported.change();
+  return [before, exported.changing, require("./exported").changing];
+});
+record("adding to the exports", () => {
+  require("./exported").added = "added";
+  return [require("./exported").added, (exported as Record<string, unknown>).added];
+});
+for (const name of ["replaced", "constant", "changing", "renamed", "listed", "other", "again", "apple", "zebra", "default"])
+  record(`replacing the export ${name}`, () => {
+    let error = "none";
+    try {
+      require("./exported")[name] = () => "replaced";
+    } catch (caught) {
+      error = (caught as Error).name;
+    }
+    const seen = [exported as Record<string, unknown>, require("./exported")].map((from) => value(from[name]));
+    return [error, seen, again(), apple(), byDefault()];
+  });
+record("own calls to a replaced export", () => exported.callsReplaced());
+record("replacing a function of another module", () => {
+  const other = require("./exported-other");
+  const original = other.again as () => string;
+  other.again = () => `replaced ${original()}`;
+  return [again(), exported.again(), value(require("./exported").again), value(other.again)];
+});
 record("closures in loops", () => {
   const read: (() => number)[] = [];
   for (let i = 0; i < 3; i++) read.push(() => i);

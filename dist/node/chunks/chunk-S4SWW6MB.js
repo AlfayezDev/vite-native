@@ -1,25 +1,25 @@
 import {
   DevModuleDiskCache,
+  METRO_EXPORTS_RUNTIME,
   VIRTUAL_ASSET_PREFIX,
   VIRTUAL_EMPTY,
   VIRTUAL_ENTRY,
+  applyMetroExports,
   buildNativeDefines,
   createNativeResolvePlugin,
   createNativeTransformPlugins,
   discoverAsset,
   expectsJavaScript,
   findHermesc,
-  findImports,
   hashContent,
-  isStrictModule,
   isUserNativePlugin,
   isWebOnlyPlugin,
   loadUserViteNativeConfig,
   loadVite,
   mergeUserViteConfig,
   parseAstSync,
-  patchCopyPropsForHermes,
   platformExtensions,
+  readModuleSyntax,
   readReactNativeVersion,
   readStringLiteral,
   resolveAppEntry,
@@ -30,7 +30,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-UCGTDS6F.js";
+} from "./chunk-2BTGEEEL.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -39,7 +39,7 @@ import {
 
 // src/core/dev-server.ts
 import { spawn } from "node:child_process";
-import { existsSync as existsSync2, readFileSync as readFileSync4 } from "node:fs";
+import { existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
 import { connect } from "node:net";
 import { extname as extname2, join as join2, relative as relative2, resolve as resolve3 } from "node:path";
@@ -365,7 +365,7 @@ var process = globalThis.process || (globalThis.process = {});
 process.env = process.env || {};
 process.env.NODE_ENV = process.env.NODE_ENV || "${nodeEnv}";
 if (!globalThis.__ExpoImportMetaRegistry) globalThis.__ExpoImportMetaRegistry = { url: "" };
-(function () {
+${METRO_EXPORTS_RUNTIME}(function () {
   var registry = Object.create(null);
   var cache = Object.create(null);
   var inverseDeps = Object.create(null);
@@ -662,9 +662,6 @@ function countLines(text) {
     if (text.charCodeAt(i) === 10) count++;
   }
   return count;
-}
-function patchEsbuildCopyPropsForHermes(code) {
-  return patchCopyPropsForHermes(code, "esbuild");
 }
 var BUILTIN_VIRTUAL_LOAD_PLUGINS = /* @__PURE__ */ new Set(["vite-native:resolve", "vite-native:react-native-adapter"]);
 var TRY_BLOCK_RE = /\btry\s*\{/;
@@ -1009,7 +1006,7 @@ var NativeDevBundler = class {
     }
     const { code: transformedCode, map: transformMap } = await this.runPluginTransform(rawCode, id);
     const loader = isVirtual ? id.endsWith(".ts") ? "ts" : "js" : esbuildLoaderFor(id);
-    const strict = isStrictModule(transformedCode, id, this.options);
+    const { isStrict: strict, imports, exports } = readModuleSyntax(transformedCode, id, this.options);
     const cjs = await esbuildTransform(transformedCode, {
       loader,
       format: "cjs",
@@ -1023,7 +1020,7 @@ var NativeDevBundler = class {
       define: { ...this.define, this: strict ? "undefined" : "globalThis" },
       keepNames: true
     });
-    const compiled = rewriteDynamicImportsForHermes(patchEsbuildCopyPropsForHermes(cjs.code), id, this.options.root);
+    const compiled = rewriteDynamicImportsForHermes(applyMetroExports(cjs.code, exports), id, this.options.root);
     const cjsCode = strict ? `"use strict";
 ${compiled}` : compiled;
     let rawMap = null;
@@ -1040,7 +1037,6 @@ ${compiled}` : compiled;
     }
     const specs = extractStaticRequires(cjsCode);
     const optionalSpecs = specs.length > 0 && TRY_BLOCK_RE.test(cjsCode) ? findTryGuardedRequires(cjsCode, id, this.options.root) : null;
-    const imports = findImports(transformedCode, id, this.options.root);
     const deps = {};
     const resolvedList = await Promise.all(
       specs.map(async (spec) => {
@@ -1400,18 +1396,21 @@ ${compiled}` : compiled;
 };
 
 // src/core/dev-errors.ts
-import { readFileSync as readFileSync3 } from "node:fs";
-function codeFrame(source, line, column) {
-  const lines = source.split("\n");
-  const first = Math.max(1, line - 2);
-  const last = Math.min(lines.length, line + 3);
-  const width = String(last).length;
-  const out = [];
-  for (let n = first; n <= last; n++) {
-    out.push(`${n === line ? ">" : " "} ${String(n).padStart(width)} | ${lines[n - 1]}`);
-    if (n === line) out.push(`  ${" ".repeat(width)} | ${" ".repeat(column)}^`);
+import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
+import { isAbsolute } from "node:path";
+import { codeFrameColumns } from "@babel/code-frame";
+function codeFrameOf(stack) {
+  const isCollapsed = stack.every(({ collapse }) => collapse);
+  for (const { file, lineNumber, column, collapse } of stack) {
+    if (collapse && !isCollapsed || lineNumber === null || !file || !isAbsolute(file) || !existsSync2(file)) continue;
+    const start = { line: lineNumber, column: (column ?? 0) + 1 };
+    return {
+      content: codeFrameColumns(readFileSync3(file, "utf8"), { start }, { forceColor: true }),
+      location: { row: lineNumber, column: column ?? 0 },
+      fileName: file
+    };
   }
-  return out.join("\n");
+  return null;
 }
 function describeCompileError(error) {
   const err = error;
@@ -1436,7 +1435,7 @@ function describeCompileError(error) {
   return {
     message: `SyntaxError: ${filename}: ${text} (${line}:${column})
 
-${codeFrame(source, line, column)}`,
+${codeFrameColumns(source, { start: { line, column: column + 1 } })}`,
     filename,
     line,
     column
@@ -1573,7 +1572,7 @@ async function readBody(req) {
 }
 function openFileInEditor(file, lineNumber) {
   const editor = process.env.REACT_EDITOR || process.env.VISUAL || process.env.EDITOR;
-  if (!editor || !existsSync2(file)) return;
+  if (!editor || !existsSync3(file)) return;
   const target = lineNumber ? `${file}:${lineNumber}` : file;
   const args = /code|cursor|windsurf/i.test(editor) ? ["-g", target] : [target];
   try {
@@ -1874,16 +1873,14 @@ ${info.message}`);
       const requested = parsed.searchParams.get("platform") ?? body.stack.map((f) => /[?&]platform=(android|ios)\b/.exec(f.file ?? "")?.[1]).find(Boolean);
       const platform = requested === "ios" || !(requested || bundlers.has("android")) ? "ios" : "android";
       const bundler = bundlers.get(platform);
-      const response = {
-        stack: bundler ? bundler.symbolicate(body.stack) : body.stack.map((f) => ({
-          file: f.file ?? null,
-          lineNumber: f.lineNumber ?? null,
-          column: f.column ?? null,
-          methodName: f.methodName ?? null,
-          collapse: false
-        })),
-        codeFrame: null
-      };
+      const stack = bundler ? bundler.symbolicate(body.stack) : body.stack.map((f) => ({
+        file: f.file ?? null,
+        lineNumber: f.lineNumber ?? null,
+        column: f.column ?? null,
+        methodName: f.methodName ?? null,
+        collapse: false
+      }));
+      const response = { stack, codeFrame: codeFrameOf(stack) };
       res.statusCode = 200;
       res.setHeader("Content-Type", "application/json; charset=utf-8");
       res.end(JSON.stringify(response));
@@ -1901,10 +1898,10 @@ ${info.message}`);
         const wantedScale = scaleMatch ? Number(scaleMatch[1]) : 1;
         const index = discovered.scales.findIndex((scale) => scale >= wantedScale);
         fileToServe = discovered.files.at(index);
-      } else if (existsSync2(candidate)) {
+      } else if (existsSync3(candidate)) {
         fileToServe = candidate;
       }
-      if (fileToServe && existsSync2(fileToServe)) {
+      if (fileToServe && existsSync3(fileToServe)) {
         const ext = extname2(fileToServe).toLowerCase();
         res.statusCode = 200;
         res.setHeader("Content-Type", MIME_BY_EXT[ext] ?? "application/octet-stream");

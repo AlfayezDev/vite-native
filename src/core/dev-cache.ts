@@ -6,7 +6,7 @@ import { deserialize, serialize } from "node:v8";
 import type { SourceMapInput } from "@jridgewell/remapping";
 import type { ResolvedNativeOptions } from "./adapter.ts";
 
-const DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v6";
+const DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v7";
 
 const CONFIG_FILES = [
   "package.json",

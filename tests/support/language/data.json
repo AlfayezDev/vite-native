@@ -1,0 +1,1 @@
+{ "zebra": 1, "apple": { "a": [1, 2] }, "not-a-name": true, "default": "own default" }

@@ -226,7 +226,10 @@ export function Greeting() {
           method: "POST",
           body: JSON.stringify({ stack: [{ file, lineNumber: line, column, methodName: "Greeting" }] }),
         });
-        const [frame] = ((await editedRes.json()) as SymbolicateResponse).stack;
+        const { stack, codeFrame } = (await editedRes.json()) as SymbolicateResponse;
+        const [frame] = stack;
+        expect(codeFrame?.content).toContain("GREETING_V2_HMR");
+        expect([codeFrame?.fileName, codeFrame?.location.row]).toEqual([greetingId, 4]);
         expect([frame?.file, frame?.lineNumber, frame?.methodName]).toEqual([greetingId, 4, "Greeting"]);
 
         const patchMap = (await (await fetch(file.replace("?", ".map?"))).json()) as Parameters<typeof AnyMap>[0];

@@ -155,7 +155,11 @@ Run `npx vite-native doctor` first—it scans your `metro.config.*` and flags Me
 - Class and function names are shortened in release builds, as Metro does, but to other names. Do not rely on `constructor.name`.
 - In a function that has its own variable or parameter called `Platform`, `Platform.OS` is left alone. Expo's Babel preset replaces that too.
 - In development, a file that both imports and requires the same package gets one file of it for both.
+- In release builds, code that replaces an exported function (`require("./a").b = other`) also changes the calls that `./a` makes to it. In Metro, only other modules see the new one.
+- When two `export * from` of a file share a name, Metro uses the first. Release builds leave the name out and print a warning.
 - Bare React Native: ES modules with their own `"use strict"` do not run in strict mode in release builds.
+- Bare React Native: in release builds, code can replace exported functions from outside, but not other exports.
+- Bare React Native: importing a default and names from the same CommonJS module also finds names that `module.exports` inherits, hides from `Object.keys` or gets later. In Metro those are `undefined`.
 - Bare React Native before 0.89: Metro assigns class fields (`this.a = 1`) in release builds, where `vite-native` defines them.
 
 ### Known Boundaries

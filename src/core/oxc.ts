@@ -17,7 +17,16 @@ type OxcParseResult = {
   module: {
     hasModuleSyntax: boolean;
     staticImports: readonly { moduleRequest: { value: string } }[];
-    staticExports: readonly { entries: readonly { moduleRequest: { value: string } | null }[] }[];
+    staticExports: readonly {
+      start: number;
+      end: number;
+      entries: readonly {
+        exportName: { kind: "Name" | "Default" | "None"; name: string | null; start: number | null };
+        importName: { kind: "Name" | "All" | "AllButDefault" | "None" };
+        moduleRequest: { value: string } | null;
+        isType: boolean;
+      }[];
+    }[];
     dynamicImports: readonly { moduleRequest: { start: number; end: number } }[];
   };
   errors: readonly { message: string }[];

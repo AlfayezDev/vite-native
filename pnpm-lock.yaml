@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@babel/code-frame':
+        specifier: ^7.29.20
+        version: 7.29.20
       '@babel/parser':
         specifier: ^7.29.0
         version: 7.29.21
@@ -54,6 +57,9 @@ importers:
       '@react-native/metro-config':
         specifier: 0.89.0
         version: 0.89.0(@babel/core@7.29.21(supports-color@8.1.1))(supports-color@8.1.1)
+      '@types/babel__code-frame':
+        specifier: ^7.27.0
+        version: 7.27.0
       '@types/node':
         specifier: ^25.0.0
         version: 25.9.13
@@ -1200,6 +1206,9 @@ packages:
 
   '@sinclair/typebox@0.27.12':
     resolution: {integrity: sha512-hhyNJ+nbR6ZR7pToHvllEFun9TL0sbL+tk/ON75lo+Xas054uez98qRbsuNt7MBCyZKK4+8Yli/OAGZhmfBZ/g==}
+
+  '@types/babel__code-frame@7.27.0':
+    resolution: {integrity: sha512-Dwlo+LrxDx/0SpfmJ/BKveHf7QXWvLBLc+x03l5sbzykj3oB9nHygCpSECF1a+s+QIxbghe+KHqC90vGtxLRAA==}
 
   '@types/babel__core@7.20.5':
     resolution: {integrity: sha512-qoQprZvz5wQFJwMDqeseRXWv3rqMvhgpbXFfVyWhbx9X47POIA6i/+dXefEmZKoAgOaTdaIgNSMqMIU61yRyzA==}
@@ -3867,6 +3876,8 @@ snapshots:
   '@rolldown/pluginutils@1.1.2': {}
 
   '@sinclair/typebox@0.27.12': {}
+
+  '@types/babel__code-frame@7.27.0': {}
 
   '@types/babel__core@7.20.5':
     dependencies:

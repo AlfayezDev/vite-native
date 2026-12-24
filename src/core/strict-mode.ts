@@ -1,42 +1,4 @@
-import type { ResolvedNativeOptions } from "./adapter.ts";
-import { loadOxc } from "./oxc.ts";
-
-const DIRECTIVE_RE = /^(?:\s|\/\/[^\n]*\n|\/\*[\s\S]*?\*\/|(["'])(?!use strict)[^\n"']*\1;?)*(["'])use strict\2/;
-
-function parseModule(code: string, id: string, projectRoot?: string) {
-  const oxc = loadOxc(projectRoot);
-  if (!oxc) return undefined;
-  const lang = /\.[cm]?ts$/.test(id) ? "ts" : "tsx";
-  const result = oxc.parseSync(id, code, { lang, sourceType: "unambiguous" });
-  if (result.errors.length === 0) return result.module;
-  return oxc.parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" }).module;
-}
-
-/** Whether Metro runs this module in strict mode: those that ask for it, and with Expo's Babel preset all ES modules. */
-export function isStrictModule(
-  code: string,
-  id: string,
-  { root, strictModules }: Pick<ResolvedNativeOptions, "root" | "strictModules">,
-): boolean {
-  if (DIRECTIVE_RE.test(code)) return true;
-  if (!strictModules || !/\b(?:import|export)\b/.test(code)) return false;
-  return parseModule(code, id, root)?.hasModuleSyntax ?? /^\s*(?:import|export)\b/m.test(code);
-}
-
-/** What a module imports. Its other dependencies come from `require`, which gets other files from some packages. */
-export function findImports(code: string, id: string, projectRoot?: string): ReadonlySet<string> {
-  const found = new Set<string>();
-  if (!/\b(?:import|export)\b/.test(code)) return found;
-  const module = parseModule(code, id, projectRoot);
-  for (const { moduleRequest } of module?.staticImports ?? []) found.add(moduleRequest.value);
-  for (const { entries } of module?.staticExports ?? []) {
-    for (const { moduleRequest } of entries) if (moduleRequest) found.add(moduleRequest.value);
-  }
-  for (const { moduleRequest } of module?.dynamicImports ?? []) {
-    found.add(code.slice(moduleRequest.start + 1, moduleRequest.end - 1));
-  }
-  return found;
-}
+import type { ModuleSyntax } from "./module-interop.ts";
 
 const BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 const DIGITS = new Uint8Array(128);
@@ -153,14 +115,14 @@ const SHARED_NAME_RE = /^\tvar ([\w$]+) = (?=(?:\/\* @__PURE__ \*\/ )?(?:__esmMi
 export function separateStrictModules(
   code: string,
   mappings: string,
-  isStrict: ReadonlyMap<string, () => boolean>,
+  syntaxOf: ReadonlyMap<string, () => Pick<ModuleSyntax, "isStrict">>,
   strictModules: boolean,
 ): { code: string; mappings: string } {
   const lines = code.split("\n");
   const starts: { line: number; marker: string }[] = [];
   for (let i = 1; i < lines.length; i++) {
     const text = lines[i]!;
-    if (text.startsWith("// ") && lines[i - 1] === "" && isStrict.has(text.slice(3))) {
+    if (text.startsWith("// ") && lines[i - 1] === "" && syntaxOf.has(text.slice(3))) {
       starts.push({ line: i, marker: text.slice(3) });
     }
   }
@@ -174,7 +136,7 @@ export function separateStrictModules(
     const block = { from: line, to: starts[index + 1]?.line ?? end };
     const isCommonJs = WRAPPED_CJS_RE.test(lines[line + 1] ?? "");
     if (marker.startsWith("\\0rolldown/")) helpers.push(block);
-    else ((isCommonJs ? isStrict.get(marker)!() : strictModules) ? strict : loose).push(block);
+    else ((isCommonJs ? syntaxOf.get(marker)!().isStrict : strictModules) ? strict : loose).push(block);
   });
 
   // Rolldown passes `module.exports` as the top-level `this`. In Metro it is the global object, or nothing if strict.

@@ -3,8 +3,8 @@ import {
   attachNativeDevProtocol,
   createNativeEnvironmentSetup,
   startNativeDevServer
-} from "./chunks/chunk-VY6CTCS7.js";
-import "./chunks/chunk-UCGTDS6F.js";
+} from "./chunks/chunk-S4SWW6MB.js";
+import "./chunks/chunk-2BTGEEEL.js";
 import "./chunks/chunk-E73TPFPB.js";
 import "./chunks/chunk-MOHXA56A.js";
 export {

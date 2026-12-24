@@ -52,7 +52,6 @@ export declare function findTryGuardedRequires(code: string, filename: string, p
  * Supports both React Fast Refresh (`globalThis.__ReactRefresh`) and `import.meta.hot.accept`/`dispose`.
  */
 export declare function devRuntimePrelude(dev: boolean, entryId: string, useReactFastRefresh: boolean): string;
-export declare function patchEsbuildCopyPropsForHermes(code: string): string;
 export declare class NativeDevBundler {
     readonly options: ResolvedNativeOptions;
     readonly diskCache: DevModuleDiskCache;

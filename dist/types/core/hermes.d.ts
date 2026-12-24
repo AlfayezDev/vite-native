@@ -62,5 +62,4 @@ export declare function compileToHermesBytecode(params: {
     hermescMs: number;
     hbcBytes: number;
 };
-export declare function patchRolldownCopyPropsForHermes(code: string): string;
 export declare function buildNativeBundle(input: NativeBuildOptions): Promise<NativeBuildResult>;

@@ -65,7 +65,11 @@ export type SymbolicateRequest = {
 
 export type SymbolicateResponse = {
   readonly stack: readonly SymbolicateOutputFrame[];
-  readonly codeFrame: string | null;
+  readonly codeFrame: {
+    readonly content: string;
+    readonly location: { readonly row: number; readonly column: number };
+    readonly fileName: string;
+  } | null;
 };
 
 export type OpenStackFrameRequest = {

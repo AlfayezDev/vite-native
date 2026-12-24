@@ -169,26 +169,6 @@ export function buildNativeDefines(
   return define;
 }
 
-const COPY_PROPS_RE =
-  /(for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\s+__getOwnPropNames\(([A-Za-z_$][\w$]*)\)\)[\s\S]{0,300}?:\s*)\(\)\s*=>\s*\3\[\2\],/g;
-const UNSAFE_COPY_PROPS_RE =
-  /for\s*\(\s*let\s+[A-Za-z_$][\w$]*\s+of\s+__getOwnPropNames\([^)]+\)\)[\s\S]{0,300}?:\s*\(\)\s*=>/;
-
-/**
- * Patches esbuild/Rolldown's `__copyProps` helper for Hermes single-slot `for (let ...)` safety, and `__toESM` so that
- * a default import from `.mjs` and `"type": "module"` files respects `__esModule`, as it does in Metro.
- */
-export function patchCopyPropsForHermes(code: string, bundler: string): string {
-  if (!code.includes("var __copyProps")) return code;
-  const patched = code
-    .replace(COPY_PROPS_RE, "$1((__k) => () => $3[__k])($2),")
-    .replace("isNodeMode || !mod || !mod.__esModule", "!mod || !mod.__esModule");
-  if (UNSAFE_COPY_PROPS_RE.test(patched)) {
-    throw new Error(`vite-native: failed to patch ${bundler} __copyProps for Hermes block-scoping safety`);
-  }
-  return patched;
-}
-
 export function isWebOnlyNativeAlias(key: string, replacement: string): boolean {
   const normTarget = replacement.replaceAll("\\", "/");
   return (
@@ -355,7 +335,7 @@ function metroDefaults(root: string, dev: boolean, reactNative: string | undefin
       sourceExtensions: [".ts", ".tsx", ".mjs", ".js", ".jsx", ".json", ".cjs"],
       exportsFromPackageRoot: Number.parseInt(expo.version, 10) >= 59,
       inlinePlatform: dev ? (false as const) : ("all" as const),
-      strictModules: true,
+      babelPreset: "expo" as const,
     };
   } catch {
     // Nightly versions are 0.0.0.
@@ -364,7 +344,7 @@ function metroDefaults(root: string, dev: boolean, reactNative: string | undefin
       sourceExtensions: [".js", ".jsx", ".json", ".ts", ".tsx"],
       exportsFromPackageRoot: minor === 0 || minor >= 89,
       inlinePlatform: dev ? ("not-imported" as const) : ("react-native" as const),
-      strictModules: false,
+      babelPreset: "react-native" as const,
     };
   }
 }
@@ -405,7 +385,7 @@ export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNative
     },
     sourceExtensions: defaults.sourceExtensions,
     inlinePlatform: defaults.inlinePlatform,
-    strictModules: defaults.strictModules,
+    babelPreset: defaults.babelPreset,
     publicEnv: collectPublicEnv(root, options.env),
     cacheDir: options.cacheDir ?? join(root, ".vite-native", "cache"),
     resetCache: options.resetCache ?? false,

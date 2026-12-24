@@ -113,8 +113,8 @@ export type ResolvedNativeOptions = {
     sourceExtensions: readonly string[];
     /** Which `Platform.OS` and `Platform.select()` are replaced, depending on what `Platform` was imported from. */
     inlinePlatform: InlinePlatform;
-    /** Whether ES modules run in strict mode without asking for it. */
-    strictModules: boolean;
+    /** The preset whose module semantics to follow. */
+    babelPreset: "expo" | "react-native";
     publicEnv: Record<string, string>;
     cacheDir: string;
     resetCache: boolean;

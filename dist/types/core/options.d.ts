@@ -20,11 +20,6 @@ export declare function withViteSafeErrorCapture<T>(fn: () => Promise<T>): Promi
 export declare function loadVite(root: string): Promise<typeof import("vite")>;
 export declare function mergeUserViteConfig<T extends Partial<SharedOptions>>(input: T, userConfig: Partial<SharedOptions>): T & SharedOptions;
 export declare function buildNativeDefines(options: Pick<ResolvedNativeOptions, "dev" | "platform" | "publicEnv">, extraDefine?: Readonly<Record<string, string>>): Record<string, string>;
-/**
- * Patches esbuild/Rolldown's `__copyProps` helper for Hermes single-slot `for (let ...)` safety, and `__toESM` so that
- * a default import from `.mjs` and `"type": "module"` files respects `__esModule`, as it does in Metro.
- */
-export declare function patchCopyPropsForHermes(code: string, bundler: string): string;
 export declare function isWebOnlyNativeAlias(key: string, replacement: string): boolean;
 export declare function loadUserViteNativeConfig(root: string, command: "serve" | "build"): Promise<UserViteNativeConfig>;
 /** Before 0.84, React Native's Hermes had no classes or private fields, and could not run this output. */
