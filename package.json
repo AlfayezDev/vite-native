@@ -72,7 +72,7 @@
     "./package.json": "./package.json"
   },
   "bin": {
-    "vite-native": "./dist/node/cli.js"
+    "vite-native": "dist/node/cli.js"
   },
   "publishConfig": {
     "access": "public"
