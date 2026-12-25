@@ -17,7 +17,7 @@ const GRADLE_BUNDLE_MARKER = "// vite-native: disable stale Metro task caching o
 const XCODE_BEGIN = "# vite-native: Vite 8 / Rolldown bundler (generated, do not edit)";
 const XCODE_END = "# vite-native: end of Vite 8 / Rolldown bundler";
 
-const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const escapeRegExp = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const blockPattern = (begin: string, end: string) =>
   new RegExp(`\\n?${escapeRegExp(begin)}[\\s\\S]*?${escapeRegExp(end)}`);
 

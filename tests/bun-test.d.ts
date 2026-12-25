@@ -1,6 +1,8 @@
 declare module "bun:test" {
   export function beforeAll(fn: () => void | Promise<void>): void;
   export function afterAll(fn: () => void | Promise<void>): void;
+  export function beforeEach(fn: () => void | Promise<void>): void;
+  export function afterEach(fn: () => void | Promise<void>): void;
   export function describe(label: string, fn: () => void): void;
   export function test(label: string, fn: () => void | Promise<void>, timeoutMs?: number): void;
   export interface Matchers<T> {
@@ -14,6 +16,7 @@ declare module "bun:test" {
     toBeNull(): void;
     toEndWith(expected: string): void;
     toMatch(pattern: RegExp | string): void;
+    toThrow(message?: string): void;
     not: Matchers<T>;
   }
   export function expect<T>(actual: T): Matchers<T>;

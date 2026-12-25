@@ -5,6 +5,7 @@ import { findHermesc } from "../core/hermes.ts";
 import { hasInstalledPackage } from "../core/installed.ts";
 import { readReactNativeVersion } from "../core/options.ts";
 import { resolveAppEntry } from "../react-native/entry.ts";
+import { metroScripts } from "./scripts.ts";
 
 export function runDoctor(projectRoot: string): number {
   const absRoot = resolve(projectRoot);
@@ -42,6 +43,11 @@ export function runDoctor(projectRoot: string): number {
 
   if (hasInstalledPackage(absRoot, "expo")) {
     console.log("  [ok]   expo: installed");
+    const { scripts = {} } = req("./package.json") as { scripts?: Record<string, string> };
+    const left = metroScripts(scripts);
+    if (left.length > 0) {
+      warn("package.json", `scripts that use Metro: ${left.join(", ")}. \`vite-native init\` changes those it can`);
+    }
   } else {
     console.log("  [info] expo: not installed");
   }

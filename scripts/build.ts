@@ -20,6 +20,8 @@ const entries: readonly Entry[] = [
   { name: "adapter", source: "src/core/adapter.ts", format: "esm" },
   { name: "protocol", source: "src/types/protocol.ts", format: "esm" },
   { name: "babel-worker", source: "src/core/babel-worker.ts", format: "esm" },
+  { name: "metro", source: "src/plugins/metro.ts", format: "cjs" },
+  { name: "commands", source: "src/plugins/commands.ts", format: "cjs" },
   { name: "rn-cli", source: "src/plugins/rn-cli.ts", format: "esm" },
 ];
 
@@ -47,6 +49,7 @@ for (const format of ["cjs", "esm"] as const) {
     write: false,
     bundle: true,
     packages: "external",
+    external: ["./rn-cli.js"],
     platform: "node",
     format,
     splitting: format === "esm",

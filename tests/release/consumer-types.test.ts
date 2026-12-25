@@ -36,6 +36,8 @@ describe("Release: the published package", () => {
 import { viteNative as viteSub } from "@alfayez-dev/vite-native/vite";
 import withExpo, { applyGradleViteBundler, applyXcodeViteEnv } from "@alfayez-dev/vite-native/expo";
 import { startNativeDevServer as startSrv } from "@alfayez-dev/vite-native/server";
+import { webOnly } from "@alfayez-dev/vite-native/metro";
+import { commands } from "@alfayez-dev/vite-native/commands";
 import { buildNativeBundle as buildSub } from "@alfayez-dev/vite-native/bundler";
 import type { NativePlatform } from "@alfayez-dev/vite-native/adapter";
 import { parseHmrServerMessage, assertNativePlatform } from "@alfayez-dev/vite-native/protocol";
@@ -50,10 +52,14 @@ const gradle = applyGradleViteBundler("react {}", true);
 const xcode = applyXcodeViteEnv("", true);
 const msg: HmrServerMessage | null = parseHmrServerMessage('{"type":"connected"}');
 const manifestCheck = (m: ExpoUpdatesManifest) => m.launchAsset.url;
+const metroWorkers: number = webOnly({ maxWorkers: 2 }).maxWorkers;
+const commandNames: string[] = commands.map((command) => command.name);
 const expoCfg = withViteNative({ name: "App", slug: "app" });
 const expoCfg2 = withExpo({ name: "App", slug: "app" });
 
 void [
+  metroWorkers,
+  commandNames,
   plugin,
   plugin2,
   plugin3,

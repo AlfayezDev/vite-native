@@ -1,12 +1,11 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
-import { networkInterfaces } from "node:os";
-import { startNativeDevServer } from "../core/dev-server.ts";
 import { buildNativeBundle } from "../core/hermes.ts";
 import { hasInstalledPackage } from "../core/installed.ts";
 import { validatePort } from "../types/config.ts";
 import { assertNativePlatform } from "../types/protocol.ts";
 import { runBundleCli } from "./bundle.ts";
+import { type DevOptions, detectLanIp, exitAfterFlush, runDev, startServer } from "./dev.ts";
 import { runDoctor } from "./doctor.ts";
 import { runExportCli } from "./export.ts";
 import { readFlag } from "./flags.ts";
@@ -16,41 +15,15 @@ import { launcherArgs, startsOwnServer } from "./launcher-args.ts";
 const [command = "dev", ...args] = process.argv.slice(2);
 const root = process.cwd();
 
-async function exitAfterFlush(status: number): Promise<never> {
-  for (const stream of [process.stdout, process.stderr]) {
-    await new Promise<void>((done) => stream.write("", () => done()));
-  }
-  process.exit(status);
-}
-
-function detectLanIp(): string | undefined {
-  const nets = networkInterfaces();
-  for (const list of Object.values(nets)) {
-    for (const addr of list ?? []) {
-      if (addr.family === "IPv4" && !addr.internal) return addr.address;
-    }
-  }
-  return undefined;
-}
-
-const isLocalHost = (host: string | undefined): boolean =>
-  host === "localhost" || host === "127.0.0.1" || host === "::1";
-
-async function startServer(rawArgs: readonly string[]) {
-  const rawPort = readFlag(rawArgs, "--port") ?? readFlag(rawArgs, "-p");
-  try {
-    return await startNativeDevServer({
-      root,
-      port: rawPort ? validatePort(Number(rawPort), "--port") : 8081,
-      host: readFlag(rawArgs, "--host") ?? true,
-      entryFile: readFlag(rawArgs, "--entry-file"),
-      resetCache: rawArgs.includes("--reset-cache"),
-    });
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== "EADDRINUSE") throw error;
-    console.error((error as Error).message);
-    return await exitAfterFlush(1);
-  }
+function devOptions(rawArgs: readonly string[]): DevOptions {
+  const port = readFlag(rawArgs, "--port") ?? readFlag(rawArgs, "-p");
+  return {
+    root,
+    port: port ? validatePort(Number(port), "--port") : undefined,
+    host: readFlag(rawArgs, "--host"),
+    entryFile: readFlag(rawArgs, "--entry-file"),
+    resetCache: rawArgs.includes("--reset-cache"),
+  };
 }
 
 function runNativeLauncher(projectRoot: string, platform: "android" | "ios", extraArgs: readonly string[]) {
@@ -73,7 +46,7 @@ if (["help", "--help", "-h"].includes(command) || (wantsHelp && command !== "bun
   bundle     Bundle the app. Gradle and Xcode run this for release builds
   build      Bundle the app to Hermes bytecode, without Gradle or Xcode
   export     Export an update for expo-updates
-  init       Set up app.json, build.gradle and .xcode.env.local
+  init       Set up the app, and make its own commands use vite-native
   doctor     Check the versions and the setup of the app`);
   await exitAfterFlush(0);
 }
@@ -117,7 +90,7 @@ if (command === "build") {
 if (command === "android" || command === "ios") {
   let viteServer: { close(): Promise<void> } | undefined;
   if (startsOwnServer(args)) {
-    const srv = await startServer(args);
+    const srv = await startServer(devOptions(args));
     viteServer = srv;
     console.log(`vite-native: dev server listening on ${srv.url}`);
   }
@@ -141,43 +114,7 @@ if (command === "android" || command === "ios") {
     if (code !== 0) void viteServer?.close();
   });
 } else if (command === "dev" || command === "start") {
-  const srv = await startServer(args);
-  const lanIp = isLocalHost(readFlag(args, "--host")) ? undefined : detectLanIp();
-  const isExpo = hasInstalledPackage(root, "expo");
-  console.log("\n  vite-native\n");
-  console.log(`  Local:   http://localhost:${srv.port}`);
-  if (lanIp) {
-    console.log(`  Network: http://${lanIp}:${srv.port}`);
-    if (isExpo) console.log(`  Expo:    exp://${lanIp}:${srv.port}`);
-  }
-  console.log(`\n  Shortcuts: [r] reload · [d] dev menu · [c] clear · [q] quit\n`);
-
-  const stop = async () => {
-    await srv.close();
-    process.exit(0);
-  };
-  process.once("SIGINT", () => {
-    void stop();
-  });
-  process.once("SIGTERM", () => {
-    void stop();
-  });
-  if (process.stdin.isTTY) {
-    process.stdin.setRawMode(true);
-    process.stdin.resume();
-    process.stdin.setEncoding("utf8");
-    process.stdin.on("data", (key: string) => {
-      if (key === "\u0003" || key === "q") void stop();
-      else if (key === "r") {
-        console.log("  [vite-native] reloading connected devices...");
-        srv.reloadAll();
-      } else if (key === "d") {
-        console.log("  [vite-native] opening the dev menu...");
-        srv.openDevMenu();
-      } else if (key === "c") console.clear();
-    });
-  }
-  await new Promise(() => {});
+  await runDev(devOptions(args));
 } else {
   throw new Error(`Unknown command: ${command}. Run \`vite-native --help\` for the list.`);
 }
