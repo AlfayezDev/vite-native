@@ -1,8 +1,8 @@
 import {
   viteNative,
   vite_default
-} from "./chunks/chunk-QAOXCYSD.js";
-import "./chunks/chunk-JSZURLJR.js";
+} from "./chunks/chunk-J7QGU7AB.js";
+import "./chunks/chunk-D7HOVRFC.js";
 import "./chunks/chunk-67JMXTAC.js";
 import "./chunks/chunk-WCANA5ZN.js";
 import "./chunks/chunk-E73TPFPB.js";

@@ -3,7 +3,7 @@ import {
   attachNativeDevProtocol,
   createNativeEnvironmentSetup,
   matchesHookFilter
-} from "./chunk-JSZURLJR.js";
+} from "./chunk-D7HOVRFC.js";
 import {
   buildNativeBundle
 } from "./chunk-67JMXTAC.js";

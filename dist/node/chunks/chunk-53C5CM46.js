@@ -4,7 +4,7 @@ import {
 } from "./chunk-BR4XIDO2.js";
 import {
   startNativeDevServer
-} from "./chunk-JSZURLJR.js";
+} from "./chunk-D7HOVRFC.js";
 import {
   buildNativeBundle
 } from "./chunk-67JMXTAC.js";
@@ -96,6 +96,14 @@ function detectLanIp() {
   return void 0;
 }
 var isLocalHost = (host) => host === "localhost" || host === "127.0.0.1" || host === "::1";
+async function isServing({ root, port = 8081 }) {
+  try {
+    const { headers } = await fetch(`http://localhost:${port}/status`, { signal: AbortSignal.timeout(2e3) });
+    return headers.get("server") === "vite-native" && headers.get("x-react-native-project-root") === encodeURI(root);
+  } catch {
+    return false;
+  }
+}
 async function startServer({ port = 8081, host, ...options }) {
   try {
     return await startNativeDevServer({ ...options, port, host: host ?? true });
@@ -150,6 +158,7 @@ export {
   runBundleCli,
   exitAfterFlush,
   detectLanIp,
+  isServing,
   startServer,
   runDev
 };

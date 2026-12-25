@@ -2,10 +2,11 @@
 import {
   detectLanIp,
   exitAfterFlush,
+  isServing,
   runBundleCli,
   runDev,
   startServer
-} from "./chunks/chunk-OCZ44LQI.js";
+} from "./chunks/chunk-53C5CM46.js";
 import {
   PACKAGE_NAME,
   applyGradleViteBundler,
@@ -16,7 +17,7 @@ import {
 import {
   readFlag
 } from "./chunks/chunk-BR4XIDO2.js";
-import "./chunks/chunk-JSZURLJR.js";
+import "./chunks/chunk-D7HOVRFC.js";
 import {
   buildNativeBundle,
   findHermesc
@@ -309,6 +310,17 @@ function runInit(projectRoot, args2 = []) {
   } else {
     extendConfig(REACT_NATIVE_CONFIG);
   }
+  if (existsSync2(join2(root2, ".gitignore"))) {
+    patch(
+      ".gitignore",
+      "Added .vite-native to .gitignore",
+      (text) => /^\/?\.vite-native\b/m.test(text) ? text : `${text.trimEnd()}
+
+# vite-native
+.vite-native/
+`.trimStart()
+    );
+  }
   for (const action of actions) console.log(`  + ${action}`);
   if (actions.length === 0) console.log("vite-native init: nothing to change");
   return 0;
@@ -396,8 +408,11 @@ if (command === "build") {
 }
 if (command === "android" || command === "ios") {
   let viteServer;
-  if (startsOwnServer(args)) {
-    const srv = await startServer(devOptions(args));
+  const options = devOptions(args);
+  if (startsOwnServer(args) && await isServing(options)) {
+    console.log("vite-native: the dev server of this app is already running. Its logs stay in the other window");
+  } else if (startsOwnServer(args)) {
+    const srv = await startServer(options);
     viteServer = srv;
     console.log(`vite-native: dev server listening on ${srv.url}`);
   }
