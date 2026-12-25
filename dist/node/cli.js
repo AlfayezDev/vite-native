@@ -1,32 +1,33 @@
 #!/usr/bin/env node
 import {
-  detectLanIp,
   exitAfterFlush,
   isServing,
   runBundleCli,
   runDev,
-  startServer
-} from "./chunks/chunk-53C5CM46.js";
+  runNativeLauncher,
+  startServer,
+  startsOwnServer
+} from "./chunks/chunk-43H6RM2R.js";
 import {
   PACKAGE_NAME,
   applyGradleViteBundler,
   applyXcodeViteEnv,
   escapeRegExp,
   runExportCli
-} from "./chunks/chunk-JHPM6WC3.js";
+} from "./chunks/chunk-YTLXFH7W.js";
 import {
   readFlag
 } from "./chunks/chunk-BR4XIDO2.js";
-import "./chunks/chunk-D7HOVRFC.js";
+import "./chunks/chunk-252R2BH2.js";
 import {
   buildNativeBundle,
   findHermesc
-} from "./chunks/chunk-67JMXTAC.js";
+} from "./chunks/chunk-QT7C6A6F.js";
 import {
   readReactNativeVersion,
   resolveAppEntry,
   validatePort
-} from "./chunks/chunk-WCANA5ZN.js";
+} from "./chunks/chunk-CJ45IPMY.js";
 import {
   assertNativePlatform
 } from "./chunks/chunk-E73TPFPB.js";
@@ -35,9 +36,6 @@ import {
   findBabelCore,
   hasInstalledPackage
 } from "./chunks/chunk-CGFU5IVA.js";
-
-// src/cli/index.ts
-import { spawn } from "node:child_process";
 
 // src/cli/doctor.ts
 import { existsSync, readFileSync } from "node:fs";
@@ -326,19 +324,6 @@ function runInit(projectRoot, args2 = []) {
   return 0;
 }
 
-// src/cli/launcher-args.ts
-var OWN_FLAGS_WITH_VALUE = ["--host", "--entry-file"];
-var startsOwnServer = (args2) => !args2.includes("--no-bundler") && !args2.includes("--no-packager");
-function launcherArgs(args2, isExpo) {
-  const passed = args2.filter(
-    (arg, i) => arg !== "--reset-cache" && !OWN_FLAGS_WITH_VALUE.some((flag) => arg === flag || args2[i - 1] === flag || arg.startsWith(`${flag}=`))
-  );
-  if (!startsOwnServer(args2)) return passed;
-  if (!isExpo) return [...passed, "--no-packager"];
-  const hasPort = passed.some((arg) => arg === "-p" || arg === "--port" || arg.startsWith("--port="));
-  return hasPort ? passed : [...passed, "--no-bundler"];
-}
-
 // src/cli/index.ts
 var [command = "dev", ...args] = process.argv.slice(2);
 var root = process.cwd();
@@ -351,15 +336,6 @@ function devOptions(rawArgs) {
     entryFile: readFlag(rawArgs, "--entry-file"),
     resetCache: rawArgs.includes("--reset-cache")
   };
-}
-function runNativeLauncher(projectRoot, platform, extraArgs) {
-  const isExpo = hasInstalledPackage(projectRoot, "expo");
-  const cliArgs = isExpo ? ["expo", `run:${platform}`] : ["react-native", `run-${platform}`];
-  cliArgs.push(...launcherArgs(extraArgs, isExpo));
-  const env = { ...process.env };
-  const port = readFlag(extraArgs, "--port") ?? readFlag(extraArgs, "-p");
-  if (port && port !== "8081") Object.assign(env, { VITE_NATIVE_PORT: port, VITE_NATIVE_LAN_IP: detectLanIp() ?? "" });
-  return spawn("npx", cliArgs, { cwd: projectRoot, stdio: "inherit", env });
 }
 var wantsHelp = args.includes("--help") || args.includes("-h");
 if (["help", "--help", "-h"].includes(command) || wantsHelp && command !== "bundle" && command !== "export") {

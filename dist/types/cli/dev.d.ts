@@ -7,7 +7,6 @@ export type DevOptions = {
     readonly resetCache?: boolean;
 };
 export declare function exitAfterFlush(status: number): Promise<never>;
-export declare function detectLanIp(): string | undefined;
 /** Whether vite-native already serves this app on the port, for example from another terminal. */
 export declare function isServing({ root, port }: DevOptions): Promise<boolean>;
 export declare function startServer({ port, host, ...options }: DevOptions): Promise<NativeDevServerHandle>;

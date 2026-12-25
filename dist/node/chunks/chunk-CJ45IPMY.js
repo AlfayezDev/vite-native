@@ -4381,6 +4381,7 @@ export {
   applyMetroExportsToBundle,
   createMixedModulesPlugin,
   toTransformResult,
+  readExpoConfig,
   resolveAppEntry,
   resolveMainModuleName,
   reactNativeAdapter,
