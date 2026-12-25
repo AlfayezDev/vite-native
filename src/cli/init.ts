@@ -136,6 +136,12 @@ export function runInit(projectRoot: string, args: readonly string[] = []): numb
     extendConfig(REACT_NATIVE_CONFIG);
   }
 
+  if (existsSync(join(root, ".gitignore"))) {
+    patch(".gitignore", "Added .vite-native to .gitignore", (text) =>
+      /^\/?\.vite-native\b/m.test(text) ? text : `${text.trimEnd()}\n\n# vite-native\n.vite-native/\n`.trimStart(),
+    );
+  }
+
   for (const action of actions) console.log(`  + ${action}`);
   if (actions.length === 0) console.log("vite-native init: nothing to change");
   return 0;

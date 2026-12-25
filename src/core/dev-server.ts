@@ -431,6 +431,8 @@ export function attachNativeDevProtocol(
     if (pathname === "/status") {
       res.statusCode = 200;
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("Server", "vite-native");
+      res.setHeader("X-React-Native-Project-Root", encodeURI(root));
       res.end("packager-status:running");
       return;
     }
@@ -528,7 +530,7 @@ export function attachNativeDevProtocol(
         }
         const result = await bundler.buildBundle();
         res.statusCode = 200;
-        res.setHeader("X-React-Native-Project-Root", root);
+        res.setHeader("X-React-Native-Project-Root", encodeURI(root));
         if (pathname.endsWith(".map")) {
           res.setHeader("Content-Type", "application/json; charset=utf-8");
           res.end(result.map);

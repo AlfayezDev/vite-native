@@ -30,6 +30,16 @@ export function detectLanIp(): string | undefined {
 const isLocalHost = (host: string | undefined): boolean =>
   host === "localhost" || host === "127.0.0.1" || host === "::1";
 
+/** Whether vite-native already serves this app on the port, for example from another terminal. */
+export async function isServing({ root, port = 8081 }: DevOptions): Promise<boolean> {
+  try {
+    const { headers } = await fetch(`http://localhost:${port}/status`, { signal: AbortSignal.timeout(2000) });
+    return headers.get("server") === "vite-native" && headers.get("x-react-native-project-root") === encodeURI(root);
+  } catch {
+    return false;
+  }
+}
+
 export async function startServer({ port = 8081, host, ...options }: DevOptions): Promise<NativeDevServerHandle> {
   try {
     return await startNativeDevServer({ ...options, port, host: host ?? true });

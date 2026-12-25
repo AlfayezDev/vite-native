@@ -123,14 +123,17 @@ describe("Unit: `vite-native init` and `doctor`", () => {
     symlinkWorkspacePackages(root, ["expo"]);
     const before = `{\n\t"name": "app",\n\t"files": ["a", "b"],\n\t"scripts": {\n\t\t"start": "expo start",\n\t\t"update": "expo export"\n\t}\n}\n`;
     write("package.json", before);
+    write(".gitignore", "node_modules/\n");
     expect(runInit(root)).toBe(0);
+    expect(read(".gitignore")).toBe("node_modules/\n\n# vite-native\n.vite-native/\n");
     expect(read("package.json")).toBe(before.replace("expo start", "vite-native dev"));
     expect(read("metro.config.js")).toContain("webOnly(getDefaultConfig(__dirname))");
     expect(output()).toContain("still use Metro: update");
 
-    const files = [read("package.json"), read("metro.config.js")];
+    const files = () => ["package.json", "metro.config.js", ".gitignore"].map(read);
+    const once = files();
     runInit(root);
-    expect([read("package.json"), read("metro.config.js")]).toEqual(files);
+    expect(files()).toEqual(once);
     expect(output()).toContain("nothing to change");
   });
 

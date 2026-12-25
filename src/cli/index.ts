@@ -5,7 +5,7 @@ import { hasInstalledPackage } from "../core/installed.ts";
 import { validatePort } from "../types/config.ts";
 import { assertNativePlatform } from "../types/protocol.ts";
 import { runBundleCli } from "./bundle.ts";
-import { type DevOptions, detectLanIp, exitAfterFlush, runDev, startServer } from "./dev.ts";
+import { type DevOptions, detectLanIp, exitAfterFlush, isServing, runDev, startServer } from "./dev.ts";
 import { runDoctor } from "./doctor.ts";
 import { runExportCli } from "./export.ts";
 import { readFlag } from "./flags.ts";
@@ -89,8 +89,11 @@ if (command === "build") {
 
 if (command === "android" || command === "ios") {
   let viteServer: { close(): Promise<void> } | undefined;
-  if (startsOwnServer(args)) {
-    const srv = await startServer(devOptions(args));
+  const options = devOptions(args);
+  if (startsOwnServer(args) && (await isServing(options))) {
+    console.log("vite-native: the dev server of this app is already running. Its logs stay in the other window");
+  } else if (startsOwnServer(args)) {
+    const srv = await startServer(options);
     viteServer = srv;
     console.log(`vite-native: dev server listening on ${srv.url}`);
   }

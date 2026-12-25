@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
+import { isServing } from "../../src/cli/dev.ts";
 import { startNativeDevServer } from "../../src/core/dev-server.ts";
 import {
   type ExpoUpdatesManifest,
@@ -16,7 +17,7 @@ import {
 import { PNG_2X2, symlinkWorkspacePackages } from "../support/fixtures.ts";
 
 function createFixtureApp(): string {
-  const dir = mkdtempSync(join(tmpdir(), "vn-dev-protocol-"));
+  const dir = mkdtempSync(join(tmpdir(), "vn-dev-مشروع-"));
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify({ name: "rn-expo-fixture", private: true, main: "expo/AppEntry.js" }),
@@ -354,9 +355,12 @@ export function Greeting() {
         (error: Error) => error.message,
       );
       expect(taken).toContain(`port ${srv.port} is already in use`);
+      expect(await isServing({ root, port: srv.port })).toBe(true);
+      expect(await isServing({ root: tmpdir(), port: srv.port })).toBe(false);
     } finally {
       await srv.close();
       rmSync(root, { recursive: true, force: true });
     }
+    expect(await isServing({ root, port: srv.port })).toBe(false);
   }, 120_000);
 });
