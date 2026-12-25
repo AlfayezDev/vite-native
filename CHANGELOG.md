@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 (2026-12-25)
+
+- An editor that is not installed no longer stops the dev server when you click a stack frame.
+- `init` says so when it cannot add the plugin to `app.config.ts` itself, and stops at an `app.json` that is not valid JSON.
+- A broken Expo config and missing React Native DevTools print a warning.
+- The type `BabelEscapeHatch` is now called `BabelOptions`.
+- Rewritten docs.
+
 ## 0.1.0 (2026-12-25)
 
 First release, on npm as `@alfayez-dev/vite-native`.

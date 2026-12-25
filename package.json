@@ -1,6 +1,6 @@
 {
   "name": "@alfayez-dev/vite-native",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Bundle Expo and React Native apps with Vite instead of Metro",
   "type": "module",
   "license": "MIT",
