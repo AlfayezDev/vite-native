@@ -3,45 +3,23 @@ import {
   attachNativeDevProtocol,
   createNativeEnvironmentSetup,
   matchesHookFilter
-} from "./chunk-7M6XJEM4.js";
+} from "./chunk-WJ3LPNZF.js";
 import {
-  buildNativeBundle,
-  isWebOnlyNativeAlias,
+  buildNativeBundle
+} from "./chunk-G4SLGEVW.js";
+import {
+  readAlias,
+  readDefine,
   toTransformResult,
   validatePort
-} from "./chunk-DDKDSJTF.js";
+} from "./chunk-4M3FS5S4.js";
+import {
+  composeMaps
+} from "./chunk-PVV2QCUA.js";
 
 // src/plugins/vite.ts
 import { createServer as createHttpServer } from "node:http";
 import { resolve } from "node:path";
-import remapping from "@jridgewell/remapping";
-function extractAlias(rawAlias, nativeOverrides) {
-  const out = {};
-  if (Array.isArray(rawAlias)) {
-    for (const entry of rawAlias) {
-      if (entry && typeof entry.find === "string" && typeof entry.replacement === "string") {
-        if (!isWebOnlyNativeAlias(entry.find, entry.replacement)) out[entry.find] = entry.replacement;
-      }
-    }
-  } else if (rawAlias && typeof rawAlias === "object") {
-    for (const [k, v] of Object.entries(rawAlias)) {
-      if (typeof v === "string" && !isWebOnlyNativeAlias(k, v)) out[k] = v;
-    }
-  }
-  if (nativeOverrides) {
-    Object.assign(out, nativeOverrides);
-  }
-  return out;
-}
-function extractDefine(rawDefine) {
-  const out = {};
-  if (rawDefine && typeof rawDefine === "object") {
-    for (const [k, v] of Object.entries(rawDefine)) {
-      if (v !== void 0) out[k] = typeof v === "string" ? v : JSON.stringify(v);
-    }
-  }
-  return out;
-}
 function viteNative(options = {}) {
   if (options.port !== void 0 && options.port !== "shared") {
     validatePort(options.port, "viteNative({ port })");
@@ -68,8 +46,8 @@ function viteNative(options = {}) {
       configResolved(config) {
         root = config.root;
         viteConfig = config;
-        userAlias = extractAlias(config.resolve?.alias, options.alias);
-        userDefine = extractDefine(config.define);
+        userAlias = { ...readAlias(config.resolve.alias), ...options.alias };
+        userDefine = readDefine(config.define);
       },
       resolveId(id) {
         if (id === "virtual:vite-native-build") return "\0vite-native-build";
@@ -109,8 +87,8 @@ function viteNative(options = {}) {
     config(userConfig, env) {
       root = resolve(userConfig.root ?? process.cwd());
       configuredVitePort = userConfig.server?.port ?? 5173;
-      userAlias = extractAlias(userConfig.resolve?.alias, options.alias);
-      userDefine = extractDefine(userConfig.define);
+      userAlias = { ...readAlias(userConfig.resolve?.alias), ...options.alias };
+      userDefine = readDefine(userConfig.define);
       if (env.command !== "serve") return void 0;
       const created = ensureSetup();
       return {
@@ -225,8 +203,7 @@ function viteNative(options = {}) {
           }
         }
         if (!changed) return null;
-        const map = maps.length === 0 ? null : maps.length === 1 ? maps[0] : remapping(maps.slice().reverse(), () => null);
-        return toTransformResult(code, map);
+        return toTransformResult(code, composeMaps(maps));
       }
     }
   ]);

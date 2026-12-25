@@ -5,432 +5,495 @@ import {
   babelEnvName,
   composeMaps,
   createBabelPluginResolver,
+  hasInstalledPackage,
+  packageFile,
+  packageRoot,
   readDiskCache,
+  resolveFromAny,
+  resolveFromApp,
+  resolveRolldown,
   runBabelTransform,
-  setDefaultNodeEnv,
   sha256Short,
   writeDiskCache
-} from "./chunk-MOHXA56A.js";
+} from "./chunk-PVV2QCUA.js";
 
-// src/core/hermes.ts
-import { spawnSync } from "node:child_process";
-import { createHash as createHash4 } from "node:crypto";
-import { existsSync as existsSync11, mkdirSync as mkdirSync4, readFileSync as readFileSync10, rmSync as rmSync3, statSync as statSync5, writeFileSync as writeFileSync4 } from "node:fs";
-import { createRequire as createRequire9 } from "node:module";
-import { dirname as dirname13, join as join17, relative as relative6, resolve as resolve12 } from "node:path";
-import { pathToFileURL as pathToFileURL3 } from "node:url";
-import remapping from "@jridgewell/remapping";
-
-// src/core/analysis-cache.ts
-import { mkdirSync as mkdirSync2, readFileSync as readFileSync2, renameSync as renameSync2, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
-import { join as join4 } from "node:path";
-import { fileURLToPath as fileURLToPath2 } from "node:url";
-import { deserialize as deserialize2, serialize as serialize2 } from "node:v8";
-
-// src/core/dev-cache.ts
-import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { writeFile } from "node:fs/promises";
-import { dirname, join, resolve } from "node:path";
-import { deserialize, serialize } from "node:v8";
-var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v9";
-var CONFIG_FILES = [
-  "package.json",
-  "tsconfig.json",
-  "vite.config.ts",
-  "vite.config.mts",
-  "vite.config.js",
-  "vite.config.mjs",
-  "vite.config.cjs",
-  "babel.config.js",
-  "babel.config.cjs",
-  "babel.config.mjs",
-  ".babelrc",
-  "app.json",
-  "app.config.ts",
-  "app.config.js",
-  "app.config.mjs",
-  "app.config.cjs"
-];
-var LOCK_FILES = ["pnpm-lock.yaml", "bun.lock", "bun.lockb", "package-lock.json", "yarn.lock"];
-function hashContent(content) {
-  return createHash("sha256").update(content).digest("hex").slice(0, 24);
+// src/core/assets.ts
+import { createHash, randomUUID } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
+var DEFAULT_ASSET_EXTENSIONS = /* @__PURE__ */ new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".gif",
+  ".webp",
+  ".bmp",
+  ".svg",
+  ".avif",
+  ".ico",
+  ".psd",
+  ".heic",
+  ".heif",
+  ".xml",
+  ".ttf",
+  ".otf",
+  ".woff",
+  ".woff2",
+  ".mp3",
+  ".wav",
+  ".m4a",
+  ".aac",
+  ".ogg",
+  ".flac",
+  ".aiff",
+  ".caf",
+  ".mp4",
+  ".mov",
+  ".m4v",
+  ".webm",
+  ".mpeg",
+  ".mpg",
+  ".pdf",
+  ".html",
+  ".yaml",
+  ".yml",
+  ".zip",
+  ".lottie",
+  ".riv",
+  ".db",
+  ".sqlite",
+  ".wasm"
+]);
+var SIZED_IMAGE_EXTENSIONS = /* @__PURE__ */ new Set([
+  ".png",
+  ".jpg",
+  ".jpeg",
+  ".bmp",
+  ".gif",
+  ".webp",
+  ".psd",
+  ".svg"
+]);
+var DRAWABLE_EXTENSIONS = /* @__PURE__ */ new Set([
+  ".gif",
+  ".heic",
+  ".heif",
+  ".jpeg",
+  ".jpg",
+  ".ktx",
+  ".png",
+  ".webp",
+  ".xml"
+]);
+var ANDROID_SCALE_DIRS = {
+  0.75: "drawable-ldpi",
+  1: "drawable-mdpi",
+  1.5: "drawable-hdpi",
+  2: "drawable-xhdpi",
+  3: "drawable-xxhdpi",
+  4: "drawable-xxxhdpi"
+};
+function createAssetExtensionSet(extra = []) {
+  if (extra.length === 0) return DEFAULT_ASSET_EXTENSIONS;
+  const set = new Set(DEFAULT_ASSET_EXTENSIONS);
+  for (const entry of extra) {
+    const clean = `.${entry.toLowerCase().replace(/^!?\.?/, "")}`;
+    if (entry.startsWith("!")) set.delete(clean);
+    else set.add(clean);
+  }
+  return set;
 }
-function computeDevCacheFingerprint(params) {
-  const { options, define, alias, pluginNames, configFiles = [] } = params;
-  const h = createHash("sha256");
-  const runtimeTag = "bun" in process.versions ? `bun-${process.versions.bun}` : `node-${process.versions.v8}`;
-  h.update(DEV_CACHE_SCHEMA_VERSION);
-  h.update(runtimeTag);
-  const workletsKey = typeof options.worklets === "object" && options.worklets !== null ? {
-    enabled: options.worklets.enabled ?? null,
-    all: options.worklets.all ?? null,
-    include: options.worklets.include?.map((r) => r.toString()) ?? null
-  } : options.worklets;
-  h.update(
-    JSON.stringify({
-      platform: options.platform,
-      dev: options.dev,
-      entryFile: options.entryFile ?? null,
-      assetExtensions: options.assetExtensions,
-      fastRefresh: options.fastRefresh,
-      worklets: workletsKey,
-      reactCompiler: options.reactCompiler,
-      babel: options.babel ? {
-        plugins: options.babel.plugins ?? null,
-        include: options.babel.include?.map((r) => r.toString()) ?? null,
-        exclude: options.babel.exclude?.map((r) => r.toString()) ?? null
-      } : null,
-      routerRoot: options.routerRoot ?? null,
-      routerImportMode: options.routerImportMode,
-      css: options.css,
-      stubbedPackages: options.stubbedPackages,
-      stubbedFiles: options.stubbedFiles,
-      stubbedDirectories: options.stubbedDirectories,
-      singletons: options.singletons,
-      resolve: options.resolve,
-      sourceExtensions: options.sourceExtensions,
-      adapter: [options.adapter.name, options.adapter.cacheKey],
-      define: Object.entries(define).sort(([a], [b]) => a.localeCompare(b)),
-      alias: Object.entries(alias).sort(([a], [b]) => a.localeCompare(b)),
-      plugins: pluginNames
-    })
+function isAssetPath(filePath, extensions = DEFAULT_ASSET_EXTENSIONS) {
+  if (/\.svg\?(?!url)/i.test(filePath)) return false;
+  const clean = filePath.split("?")[0] ?? filePath;
+  return extensions.has(extname(clean).toLowerCase());
+}
+function readImageDimensions(buffer, ext) {
+  if (!SIZED_IMAGE_EXTENSIONS.has(ext.toLowerCase())) return void 0;
+  if (buffer.length >= 24 && buffer.readUInt32BE(0) === 2303741511) {
+    return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
+  }
+  if (buffer.length >= 10 && buffer.toString("ascii", 0, 3) === "GIF") {
+    return { width: buffer.readUInt16LE(6), height: buffer.readUInt16LE(8) };
+  }
+  if (buffer.length >= 4 && buffer[0] === 255 && buffer[1] === 216) {
+    let offset = 2;
+    while (offset + 8 < buffer.length) {
+      if (buffer[offset] !== 255) {
+        offset++;
+        continue;
+      }
+      const marker = buffer[offset + 1];
+      if (marker === void 0 || marker === 217 || marker === 218) break;
+      const length = buffer.readUInt16BE(offset + 2);
+      if (length < 2) break;
+      if (marker >= 192 && marker <= 195 || marker >= 197 && marker <= 199 || marker >= 201 && marker <= 203 || marker >= 205 && marker <= 207) {
+        if (offset + 9 <= buffer.length) {
+          return { height: buffer.readUInt16BE(offset + 5), width: buffer.readUInt16BE(offset + 7) };
+        }
+      }
+      offset += 2 + length;
+    }
+  }
+  if (buffer.length >= 30 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
+    const chunk = buffer.toString("ascii", 12, 16);
+    if (chunk === "VP8 ") return { width: buffer.readUInt16LE(26) & 16383, height: buffer.readUInt16LE(28) & 16383 };
+    if (chunk === "VP8L") {
+      const bits = buffer.readUInt32LE(21);
+      return { width: (bits & 16383) + 1, height: (bits >> 14 & 16383) + 1 };
+    }
+    if (chunk === "VP8X") {
+      return {
+        width: 1 + ((buffer[24] ?? 0) | (buffer[25] ?? 0) << 8 | (buffer[26] ?? 0) << 16),
+        height: 1 + ((buffer[27] ?? 0) | (buffer[28] ?? 0) << 8 | (buffer[29] ?? 0) << 16)
+      };
+    }
+  }
+  if (buffer.length >= 26 && buffer.toString("ascii", 0, 2) === "BM") {
+    return { width: buffer.readUInt32LE(18), height: Math.abs(buffer.readInt32LE(22)) };
+  }
+  if (buffer.length >= 22 && buffer.toString("ascii", 0, 4) === "8BPS") {
+    return { width: buffer.readUInt32BE(18), height: buffer.readUInt32BE(14) };
+  }
+  return readSvgDimensions(buffer);
+}
+var SVG_UNIT_PX = {
+  "": 1,
+  px: 1,
+  in: 96,
+  cm: 96 / 2.54,
+  mm: 96 / 25.4,
+  pt: 96 / 72,
+  pc: 16,
+  em: 16,
+  ex: 8
+};
+function readSvgDimensions(buffer) {
+  const root = /<svg(?=[\s>])(?:"[^"]*"|'[^']*'|[^>"'])*>/.exec(buffer.toString("utf8", 0, 64 * 1024))?.[0];
+  if (!root) return void 0;
+  const attribute = (name) => {
+    const match = new RegExp(`(?<![\\w:-])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(root);
+    return (match?.[1] ?? match?.[2])?.trim();
+  };
+  const length = (name) => {
+    const [, value, unit = ""] = /^\+?([\d.]+(?:e[+-]?\d+)?)([a-z]*)$/i.exec(attribute(name) ?? "") ?? [];
+    const factor = SVG_UNIT_PX[unit.toLowerCase()];
+    return value && factor ? Math.round(Number(value) * factor) : void 0;
+  };
+  const width = length("width");
+  const height = length("height");
+  if (width && height) return { width, height };
+  const [, , boxWidth = 0, boxHeight = 0] = (attribute("viewBox") ?? "").split(/[\s,]+/).map(Number);
+  if (!(boxWidth > 0 && boxHeight > 0)) return void 0;
+  if (width) return { width, height: Math.floor(width / (boxWidth / boxHeight)) };
+  if (height) return { width: Math.floor(height * (boxWidth / boxHeight)), height };
+  return { width: boxWidth, height: boxHeight };
+}
+var escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+function discoverAsset(requestedPath, projectRoot, platform) {
+  const abs = resolve(requestedPath.split("?")[0] ?? requestedPath);
+  const dir = dirname(abs);
+  if (!existsSync(dir)) return void 0;
+  const ext = extname(abs);
+  const rawBase = basename(abs, ext);
+  const baseName = rawBase.replace(/(?:@\d+(?:\.\d+)?x)?(?:\.(?:android|ios|native))?$/, "");
+  const pattern = new RegExp(
+    `^${escapeRegex(baseName)}(?:@(\\d+(?:\\.\\d+)?)x)?(?:\\.(android|ios|native))?${escapeRegex(ext)}$`
   );
-  for (const rel of /* @__PURE__ */ new Set([...CONFIG_FILES, ...configFiles])) {
-    const abs = resolve(options.root, rel);
-    if (!existsSync(abs)) continue;
-    try {
-      h.update(`\0cfg:${rel}:`);
-      h.update(readFileSync(abs));
-    } catch {
-    }
+  const variants = /* @__PURE__ */ new Map();
+  for (const entry of readdirSync(dir).sort()) {
+    const match = pattern.exec(entry);
+    if (!match) continue;
+    const tag = match[2] ?? "";
+    const variant2 = variants.get(tag) ?? [];
+    variant2.push({ scale: match[1] ? Number(match[1]) : 1, file: join(dir, entry) });
+    variants.set(tag, variant2);
   }
-  for (const rel of LOCK_FILES) {
-    const abs = join(options.root, rel);
-    if (!existsSync(abs)) continue;
-    try {
-      const st = statSync(abs);
-      h.update(`\0lock:${rel}:${st.mtimeMs}:${st.size}`);
-    } catch {
-    }
-  }
-  return h.digest("hex").slice(0, 16);
+  const variant = variants.get(platform) ?? variants.get("native") ?? variants.get("");
+  if (!variant) return void 0;
+  variant.sort((a, b) => a.scale - b.scale);
+  const scales = variant.map((v) => v.scale);
+  const files = variant.map((v) => v.file);
+  const contents = files.map((file) => readFileSync(file));
+  const hasher = createHash("md5");
+  for (const bytes of contents) hasher.update(bytes);
+  const fileHashes = contents.map((bytes) => createHash("md5").update(bytes).digest("hex"));
+  const dims = contents[0] && readImageDimensions(contents[0], ext);
+  const width = dims && dims.width / (scales[0] ?? 1);
+  const height = dims && dims.height / (scales[0] ?? 1);
+  const relDir = relative(projectRoot, dir).split(sep).join("/");
+  const encodedDir = relDir === "" ? "" : relDir.split("/").map((seg) => seg === ".." ? "_" : seg).join("/");
+  const httpServerLocation = encodedDir ? `/assets/${encodedDir}` : "/assets";
+  return {
+    canonicalPath: join(dir, `${baseName}${ext}`),
+    name: baseName,
+    type: ext.slice(1).toLowerCase(),
+    httpServerLocation,
+    scales,
+    files,
+    hash: hasher.digest("hex"),
+    fileHashes,
+    width,
+    height
+  };
 }
-function isDevDiskCacheEnabled() {
-  return process.env.VITE_NATIVE_NO_CACHE !== "1";
+function assetModuleSource(asset) {
+  const descriptor = {
+    __packager_asset: true,
+    httpServerLocation: asset.httpServerLocation,
+    scales: asset.scales,
+    hash: asset.hash,
+    name: asset.name,
+    type: asset.type,
+    fileHashes: asset.fileHashes
+  };
+  if (asset.width !== void 0) descriptor.width = asset.width;
+  if (asset.height !== void 0) descriptor.height = asset.height;
+  return `const AssetRegistry = require("react-native/asset-registry");
+module.exports = AssetRegistry.registerAsset(${JSON.stringify(descriptor)});
+`;
 }
-var DevModuleDiskCache = class {
-  enabled;
-  cacheDir;
-  cachePath;
-  mapsPath;
-  fingerprint;
-  platform;
-  entries = /* @__PURE__ */ new Map();
-  dirMtimes = /* @__PURE__ */ new Map();
-  validDirs = /* @__PURE__ */ new Set();
-  maps = /* @__PURE__ */ new Map();
-  mapsLoaded = false;
-  dirty = false;
-  mapsDirty = false;
-  writeInFlight = false;
-  flushGen = 0;
-  pendingWrite = null;
-  stats = { hits: 0, misses: 0 };
-  constructor(params) {
-    this.enabled = isDevDiskCacheEnabled();
-    this.platform = params.options.platform;
-    this.cacheDir = params.options.cacheDir;
-    this.fingerprint = computeDevCacheFingerprint(params);
-    this.cachePath = join(this.cacheDir, `dev-cjs-${this.platform}-${this.fingerprint}.v8`);
-    this.mapsPath = join(this.cacheDir, `dev-cjs-${this.platform}-${this.fingerprint}.maps.v8`);
-    if (this.enabled && !params.options.resetCache) {
-      this.load();
-    } else {
-      this.mapsLoaded = true;
+function androidResourceIdentifier(asset) {
+  const basePath = asset.httpServerLocation.startsWith("/") ? asset.httpServerLocation.slice(1) : asset.httpServerLocation;
+  return `${basePath}/${asset.name}`.toLowerCase().replace(/\//g, "_").replace(/([^a-z0-9_])/g, "").replace(/^(?:assets|assetsunstable_path)_/, "");
+}
+var IOS_CATALOG_SCALES = [1, 2, 3];
+var MAX_IOS_CATALOG_SCALE = 3;
+function filterPlatformAssetScales(platform, scales) {
+  if (platform !== "ios") return [...scales];
+  const allowed = scales.filter((scale) => IOS_CATALOG_SCALES.includes(scale));
+  if (allowed.length > 0 || scales.length === 0) return allowed;
+  const larger = scales.find((scale) => scale > MAX_IOS_CATALOG_SCALE);
+  if (larger !== void 0) return [larger];
+  const fallback = scales[scales.length - 1];
+  return fallback !== void 0 ? [fallback] : [];
+}
+function createAndroidKeepXml(assets) {
+  const entries = [];
+  for (const asset of assets) {
+    const prefix = DRAWABLE_EXTENSIONS.has(`.${asset.type}`) ? "drawable" : "raw";
+    entries.push(`@${prefix}/${androidResourceIdentifier(asset)}`);
+  }
+  entries.sort();
+  return `<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="${entries.join(",")}" />`;
+}
+function isIosCatalogAsset(asset) {
+  return asset.type === "png" || asset.type === "jpg" || asset.type === "jpeg";
+}
+function getIosCatalogRenditions(asset) {
+  const renditions = [];
+  for (const [i, scale] of asset.scales.entries()) {
+    const src2 = asset.files[i];
+    if (src2 && IOS_CATALOG_SCALES.includes(scale)) {
+      renditions.push({ scale, src: src2 });
     }
   }
-  get hitCount() {
-    return this.stats.hits;
-  }
-  get missCount() {
-    return this.stats.misses;
-  }
-  load() {
-    if (!existsSync(this.cachePath)) {
-      this.mapsLoaded = true;
-      return;
+  if (renditions.length > 0) return renditions;
+  const larger = asset.scales.findIndex((s) => s > MAX_IOS_CATALOG_SCALE);
+  const fallback = larger >= 0 ? larger : asset.scales.length - 1;
+  const fallbackScale = asset.scales[fallback];
+  const src = asset.files[fallback];
+  if (fallbackScale === void 0 || !src) return renditions;
+  const clamped = Math.min(MAX_IOS_CATALOG_SCALE, Math.max(1, Math.ceil(fallbackScale)));
+  renditions.push({ scale: clamped, src });
+  return renditions;
+}
+function writeReleaseAssets(assets, destDir, platform, options) {
+  const assetList = [...assets];
+  const written = [];
+  if (platform === "android") {
+    if (assetList.length > 0) {
+      const keepDir = join(destDir, "raw");
+      mkdirSync(keepDir, { recursive: true });
+      const keepPath = join(keepDir, "keep.xml");
+      writeFileSync(keepPath, createAndroidKeepXml(assetList));
+      written.push(keepPath);
     }
-    try {
-      const parsed = deserialize(readFileSync(this.cachePath));
-      if (parsed.version === DEV_CACHE_SCHEMA_VERSION && parsed.fingerprint === this.fingerprint && parsed.entries instanceof Map) {
-        this.entries = parsed.entries;
-        if (parsed.dirMtimes instanceof Map) {
-          for (const [dir, savedMtime] of parsed.dirMtimes) {
-            try {
-              const cur = statSync(dir).mtimeMs;
-              if (cur === savedMtime) {
-                this.dirMtimes.set(dir, savedMtime);
-                this.validDirs.add(dir);
-              } else {
-                this.dirMtimes.set(dir, cur);
-                this.dirty = true;
-              }
-            } catch {
-              this.dirty = true;
-            }
-          }
+    for (const asset of assetList) {
+      const isDrawable = DRAWABLE_EXTENSIONS.has(`.${asset.type}`);
+      const resName = `${androidResourceIdentifier(asset)}.${asset.type}`;
+      for (const [i, src] of asset.files.entries()) {
+        const scale = asset.scales[i] ?? 1;
+        const folder = isDrawable ? ANDROID_SCALE_DIRS[scale] ?? "drawable-mdpi" : "raw";
+        const targetDir = join(destDir, folder);
+        mkdirSync(targetDir, { recursive: true });
+        const target = join(targetDir, resName);
+        copyFileSync(src, target);
+        written.push(target);
+      }
+    }
+    return written;
+  }
+  mkdirSync(destDir, { recursive: true });
+  let remaining = assetList;
+  const catalogRoot = options?.assetCatalogDest;
+  if (catalogRoot) {
+    const catalogDir = catalogRoot.endsWith(".xcassets") ? catalogRoot : join(catalogRoot, "RNAssets.xcassets");
+    if (existsSync(catalogDir)) {
+      for (const entry of readdirSync(catalogDir)) {
+        if (entry.endsWith(".imageset")) {
+          rmSync(join(catalogDir, entry), { recursive: true, force: true });
         }
+      }
+      remaining = [];
+      for (const asset of assetList) {
+        if (!isIosCatalogAsset(asset)) {
+          remaining.push(asset);
+          continue;
+        }
+        const baseId = androidResourceIdentifier(asset);
+        const imageSetDir = join(catalogDir, `${baseId}.imageset`);
+        mkdirSync(imageSetDir, { recursive: true });
+        const renditions = getIosCatalogRenditions(asset);
+        const images = [];
+        for (const { scale, src } of renditions) {
+          const suffix = scale === 1 ? "" : `@${scale}x`;
+          const filename = `${baseId}${suffix}.${asset.type}`;
+          const dest = join(imageSetDir, filename);
+          copyFileSync(src, dest);
+          written.push(dest);
+          images.push({ filename, idiom: "universal", scale: `${scale}x` });
+        }
+        const contentsPath = join(imageSetDir, "Contents.json");
+        writeFileSync(contentsPath, JSON.stringify({ images, info: { author: "expo", version: 1 } }));
+        written.push(contentsPath);
+      }
+    }
+  }
+  for (const asset of remaining) {
+    const validScales = new Set(filterPlatformAssetScales("ios", asset.scales));
+    const subDir = asset.httpServerLocation.replace(/^\//, "").replace(/\.\.\//g, "_");
+    const targetDir = join(destDir, subDir);
+    mkdirSync(targetDir, { recursive: true });
+    for (const [i, src] of asset.files.entries()) {
+      const scale = asset.scales[i] ?? 1;
+      if (!validScales.has(scale)) continue;
+      const suffix = scale === 1 ? "" : `@${scale}x`;
+      const target = join(targetDir, `${asset.name}${suffix}.${asset.type}`);
+      copyFileSync(src, target);
+      written.push(target);
+    }
+  }
+  return written;
+}
+function createExpoUpdatesEmbeddedManifest(assets, platform) {
+  const manifestAssets = [];
+  for (const asset of assets) {
+    const validScales = new Set(filterPlatformAssetScales(platform, asset.scales));
+    for (const [i, packagerHash] of asset.fileHashes.entries()) {
+      const scale = asset.scales[i] ?? 1;
+      if (!validScales.has(scale)) continue;
+      const base = {
+        name: asset.name,
+        type: asset.type,
+        scale,
+        packagerHash,
+        subdirectory: asset.httpServerLocation
+      };
+      if (platform === "ios") {
+        manifestAssets.push({
+          ...base,
+          nsBundleDir: asset.httpServerLocation.replace(/^\//, "").replace(/\.\.\//g, "_"),
+          nsBundleFilename: scale === 1 ? asset.name : `${asset.name}@${scale}x`
+        });
       } else {
-        this.mapsLoaded = true;
+        manifestAssets.push({
+          ...base,
+          scales: [...asset.scales],
+          resourcesFilename: androidResourceIdentifier(asset),
+          resourcesFolder: DRAWABLE_EXTENSIONS.has(`.${asset.type}`) ? "drawable" : "raw"
+        });
       }
-    } catch {
-      this.entries.clear();
-      this.dirMtimes.clear();
-      this.validDirs.clear();
-      this.mapsLoaded = true;
     }
   }
-  isDirUnchanged(dir) {
-    return this.validDirs.has(dir);
-  }
-  recordDir(dir) {
-    if (!this.enabled || this.dirMtimes.has(dir)) return;
-    try {
-      const mtime = statSync(dir).mtimeMs;
-      this.dirMtimes.set(dir, mtime);
-      this.validDirs.add(dir);
-      this.dirty = true;
-    } catch {
-    }
-  }
-  invalidateDirs() {
-    this.validDirs.clear();
-    this.dirMtimes.clear();
-    this.dirty = true;
-  }
-  ensureMapsLoaded() {
-    if (this.mapsLoaded) return;
-    this.mapsLoaded = true;
-    if (!existsSync(this.mapsPath)) return;
-    try {
-      const parsed = deserialize(readFileSync(this.mapsPath));
-      if (parsed.version === DEV_CACHE_SCHEMA_VERSION && parsed.fingerprint === this.fingerprint && parsed.maps instanceof Map) {
-        for (const [id, map] of parsed.maps) {
-          if (!this.maps.has(id)) this.maps.set(id, map);
-        }
-      }
-    } catch {
-    }
-  }
-  /** Lazily loads source maps sidecar only when `/index.bundle.map` or `/symbolicate` needs them. */
-  getRawMap(id) {
-    if (!this.enabled) return null;
-    const mem = this.maps.get(id);
-    if (mem) return mem;
-    if (!this.mapsLoaded) {
-      this.ensureMapsLoaded();
-      return this.maps.get(id) ?? null;
-    }
-    return null;
-  }
-  /** Fast stat-based lookup: zero `readFileSync` when `(mtimeMs, size)` match. */
-  getByStat(id, mtimeMs, size) {
-    if (!this.enabled) return void 0;
-    const entry = this.entries.get(id);
-    if (entry && entry.mtimeMs === mtimeMs && entry.size === size) {
-      this.stats.hits++;
-      return entry;
-    }
-    return void 0;
-  }
-  /** Content-hash fallback when mtime drifted (e.g. git checkout) or a custom `load` hook ran. */
-  getByHash(id, hash, mtimeMs, size) {
-    if (!this.enabled) return void 0;
-    const entry = this.entries.get(id);
-    if (entry && entry.hash === hash) {
-      if (entry.mtimeMs !== mtimeMs || entry.size !== size) {
-        entry.mtimeMs = mtimeMs;
-        entry.size = size;
-        this.dirty = true;
-      }
-      this.stats.hits++;
-      return entry;
-    }
-    this.stats.misses++;
-    return void 0;
-  }
-  set(id, entry, rawMap) {
-    if (!this.enabled) return;
-    this.entries.set(id, entry);
-    this.dirty = true;
-    if (rawMap) {
-      this.maps.set(id, rawMap);
-      this.mapsDirty = true;
-    } else if (this.maps.delete(id)) {
-      this.mapsDirty = true;
-    }
-  }
-  delete(id) {
-    if (this.entries.delete(id)) {
-      this.dirty = true;
-    }
-    if (this.maps.delete(id)) {
-      this.mapsDirty = true;
-    }
-  }
-  serializeEntries() {
-    const payload = {
-      version: DEV_CACHE_SCHEMA_VERSION,
-      fingerprint: this.fingerprint,
-      entries: this.entries,
-      dirMtimes: this.dirMtimes
-    };
-    return serialize(payload);
-  }
-  serializeMaps() {
-    this.ensureMapsLoaded();
-    const payload = {
-      version: DEV_CACHE_SCHEMA_VERSION,
-      fingerprint: this.fingerprint,
-      maps: this.maps
-    };
-    return serialize(payload);
-  }
-  pruneStaleFiles() {
-    try {
-      const prefix = `dev-cjs-${this.platform}-`;
-      const keepEntries = `dev-cjs-${this.platform}-${this.fingerprint}.v8`;
-      const keepMaps = `dev-cjs-${this.platform}-${this.fingerprint}.maps.v8`;
-      for (const name of readdirSync(this.cacheDir)) {
-        if (name.startsWith(prefix) && (name.endsWith(".v8") || name.endsWith(".json") || name.endsWith(".tmp")) && name !== keepEntries && name !== keepMaps) {
-          rmSync(join(this.cacheDir, name), { force: true });
-        }
-      }
-    } catch {
-    }
-  }
-  /** Non-blocking atomic persist after a bundle completes. */
-  scheduleFlush() {
-    if (!this.enabled || !this.dirty && !this.mapsDirty) return;
-    const writeEntries = this.dirty;
-    const writeMaps = this.mapsDirty;
-    const gen = ++this.flushGen;
-    this.dirty = false;
-    this.mapsDirty = false;
-    this.writeInFlight = true;
-    const entriesBuf = writeEntries ? this.serializeEntries() : null;
-    const mapsBuf = writeMaps ? this.serializeMaps() : null;
-    const stamp = `${process.pid}.${gen}`;
-    const run = async () => {
-      if (gen !== this.flushGen) return;
-      try {
-        mkdirSync(dirname(this.cachePath), { recursive: true });
-        if (entriesBuf) {
-          const tmp = `${this.cachePath}.${stamp}.tmp`;
-          await writeFile(tmp, entriesBuf);
-          if (gen !== this.flushGen) {
-            rmSync(tmp, { force: true });
-            return;
-          }
-          renameSync(tmp, this.cachePath);
-        }
-        if (mapsBuf) {
-          const tmp = `${this.mapsPath}.${stamp}.tmp`;
-          await writeFile(tmp, mapsBuf);
-          if (gen !== this.flushGen) {
-            rmSync(tmp, { force: true });
-            return;
-          }
-          renameSync(tmp, this.mapsPath);
-        }
-        this.pruneStaleFiles();
-      } catch {
-      } finally {
-        if (gen === this.flushGen) this.writeInFlight = false;
-      }
-    };
-    const next = (this.pendingWrite ?? Promise.resolve()).then(run);
-    this.pendingWrite = next;
-  }
-  /** Synchronous atomic persist used on server shutdown so no cache update is lost. */
-  flushSync() {
-    if (!this.enabled || !this.dirty && !this.mapsDirty && !this.writeInFlight) return;
-    const writeEntries = this.dirty || this.writeInFlight;
-    const writeMaps = this.mapsDirty || this.writeInFlight;
-    this.flushGen++;
-    this.dirty = false;
-    this.mapsDirty = false;
-    try {
-      mkdirSync(dirname(this.cachePath), { recursive: true });
-      if (writeEntries) {
-        const tmp = `${this.cachePath}.${process.pid}.sync.tmp`;
-        writeFileSync(tmp, this.serializeEntries());
-        renameSync(tmp, this.cachePath);
-      }
-      if (writeMaps) {
-        const tmp = `${this.mapsPath}.${process.pid}.sync.tmp`;
-        writeFileSync(tmp, this.serializeMaps());
-        renameSync(tmp, this.mapsPath);
-      }
-      this.pruneStaleFiles();
-      this.writeInFlight = false;
-    } catch {
-    }
+  return {
+    id: randomUUID(),
+    commitTime: Date.now(),
+    assets: manifestAssets
+  };
+}
+
+// src/core/files.ts
+import { readdirSync as readdirSync2, realpathSync, statSync } from "node:fs";
+import { basename as basename2, dirname as dirname2, join as join2 } from "node:path";
+var realOr = (path) => {
+  try {
+    return typeof realpathSync.native === "function" ? realpathSync.native(path) : realpathSync(path);
+  } catch {
+    return path;
   }
 };
+var isFile = (p) => {
+  try {
+    return statSync(p).isFile();
+  } catch {
+    return false;
+  }
+};
+function platformExtensions({
+  platform,
+  sourceExtensions,
+  adapter
+}) {
+  const all = /* @__PURE__ */ new Set([...sourceExtensions, ...adapter.extensions?.(platform) ?? [], ".mjs", ".cjs", ".mts"]);
+  return [...all].flatMap((ext) => [`.${platform}${ext}`, `.native${ext}`, ext]);
+}
+function isFileExactCase(filePath, dirCache) {
+  const dir = dirname2(filePath);
+  const name = basename2(filePath);
+  if (dirCache) {
+    let entries = dirCache.get(dir);
+    if (entries === void 0) {
+      try {
+        const map = /* @__PURE__ */ new Map();
+        for (const dirent of readdirSync2(dir, { withFileTypes: true })) {
+          map.set(dirent.name, dirent.isFile() ? "file" : dirent.isSymbolicLink() ? "link" : "other");
+        }
+        entries = map;
+      } catch {
+        entries = null;
+      }
+      dirCache.set(dir, entries);
+    }
+    if (entries === null) return false;
+    const kind = entries.get(name);
+    if (kind === void 0 || kind === "other") return false;
+    if (kind === "file") return true;
+    return isFile(filePath);
+  }
+  if (!isFile(filePath)) return false;
+  try {
+    return readdirSync2(dir).includes(name);
+  } catch {
+    return true;
+  }
+}
+function resolveWithPlatformExtensions(basePath, extensions, importer, dirCache, realPathOf = realOr) {
+  const importerReal = importer ? realPathOf(importer) : "";
+  const isOk = (candidate) => isFileExactCase(candidate, dirCache) && (!importerReal || importerReal !== realPathOf(candidate));
+  if (isOk(basePath)) return basePath;
+  for (const ext of extensions) {
+    if (isOk(basePath + ext)) return basePath + ext;
+  }
+  for (const ext of extensions) {
+    const index = join2(basePath, `index${ext}`);
+    if (isOk(index)) return index;
+  }
+  const stem = /^(.+)\.[cm]?js$/.exec(basePath)?.[1];
+  return stem && [".ts", ".tsx", ".mts", ".cts", ".jsx"].map((ext) => stem + ext).find(isOk);
+}
 
 // src/core/oxc.ts
 import { createRequire } from "node:module";
-import { join as join2 } from "node:path";
 import { parse as babelParse } from "@babel/parser";
 import { transformSync as esbuildTransformSync } from "esbuild";
 var cachedOxc;
-function tryLoadOxcFrom(anchor) {
-  try {
-    const mod = createRequire(anchor)("rolldown/experimental");
-    if (typeof mod.parseSync === "function" && typeof mod.transformSync === "function") {
-      return mod;
-    }
-  } catch {
-  }
-  return null;
-}
 function loadOxc(projectRoot) {
-  if (cachedOxc !== void 0) return cachedOxc;
-  if (projectRoot) {
-    const pkgAnchor = join2(projectRoot, "package.json");
-    const direct = tryLoadOxcFrom(pkgAnchor);
-    if (direct) {
-      cachedOxc = direct;
-      return direct;
-    }
-    try {
-      const vitePkg = createRequire(pkgAnchor).resolve("vite/package.json");
-      const fromVite = tryLoadOxcFrom(vitePkg);
-      if (fromVite) {
-        cachedOxc = fromVite;
-        return fromVite;
-      }
-    } catch {
-    }
+  if (!cachedOxc) {
+    const file = resolveRolldown("rolldown/experimental", projectRoot);
+    cachedOxc = createRequire(file)(file);
   }
-  const fromSelf = tryLoadOxcFrom(import.meta.url);
-  if (fromSelf) {
-    cachedOxc = fromSelf;
-    return fromSelf;
-  }
-  try {
-    const vitePkg = createRequire(import.meta.url).resolve("vite/package.json");
-    const fromSelfVite = tryLoadOxcFrom(vitePkg);
-    if (fromSelfVite) {
-      cachedOxc = fromSelfVite;
-      return fromSelfVite;
-    }
-  } catch {
-  }
-  cachedOxc = null;
-  return null;
+  return cachedOxc;
 }
 function inferOxcLang(filename) {
   const clean = (filename.split("?")[0] ?? filename).toLowerCase();
@@ -441,14 +504,8 @@ function inferOxcLang(filename) {
 function parseAstSync(code, filename, opts = {}) {
   const lang = opts.lang ?? inferOxcLang(filename);
   const sourceType = opts.sourceType ?? "module";
-  const oxc = loadOxc(opts.projectRoot);
-  if (oxc) {
-    try {
-      const res = oxc.parseSync(filename, code, { lang, sourceType });
-      if (res.errors.length === 0) return { program: res.program, engine: "oxc" };
-    } catch {
-    }
-  }
+  const res = loadOxc(opts.projectRoot).parseSync(filename, code, { lang, sourceType });
+  if (res.errors.length === 0) return { program: res.program, engine: "oxc" };
   const isTs = lang === "ts" || lang === "tsx";
   const plugins = [
     ...isTs ? ["typescript"] : [],
@@ -533,22 +590,16 @@ function readKeyName(node) {
   if (node.type === "Identifier" && typeof node.name === "string") return node.name;
   return readStringLiteral(node);
 }
-function stripTypeScriptFast(id, code, projectRoot) {
+function stripTypeScript(id, code, projectRoot) {
   const isTsx = id.endsWith(".tsx");
-  const oxc = loadOxc(projectRoot);
-  if (oxc) {
-    try {
-      const res = oxc.transformSync(id, code, {
-        lang: isTsx ? "tsx" : "ts",
-        jsx: "preserve",
-        target: "es2022",
-        sourcemap: true,
-        tsconfig: false
-      });
-      if (res.errors.length === 0) return { code: res.code, map: res.map ?? void 0 };
-    } catch {
-    }
-  }
+  const res = loadOxc(projectRoot).transformSync(id, code, {
+    lang: isTsx ? "tsx" : "ts",
+    jsx: "preserve",
+    target: "es2022",
+    sourcemap: true,
+    tsconfig: false
+  });
+  if (res.errors.length === 0) return { code: res.code, map: res.map ?? void 0 };
   const stripped = esbuildTransformSync(code, {
     loader: isTsx ? "tsx" : "ts",
     jsx: "preserve",
@@ -559,42 +610,28 @@ function stripTypeScriptFast(id, code, projectRoot) {
   return { code: stripped.code, map: stripped.map };
 }
 function transformReactFastRefreshOxc(id, code, options) {
-  const oxc = loadOxc(options.projectRoot);
-  if (!oxc) return null;
-  try {
-    const res = oxc.transformSync(id, code, {
-      lang: inferOxcLang(id),
-      target: "es2022",
-      sourcemap: true,
-      tsconfig: false,
-      jsx: {
-        runtime: "automatic",
-        development: false,
-        refresh: options.refresh
-      }
-    });
-    if (res.errors.length === 0) {
-      return { code: res.code, map: res.map ?? null };
+  const res = loadOxc(options.projectRoot).transformSync(id, code, {
+    lang: inferOxcLang(id),
+    target: "es2022",
+    sourcemap: true,
+    tsconfig: false,
+    jsx: {
+      runtime: "automatic",
+      development: false,
+      refresh: options.refresh
     }
-  } catch {
-  }
-  return null;
+  });
+  return res.errors.length === 0 ? { code: res.code, map: res.map ?? null } : null;
 }
 function lowerAsyncGeneratorsOxc(id, code, projectRoot) {
-  const oxc = loadOxc(projectRoot);
-  if (!oxc) return null;
-  try {
-    const res = oxc.transformSync(id, code, {
-      lang: inferOxcLang(id),
-      jsx: "preserve",
-      target: "es2017",
-      sourcemap: true,
-      tsconfig: false
-    });
-    if (res.errors.length === 0) return { code: res.code, map: res.map ?? null };
-  } catch {
-  }
-  return null;
+  const res = loadOxc(projectRoot).transformSync(id, code, {
+    lang: inferOxcLang(id),
+    jsx: "preserve",
+    target: "es2017",
+    sourcemap: true,
+    tsconfig: false
+  });
+  return res.errors.length === 0 ? { code: res.code, map: res.map ?? null } : null;
 }
 var LOOP_NODES = /* @__PURE__ */ new Set(["ForStatement", "ForInStatement", "ForOfStatement", "WhileStatement", "DoWhileStatement"]);
 var FUNCTION_NODES = /* @__PURE__ */ new Set([
@@ -984,30 +1021,349 @@ function needsLoopBlockScoping(code, filename = "module.js", projectRoot) {
   return false;
 }
 
-// src/core/package-root.ts
-import { existsSync as existsSync2 } from "node:fs";
-import { dirname as dirname2, join as join3, resolve as resolve2 } from "node:path";
+// src/core/analysis-cache.ts
+import { mkdirSync as mkdirSync3, readFileSync as readFileSync3, renameSync as renameSync2, statSync as statSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import { join as join4 } from "node:path";
 import { fileURLToPath } from "node:url";
-function findPackageRoot(startDir) {
-  let dir = startDir;
-  for (let i = 0; i < 6; i++) {
-    if (existsSync2(join3(dir, "package.json"))) return dir;
-    const parent = dirname2(dir);
-    if (parent === dir) break;
-    dir = parent;
+import { deserialize as deserialize2, serialize as serialize2 } from "node:v8";
+
+// src/core/dev-cache.ts
+import { createHash as createHash2 } from "node:crypto";
+import { existsSync as existsSync2, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync2, renameSync, rmSync as rmSync2, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { dirname as dirname3, join as join3, resolve as resolve2 } from "node:path";
+import { deserialize, serialize } from "node:v8";
+var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v9";
+var CONFIG_FILES = [
+  "package.json",
+  "tsconfig.json",
+  "vite.config.ts",
+  "vite.config.mts",
+  "vite.config.js",
+  "vite.config.mjs",
+  "vite.config.cjs",
+  "babel.config.js",
+  "babel.config.cjs",
+  "babel.config.mjs",
+  ".babelrc",
+  "app.json",
+  "app.config.ts",
+  "app.config.js",
+  "app.config.mjs",
+  "app.config.cjs"
+];
+var LOCK_FILES = ["pnpm-lock.yaml", "bun.lock", "bun.lockb", "package-lock.json", "yarn.lock"];
+function hashContent(content) {
+  return createHash2("sha256").update(content).digest("hex").slice(0, 24);
+}
+function computeDevCacheFingerprint(params) {
+  const { options, define, alias, pluginNames, configFiles = [] } = params;
+  const h = createHash2("sha256");
+  const runtimeTag = "bun" in process.versions ? `bun-${process.versions.bun}` : `node-${process.versions.v8}`;
+  h.update(DEV_CACHE_SCHEMA_VERSION);
+  h.update(runtimeTag);
+  const workletsKey = typeof options.worklets === "object" && options.worklets !== null ? {
+    enabled: options.worklets.enabled ?? null,
+    all: options.worklets.all ?? null,
+    include: options.worklets.include?.map((r) => r.toString()) ?? null
+  } : options.worklets;
+  h.update(
+    JSON.stringify({
+      platform: options.platform,
+      dev: options.dev,
+      entryFile: options.entryFile ?? null,
+      assetExtensions: options.assetExtensions,
+      fastRefresh: options.fastRefresh,
+      worklets: workletsKey,
+      reactCompiler: options.reactCompiler,
+      babel: options.babel ? {
+        plugins: options.babel.plugins ?? null,
+        include: options.babel.include?.map((r) => r.toString()) ?? null,
+        exclude: options.babel.exclude?.map((r) => r.toString()) ?? null
+      } : null,
+      routerRoot: options.routerRoot ?? null,
+      routerImportMode: options.routerImportMode,
+      css: options.css,
+      stubbedPackages: options.stubbedPackages,
+      stubbedFiles: options.stubbedFiles,
+      stubbedDirectories: options.stubbedDirectories,
+      singletons: options.singletons,
+      resolve: options.resolve,
+      sourceExtensions: options.sourceExtensions,
+      adapter: [options.adapter.name, options.adapter.cacheKey],
+      define: Object.entries(define).sort(([a], [b]) => a.localeCompare(b)),
+      alias: Object.entries(alias).sort(([a], [b]) => a.localeCompare(b)),
+      plugins: pluginNames
+    })
+  );
+  for (const rel of /* @__PURE__ */ new Set([...CONFIG_FILES, ...configFiles])) {
+    const abs = resolve2(options.root, rel);
+    if (!isFile(abs)) continue;
+    h.update(`\0cfg:${rel}:`);
+    h.update(readFileSync2(abs));
   }
-  return startDir;
+  for (const rel of LOCK_FILES) {
+    const st = statSync2(join3(options.root, rel), { throwIfNoEntry: false });
+    if (st) h.update(`\0lock:${rel}:${st.mtimeMs}:${st.size}`);
+  }
+  return h.digest("hex").slice(0, 16);
 }
-var here = typeof import.meta.dirname === "string" ? import.meta.dirname : dirname2(fileURLToPath(import.meta.url));
-var packageRoot = findPackageRoot(here);
-function packageFile(relPath) {
-  return resolve2(packageRoot, relPath);
+function isDevDiskCacheEnabled() {
+  return process.env.VITE_NATIVE_NO_CACHE !== "1";
 }
+var DevModuleDiskCache = class {
+  enabled;
+  cacheDir;
+  cachePath;
+  mapsPath;
+  fingerprint;
+  platform;
+  entries = /* @__PURE__ */ new Map();
+  dirMtimes = /* @__PURE__ */ new Map();
+  validDirs = /* @__PURE__ */ new Set();
+  maps = /* @__PURE__ */ new Map();
+  mapsLoaded = false;
+  dirty = false;
+  mapsDirty = false;
+  writeInFlight = false;
+  flushGen = 0;
+  pendingWrite = null;
+  stats = { hits: 0, misses: 0 };
+  constructor(params) {
+    this.enabled = isDevDiskCacheEnabled();
+    this.platform = params.options.platform;
+    this.cacheDir = params.options.cacheDir;
+    this.fingerprint = computeDevCacheFingerprint(params);
+    this.cachePath = join3(this.cacheDir, `dev-cjs-${this.platform}-${this.fingerprint}.v8`);
+    this.mapsPath = join3(this.cacheDir, `dev-cjs-${this.platform}-${this.fingerprint}.maps.v8`);
+    if (this.enabled && !params.options.resetCache) {
+      this.load();
+    } else {
+      this.mapsLoaded = true;
+    }
+  }
+  get hitCount() {
+    return this.stats.hits;
+  }
+  get missCount() {
+    return this.stats.misses;
+  }
+  load() {
+    if (!existsSync2(this.cachePath)) {
+      this.mapsLoaded = true;
+      return;
+    }
+    try {
+      const parsed = deserialize(readFileSync2(this.cachePath));
+      if (parsed.version === DEV_CACHE_SCHEMA_VERSION && parsed.fingerprint === this.fingerprint && parsed.entries instanceof Map) {
+        this.entries = parsed.entries;
+        if (parsed.dirMtimes instanceof Map) {
+          for (const [dir, savedMtime] of parsed.dirMtimes) {
+            const mtime = statSync2(dir, { throwIfNoEntry: false })?.mtimeMs;
+            if (mtime !== void 0) this.dirMtimes.set(dir, mtime);
+            if (mtime === savedMtime) this.validDirs.add(dir);
+            else this.dirty = true;
+          }
+        }
+      } else {
+        this.mapsLoaded = true;
+      }
+    } catch {
+      this.entries.clear();
+      this.dirMtimes.clear();
+      this.validDirs.clear();
+      this.mapsLoaded = true;
+    }
+  }
+  isDirUnchanged(dir) {
+    return this.validDirs.has(dir);
+  }
+  recordDir(dir) {
+    if (!this.enabled || this.dirMtimes.has(dir)) return;
+    const stats = statSync2(dir, { throwIfNoEntry: false });
+    if (!stats) return;
+    this.dirMtimes.set(dir, stats.mtimeMs);
+    this.validDirs.add(dir);
+    this.dirty = true;
+  }
+  invalidateDirs() {
+    this.validDirs.clear();
+    this.dirMtimes.clear();
+    this.dirty = true;
+  }
+  ensureMapsLoaded() {
+    if (this.mapsLoaded) return;
+    this.mapsLoaded = true;
+    if (!existsSync2(this.mapsPath)) return;
+    try {
+      const parsed = deserialize(readFileSync2(this.mapsPath));
+      if (parsed.version === DEV_CACHE_SCHEMA_VERSION && parsed.fingerprint === this.fingerprint && parsed.maps instanceof Map) {
+        for (const [id, map] of parsed.maps) {
+          if (!this.maps.has(id)) this.maps.set(id, map);
+        }
+      }
+    } catch {
+    }
+  }
+  /** The maps have a file of their own, which is only read for an error or a debugger. */
+  getRawMap(id) {
+    if (!this.enabled) return null;
+    const mem = this.maps.get(id);
+    if (mem) return mem;
+    if (!this.mapsLoaded) {
+      this.ensureMapsLoaded();
+      return this.maps.get(id) ?? null;
+    }
+    return null;
+  }
+  getByStat(id, mtimeMs, size) {
+    if (!this.enabled) return void 0;
+    const entry = this.entries.get(id);
+    if (entry && entry.mtimeMs === mtimeMs && entry.size === size) {
+      this.stats.hits++;
+      return entry;
+    }
+    return void 0;
+  }
+  /** For files that `getByStat` misses although they are the same, as after a `git checkout`. */
+  getByHash(id, hash, mtimeMs, size) {
+    if (!this.enabled) return void 0;
+    const entry = this.entries.get(id);
+    if (entry && entry.hash === hash) {
+      if (entry.mtimeMs !== mtimeMs || entry.size !== size) {
+        entry.mtimeMs = mtimeMs;
+        entry.size = size;
+        this.dirty = true;
+      }
+      this.stats.hits++;
+      return entry;
+    }
+    this.stats.misses++;
+    return void 0;
+  }
+  set(id, entry, rawMap) {
+    if (!this.enabled) return;
+    this.entries.set(id, entry);
+    this.dirty = true;
+    if (rawMap) {
+      this.maps.set(id, rawMap);
+      this.mapsDirty = true;
+    } else if (this.maps.delete(id)) {
+      this.mapsDirty = true;
+    }
+  }
+  delete(id) {
+    if (this.entries.delete(id)) {
+      this.dirty = true;
+    }
+    if (this.maps.delete(id)) {
+      this.mapsDirty = true;
+    }
+  }
+  serializeEntries() {
+    const payload = {
+      version: DEV_CACHE_SCHEMA_VERSION,
+      fingerprint: this.fingerprint,
+      entries: this.entries,
+      dirMtimes: this.dirMtimes
+    };
+    return serialize(payload);
+  }
+  serializeMaps() {
+    this.ensureMapsLoaded();
+    const payload = {
+      version: DEV_CACHE_SCHEMA_VERSION,
+      fingerprint: this.fingerprint,
+      maps: this.maps
+    };
+    return serialize(payload);
+  }
+  pruneStaleFiles() {
+    try {
+      const prefix = `dev-cjs-${this.platform}-`;
+      const keepEntries = `dev-cjs-${this.platform}-${this.fingerprint}.v8`;
+      const keepMaps = `dev-cjs-${this.platform}-${this.fingerprint}.maps.v8`;
+      for (const name of readdirSync3(this.cacheDir)) {
+        if (name.startsWith(prefix) && (name.endsWith(".v8") || name.endsWith(".json") || name.endsWith(".tmp")) && name !== keepEntries && name !== keepMaps) {
+          rmSync2(join3(this.cacheDir, name), { force: true });
+        }
+      }
+    } catch {
+    }
+  }
+  scheduleFlush() {
+    if (!this.enabled || !this.dirty && !this.mapsDirty) return;
+    const writeEntries = this.dirty;
+    const writeMaps = this.mapsDirty;
+    const gen = ++this.flushGen;
+    this.dirty = false;
+    this.mapsDirty = false;
+    this.writeInFlight = true;
+    const entriesBuf = writeEntries ? this.serializeEntries() : null;
+    const mapsBuf = writeMaps ? this.serializeMaps() : null;
+    const stamp = `${process.pid}.${gen}`;
+    const run = async () => {
+      if (gen !== this.flushGen) return;
+      try {
+        mkdirSync2(dirname3(this.cachePath), { recursive: true });
+        if (entriesBuf) {
+          const tmp = `${this.cachePath}.${stamp}.tmp`;
+          await writeFile(tmp, entriesBuf);
+          if (gen !== this.flushGen) {
+            rmSync2(tmp, { force: true });
+            return;
+          }
+          renameSync(tmp, this.cachePath);
+        }
+        if (mapsBuf) {
+          const tmp = `${this.mapsPath}.${stamp}.tmp`;
+          await writeFile(tmp, mapsBuf);
+          if (gen !== this.flushGen) {
+            rmSync2(tmp, { force: true });
+            return;
+          }
+          renameSync(tmp, this.mapsPath);
+        }
+        this.pruneStaleFiles();
+      } catch {
+      } finally {
+        if (gen === this.flushGen) this.writeInFlight = false;
+      }
+    };
+    const next = (this.pendingWrite ?? Promise.resolve()).then(run);
+    this.pendingWrite = next;
+  }
+  /** For a server that closes, which cannot wait for `scheduleFlush`. */
+  flushSync() {
+    if (!this.enabled || !this.dirty && !this.mapsDirty && !this.writeInFlight) return;
+    const writeEntries = this.dirty || this.writeInFlight;
+    const writeMaps = this.mapsDirty || this.writeInFlight;
+    this.flushGen++;
+    this.dirty = false;
+    this.mapsDirty = false;
+    try {
+      mkdirSync2(dirname3(this.cachePath), { recursive: true });
+      if (writeEntries) {
+        const tmp = `${this.cachePath}.${process.pid}.sync.tmp`;
+        writeFileSync2(tmp, this.serializeEntries());
+        renameSync(tmp, this.cachePath);
+      }
+      if (writeMaps) {
+        const tmp = `${this.mapsPath}.${process.pid}.sync.tmp`;
+        writeFileSync2(tmp, this.serializeMaps());
+        renameSync(tmp, this.mapsPath);
+      }
+      this.pruneStaleFiles();
+      this.writeInFlight = false;
+    } catch {
+    }
+  }
+};
 
 // src/core/analysis-cache.ts
 function toolVersion() {
-  const { version } = JSON.parse(readFileSync2(packageFile("package.json"), "utf8"));
-  return `${version}:${statSync2(fileURLToPath2(import.meta.url)).mtimeMs}`;
+  const { version } = JSON.parse(readFileSync3(packageFile("package.json"), "utf8"));
+  return `${version}:${statSync3(fileURLToPath(import.meta.url)).mtimeMs}`;
 }
 var AnalysisCache = class {
   file;
@@ -1019,7 +1375,7 @@ var AnalysisCache = class {
     this.file = join4(cacheDir, `analysis-${platform}.v8`);
     if (!canRead) return;
     try {
-      const saved = deserialize2(readFileSync2(this.file));
+      const saved = deserialize2(readFileSync3(this.file));
       if (saved.version === this.version && saved.results instanceof Map) this.previous = saved.results;
     } catch {
     }
@@ -1036,9 +1392,9 @@ var AnalysisCache = class {
   save() {
     if (!this.isDirty && this.current.size === this.previous.size) return;
     try {
-      mkdirSync2(join4(this.file, ".."), { recursive: true });
+      mkdirSync3(join4(this.file, ".."), { recursive: true });
       const temporary = `${this.file}.${process.pid}.tmp`;
-      writeFileSync2(temporary, serialize2({ version: this.version, results: this.current }));
+      writeFileSync3(temporary, serialize2({ version: this.version, results: this.current }));
       renameSync2(temporary, this.file);
     } catch {
     }
@@ -1058,472 +1414,6 @@ function saveAnalysisCache(options) {
   caches.get(options)?.save();
 }
 
-// src/core/assets.ts
-import { createHash as createHash2, randomUUID } from "node:crypto";
-import { copyFileSync, existsSync as existsSync3, mkdirSync as mkdirSync3, readdirSync as readdirSync2, readFileSync as readFileSync3, rmSync as rmSync2, writeFileSync as writeFileSync3 } from "node:fs";
-import { basename, dirname as dirname3, extname, join as join5, relative, resolve as resolve3, sep } from "node:path";
-var DEFAULT_ASSET_EXTENSIONS = /* @__PURE__ */ new Set([
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".gif",
-  ".webp",
-  ".bmp",
-  ".svg",
-  ".avif",
-  ".ico",
-  ".psd",
-  ".heic",
-  ".heif",
-  ".xml",
-  ".ttf",
-  ".otf",
-  ".woff",
-  ".woff2",
-  ".mp3",
-  ".wav",
-  ".m4a",
-  ".aac",
-  ".ogg",
-  ".flac",
-  ".aiff",
-  ".caf",
-  ".mp4",
-  ".mov",
-  ".m4v",
-  ".webm",
-  ".mpeg",
-  ".mpg",
-  ".pdf",
-  ".html",
-  ".yaml",
-  ".yml",
-  ".zip",
-  ".lottie",
-  ".riv",
-  ".db",
-  ".sqlite",
-  ".wasm"
-]);
-var SIZED_IMAGE_EXTENSIONS = /* @__PURE__ */ new Set([
-  ".png",
-  ".jpg",
-  ".jpeg",
-  ".bmp",
-  ".gif",
-  ".webp",
-  ".psd",
-  ".svg"
-]);
-var DRAWABLE_EXTENSIONS = /* @__PURE__ */ new Set([
-  ".gif",
-  ".heic",
-  ".heif",
-  ".jpeg",
-  ".jpg",
-  ".ktx",
-  ".png",
-  ".webp",
-  ".xml"
-]);
-var ANDROID_SCALE_DIRS = {
-  0.75: "drawable-ldpi",
-  1: "drawable-mdpi",
-  1.5: "drawable-hdpi",
-  2: "drawable-xhdpi",
-  3: "drawable-xxhdpi",
-  4: "drawable-xxxhdpi"
-};
-function createAssetExtensionSet(extra = []) {
-  if (extra.length === 0) return DEFAULT_ASSET_EXTENSIONS;
-  const set = new Set(DEFAULT_ASSET_EXTENSIONS);
-  for (const entry of extra) {
-    const clean = `.${entry.toLowerCase().replace(/^!?\.?/, "")}`;
-    if (entry.startsWith("!")) set.delete(clean);
-    else set.add(clean);
-  }
-  return set;
-}
-function isAssetPath(filePath, extensions = DEFAULT_ASSET_EXTENSIONS) {
-  if (/\.svg\?(?!url)/i.test(filePath)) return false;
-  const clean = filePath.split("?")[0] ?? filePath;
-  return extensions.has(extname(clean).toLowerCase());
-}
-function readImageDimensions(buffer, ext) {
-  if (!SIZED_IMAGE_EXTENSIONS.has(ext.toLowerCase())) return void 0;
-  if (buffer.length >= 24 && buffer.readUInt32BE(0) === 2303741511) {
-    return { width: buffer.readUInt32BE(16), height: buffer.readUInt32BE(20) };
-  }
-  if (buffer.length >= 10 && buffer.toString("ascii", 0, 3) === "GIF") {
-    return { width: buffer.readUInt16LE(6), height: buffer.readUInt16LE(8) };
-  }
-  if (buffer.length >= 4 && buffer[0] === 255 && buffer[1] === 216) {
-    let offset = 2;
-    while (offset + 8 < buffer.length) {
-      if (buffer[offset] !== 255) {
-        offset++;
-        continue;
-      }
-      const marker = buffer[offset + 1];
-      if (marker === void 0 || marker === 217 || marker === 218) break;
-      const length = buffer.readUInt16BE(offset + 2);
-      if (length < 2) break;
-      if (marker >= 192 && marker <= 195 || marker >= 197 && marker <= 199 || marker >= 201 && marker <= 203 || marker >= 205 && marker <= 207) {
-        if (offset + 9 <= buffer.length) {
-          return { height: buffer.readUInt16BE(offset + 5), width: buffer.readUInt16BE(offset + 7) };
-        }
-      }
-      offset += 2 + length;
-    }
-  }
-  if (buffer.length >= 30 && buffer.toString("ascii", 0, 4) === "RIFF" && buffer.toString("ascii", 8, 12) === "WEBP") {
-    const chunk = buffer.toString("ascii", 12, 16);
-    if (chunk === "VP8 ") return { width: buffer.readUInt16LE(26) & 16383, height: buffer.readUInt16LE(28) & 16383 };
-    if (chunk === "VP8L") {
-      const bits = buffer.readUInt32LE(21);
-      return { width: (bits & 16383) + 1, height: (bits >> 14 & 16383) + 1 };
-    }
-    if (chunk === "VP8X") {
-      return {
-        width: 1 + ((buffer[24] ?? 0) | (buffer[25] ?? 0) << 8 | (buffer[26] ?? 0) << 16),
-        height: 1 + ((buffer[27] ?? 0) | (buffer[28] ?? 0) << 8 | (buffer[29] ?? 0) << 16)
-      };
-    }
-  }
-  if (buffer.length >= 26 && buffer.toString("ascii", 0, 2) === "BM") {
-    return { width: buffer.readUInt32LE(18), height: Math.abs(buffer.readInt32LE(22)) };
-  }
-  if (buffer.length >= 22 && buffer.toString("ascii", 0, 4) === "8BPS") {
-    return { width: buffer.readUInt32BE(18), height: buffer.readUInt32BE(14) };
-  }
-  return readSvgDimensions(buffer);
-}
-var SVG_UNIT_PX = {
-  "": 1,
-  px: 1,
-  in: 96,
-  cm: 96 / 2.54,
-  mm: 96 / 25.4,
-  pt: 96 / 72,
-  pc: 16,
-  em: 16,
-  ex: 8
-};
-function readSvgDimensions(buffer) {
-  const root = /<svg(?=[\s>])(?:"[^"]*"|'[^']*'|[^>"'])*>/.exec(buffer.toString("utf8", 0, 64 * 1024))?.[0];
-  if (!root) return void 0;
-  const attribute = (name) => {
-    const match = new RegExp(`(?<![\\w:-])${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(root);
-    return (match?.[1] ?? match?.[2])?.trim();
-  };
-  const length = (name) => {
-    const [, value, unit = ""] = /^\+?([\d.]+(?:e[+-]?\d+)?)([a-z]*)$/i.exec(attribute(name) ?? "") ?? [];
-    const factor = SVG_UNIT_PX[unit.toLowerCase()];
-    return value && factor ? Math.round(Number(value) * factor) : void 0;
-  };
-  const width = length("width");
-  const height = length("height");
-  if (width && height) return { width, height };
-  const [, , boxWidth = 0, boxHeight = 0] = (attribute("viewBox") ?? "").split(/[\s,]+/).map(Number);
-  if (!(boxWidth > 0 && boxHeight > 0)) return void 0;
-  if (width) return { width, height: Math.floor(width / (boxWidth / boxHeight)) };
-  if (height) return { width: Math.floor(height * (boxWidth / boxHeight)), height };
-  return { width: boxWidth, height: boxHeight };
-}
-var escapeRegex = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-function discoverAsset(requestedPath, projectRoot, platform) {
-  const abs = resolve3(requestedPath.split("?")[0] ?? requestedPath);
-  const dir = dirname3(abs);
-  if (!existsSync3(dir)) return void 0;
-  const ext = extname(abs);
-  const rawBase = basename(abs, ext);
-  const baseName = rawBase.replace(/(?:@\d+(?:\.\d+)?x)?(?:\.(?:android|ios|native))?$/, "");
-  const pattern = new RegExp(
-    `^${escapeRegex(baseName)}(?:@(\\d+(?:\\.\\d+)?)x)?(?:\\.(android|ios|native))?${escapeRegex(ext)}$`
-  );
-  const variants = /* @__PURE__ */ new Map();
-  for (const entry of readdirSync2(dir).sort()) {
-    const match = pattern.exec(entry);
-    if (!match) continue;
-    const tag = match[2] ?? "";
-    const variant2 = variants.get(tag) ?? [];
-    variant2.push({ scale: match[1] ? Number(match[1]) : 1, file: join5(dir, entry) });
-    variants.set(tag, variant2);
-  }
-  const variant = variants.get(platform) ?? variants.get("native") ?? variants.get("");
-  if (!variant) return void 0;
-  variant.sort((a, b) => a.scale - b.scale);
-  const scales = variant.map((v) => v.scale);
-  const files = variant.map((v) => v.file);
-  const contents = files.map((file) => readFileSync3(file));
-  const hasher = createHash2("md5");
-  for (const bytes of contents) hasher.update(bytes);
-  const fileHashes = contents.map((bytes) => createHash2("md5").update(bytes).digest("hex"));
-  const dims = contents[0] && readImageDimensions(contents[0], ext);
-  const width = dims && dims.width / (scales[0] ?? 1);
-  const height = dims && dims.height / (scales[0] ?? 1);
-  const relDir = relative(projectRoot, dir).split(sep).join("/");
-  const encodedDir = relDir === "" ? "" : relDir.split("/").map((seg) => seg === ".." ? "_" : seg).join("/");
-  const httpServerLocation = encodedDir ? `/assets/${encodedDir}` : "/assets";
-  return {
-    canonicalPath: join5(dir, `${baseName}${ext}`),
-    name: baseName,
-    type: ext.slice(1).toLowerCase(),
-    httpServerLocation,
-    scales,
-    files,
-    hash: hasher.digest("hex"),
-    fileHashes,
-    width,
-    height
-  };
-}
-function assetModuleSource(asset) {
-  const descriptor = {
-    __packager_asset: true,
-    httpServerLocation: asset.httpServerLocation,
-    scales: asset.scales,
-    hash: asset.hash,
-    name: asset.name,
-    type: asset.type,
-    fileHashes: asset.fileHashes
-  };
-  if (asset.width !== void 0) descriptor.width = asset.width;
-  if (asset.height !== void 0) descriptor.height = asset.height;
-  return `const AssetRegistry = require("react-native/asset-registry");
-module.exports = AssetRegistry.registerAsset(${JSON.stringify(descriptor)});
-`;
-}
-function androidResourceIdentifier(asset) {
-  const basePath = asset.httpServerLocation.startsWith("/") ? asset.httpServerLocation.slice(1) : asset.httpServerLocation;
-  return `${basePath}/${asset.name}`.toLowerCase().replace(/\//g, "_").replace(/([^a-z0-9_])/g, "").replace(/^(?:assets|assetsunstable_path)_/, "");
-}
-var IOS_CATALOG_SCALES = [1, 2, 3];
-var MAX_IOS_CATALOG_SCALE = 3;
-function filterPlatformAssetScales(platform, scales) {
-  if (platform !== "ios") return [...scales];
-  const allowed = scales.filter((scale) => IOS_CATALOG_SCALES.includes(scale));
-  if (allowed.length > 0 || scales.length === 0) return allowed;
-  const larger = scales.find((scale) => scale > MAX_IOS_CATALOG_SCALE);
-  if (larger !== void 0) return [larger];
-  const fallback = scales[scales.length - 1];
-  return fallback !== void 0 ? [fallback] : [];
-}
-function createAndroidKeepXml(assets) {
-  const entries = [];
-  for (const asset of assets) {
-    const prefix = DRAWABLE_EXTENSIONS.has(`.${asset.type}`) ? "drawable" : "raw";
-    entries.push(`@${prefix}/${androidResourceIdentifier(asset)}`);
-  }
-  entries.sort();
-  return `<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="${entries.join(",")}" />`;
-}
-function isIosCatalogAsset(asset) {
-  return asset.type === "png" || asset.type === "jpg" || asset.type === "jpeg";
-}
-function getIosCatalogRenditions(asset) {
-  const renditions = [];
-  for (const [i, scale] of asset.scales.entries()) {
-    const src2 = asset.files[i];
-    if (src2 && IOS_CATALOG_SCALES.includes(scale)) {
-      renditions.push({ scale, src: src2 });
-    }
-  }
-  if (renditions.length > 0) return renditions;
-  const larger = asset.scales.findIndex((s) => s > MAX_IOS_CATALOG_SCALE);
-  const fallback = larger >= 0 ? larger : asset.scales.length - 1;
-  const fallbackScale = asset.scales[fallback];
-  const src = asset.files[fallback];
-  if (fallbackScale === void 0 || !src) return renditions;
-  const clamped = Math.min(MAX_IOS_CATALOG_SCALE, Math.max(1, Math.ceil(fallbackScale)));
-  renditions.push({ scale: clamped, src });
-  return renditions;
-}
-function writeReleaseAssets(assets, destDir, platform, options) {
-  const assetList = [...assets];
-  const written = [];
-  if (platform === "android") {
-    if (assetList.length > 0) {
-      const keepDir = join5(destDir, "raw");
-      mkdirSync3(keepDir, { recursive: true });
-      const keepPath = join5(keepDir, "keep.xml");
-      writeFileSync3(keepPath, createAndroidKeepXml(assetList));
-      written.push(keepPath);
-    }
-    for (const asset of assetList) {
-      const isDrawable = DRAWABLE_EXTENSIONS.has(`.${asset.type}`);
-      const resName = `${androidResourceIdentifier(asset)}.${asset.type}`;
-      for (const [i, src] of asset.files.entries()) {
-        const scale = asset.scales[i] ?? 1;
-        const folder = isDrawable ? ANDROID_SCALE_DIRS[scale] ?? "drawable-mdpi" : "raw";
-        const targetDir = join5(destDir, folder);
-        mkdirSync3(targetDir, { recursive: true });
-        const target = join5(targetDir, resName);
-        copyFileSync(src, target);
-        written.push(target);
-      }
-    }
-    return written;
-  }
-  mkdirSync3(destDir, { recursive: true });
-  let remaining = assetList;
-  const catalogRoot = options?.assetCatalogDest;
-  if (catalogRoot) {
-    const catalogDir = catalogRoot.endsWith(".xcassets") ? catalogRoot : join5(catalogRoot, "RNAssets.xcassets");
-    if (existsSync3(catalogDir)) {
-      for (const entry of readdirSync2(catalogDir)) {
-        if (entry.endsWith(".imageset")) {
-          rmSync2(join5(catalogDir, entry), { recursive: true, force: true });
-        }
-      }
-      remaining = [];
-      for (const asset of assetList) {
-        if (!isIosCatalogAsset(asset)) {
-          remaining.push(asset);
-          continue;
-        }
-        const baseId = androidResourceIdentifier(asset);
-        const imageSetDir = join5(catalogDir, `${baseId}.imageset`);
-        mkdirSync3(imageSetDir, { recursive: true });
-        const renditions = getIosCatalogRenditions(asset);
-        const images = [];
-        for (const { scale, src } of renditions) {
-          const suffix = scale === 1 ? "" : `@${scale}x`;
-          const filename = `${baseId}${suffix}.${asset.type}`;
-          const dest = join5(imageSetDir, filename);
-          copyFileSync(src, dest);
-          written.push(dest);
-          images.push({ filename, idiom: "universal", scale: `${scale}x` });
-        }
-        const contentsPath = join5(imageSetDir, "Contents.json");
-        writeFileSync3(contentsPath, JSON.stringify({ images, info: { author: "expo", version: 1 } }));
-        written.push(contentsPath);
-      }
-    }
-  }
-  for (const asset of remaining) {
-    const validScales = new Set(filterPlatformAssetScales("ios", asset.scales));
-    const subDir = asset.httpServerLocation.replace(/^\//, "").replace(/\.\.\//g, "_");
-    const targetDir = join5(destDir, subDir);
-    mkdirSync3(targetDir, { recursive: true });
-    for (const [i, src] of asset.files.entries()) {
-      const scale = asset.scales[i] ?? 1;
-      if (!validScales.has(scale)) continue;
-      const suffix = scale === 1 ? "" : `@${scale}x`;
-      const target = join5(targetDir, `${asset.name}${suffix}.${asset.type}`);
-      copyFileSync(src, target);
-      written.push(target);
-    }
-  }
-  return written;
-}
-function createExpoUpdatesEmbeddedManifest(assets, platform) {
-  const manifestAssets = [];
-  for (const asset of assets) {
-    const validScales = new Set(filterPlatformAssetScales(platform, asset.scales));
-    for (const [i, packagerHash] of asset.fileHashes.entries()) {
-      const scale = asset.scales[i] ?? 1;
-      if (!validScales.has(scale)) continue;
-      const base = {
-        name: asset.name,
-        type: asset.type,
-        scale,
-        packagerHash,
-        subdirectory: asset.httpServerLocation
-      };
-      if (platform === "ios") {
-        manifestAssets.push({
-          ...base,
-          nsBundleDir: asset.httpServerLocation.replace(/^\//, "").replace(/\.\.\//g, "_"),
-          nsBundleFilename: scale === 1 ? asset.name : `${asset.name}@${scale}x`
-        });
-      } else {
-        manifestAssets.push({
-          ...base,
-          scales: [...asset.scales],
-          resourcesFilename: androidResourceIdentifier(asset),
-          resourcesFolder: DRAWABLE_EXTENSIONS.has(`.${asset.type}`) ? "drawable" : "raw"
-        });
-      }
-    }
-  }
-  return {
-    id: randomUUID(),
-    commitTime: Date.now(),
-    assets: manifestAssets
-  };
-}
-
-// src/core/files.ts
-import { readdirSync as readdirSync3, realpathSync, statSync as statSync3 } from "node:fs";
-import { basename as basename2, dirname as dirname4, join as join6 } from "node:path";
-var realOr = (path) => {
-  try {
-    return typeof realpathSync.native === "function" ? realpathSync.native(path) : realpathSync(path);
-  } catch {
-    return path;
-  }
-};
-var isFile = (p) => {
-  try {
-    return statSync3(p).isFile();
-  } catch {
-    return false;
-  }
-};
-function platformExtensions({
-  platform,
-  sourceExtensions,
-  adapter
-}) {
-  const all = /* @__PURE__ */ new Set([...sourceExtensions, ...adapter.extensions?.(platform) ?? [], ".mjs", ".cjs", ".mts"]);
-  return [...all].flatMap((ext) => [`.${platform}${ext}`, `.native${ext}`, ext]);
-}
-function isFileExactCase(filePath, dirCache) {
-  const dir = dirname4(filePath);
-  const name = basename2(filePath);
-  if (dirCache) {
-    let entries = dirCache.get(dir);
-    if (entries === void 0) {
-      try {
-        const map = /* @__PURE__ */ new Map();
-        for (const dirent of readdirSync3(dir, { withFileTypes: true })) {
-          map.set(dirent.name, dirent.isFile() ? "file" : dirent.isSymbolicLink() ? "link" : "other");
-        }
-        entries = map;
-      } catch {
-        entries = null;
-      }
-      dirCache.set(dir, entries);
-    }
-    if (entries === null) return false;
-    const kind = entries.get(name);
-    if (kind === void 0 || kind === "other") return false;
-    if (kind === "file") return true;
-    return isFile(filePath);
-  }
-  if (!isFile(filePath)) return false;
-  try {
-    return readdirSync3(dir).includes(name);
-  } catch {
-    return true;
-  }
-}
-function resolveWithPlatformExtensions(basePath, extensions, importer, dirCache, realPathOf = realOr) {
-  const importerReal = importer ? realPathOf(importer) : "";
-  const isOk = (candidate) => isFileExactCase(candidate, dirCache) && (!importerReal || importerReal !== realPathOf(candidate));
-  if (isOk(basePath)) return basePath;
-  for (const ext of extensions) {
-    if (isOk(basePath + ext)) return basePath + ext;
-  }
-  for (const ext of extensions) {
-    const index = join6(basePath, `index${ext}`);
-    if (isOk(index)) return index;
-  }
-  const stem = /^(.+)\.[cm]?js$/.exec(basePath)?.[1];
-  return stem && [".ts", ".tsx", ".mts", ".cts", ".jsx"].map((ext) => stem + ext).find(isOk);
-}
-
 // src/core/module-interop.ts
 import { isAbsolute } from "node:path";
 import { transform as esbuildTransform } from "esbuild";
@@ -1532,7 +1422,6 @@ var FUNCTION_RE = /export\s+(?:async\s+)?function\b/y;
 var NONE = /* @__PURE__ */ new Set();
 function parseModule(code, id, projectRoot) {
   const oxc = loadOxc(projectRoot);
-  if (!oxc) return void 0;
   const lang = /\.[cm]?ts$/.test(id) ? "ts" : "tsx";
   const result = oxc.parseSync(id, code, { lang, sourceType: "unambiguous" });
   if (result.errors.length === 0) return result.module;
@@ -1699,15 +1588,6 @@ function createMixedModulesPlugin(options) {
   };
 }
 
-// src/core/options.ts
-import { existsSync as existsSync7, readFileSync as readFileSync6 } from "node:fs";
-import { createRequire as createRequire5 } from "node:module";
-import { dirname as dirname8, join as join11, resolve as resolve7 } from "node:path";
-import { pathToFileURL as pathToFileURL2 } from "node:url";
-
-// src/react-native/adapter.ts
-import { sep as sep3 } from "node:path";
-
 // src/types/rolldown.ts
 function toExistingRawSourceMap(map) {
   if (!map) return null;
@@ -1744,9 +1624,140 @@ function toLoadResult(code, moduleType) {
   };
 }
 
+// src/react-native/entry.ts
+import { existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
+import { isAbsolute as isAbsolute2, join as join5, relative as relative2, resolve as resolve3 } from "node:path";
+var VIRTUAL_METRO_ENTRY_RE = /(?:\.expo[\\/]\.virtual-metro-entry|index\.bundle$)/;
+function probeEntryBase(base, platform) {
+  if (isFile(base)) return base;
+  const exts = [
+    `.${platform}.tsx`,
+    `.${platform}.ts`,
+    `.${platform}.jsx`,
+    `.${platform}.js`,
+    ".native.tsx",
+    ".native.ts",
+    ".native.jsx",
+    ".native.js",
+    ".tsx",
+    ".ts",
+    ".jsx",
+    ".js",
+    ".mjs",
+    ".cjs"
+  ];
+  for (const ext of exts) {
+    if (isFile(base + ext)) return base + ext;
+  }
+  for (const ext of exts) {
+    const idx = join5(base, `index${ext}`);
+    if (isFile(idx)) return idx;
+  }
+  return void 0;
+}
+function readPackageMain(root) {
+  const pkgPath = join5(root, "package.json");
+  if (!existsSync3(pkgPath)) return void 0;
+  const { main } = JSON.parse(readFileSync4(pkgPath, "utf8"));
+  return main?.trim() || void 0;
+}
+function resolveAppEntry(root, platform, explicitEntry) {
+  const absRoot = resolve3(root);
+  const trySpecifier = (spec) => {
+    const normalized = spec.replaceAll("\\", "/");
+    if (normalized === "expo/AppEntry" || normalized === "expo/AppEntry.js" || normalized === "node_modules/expo/AppEntry.js" || normalized.endsWith("/expo/AppEntry.js")) {
+      const appFile = probeEntryBase(join5(absRoot, "App"), platform);
+      if (appFile) return { kind: "expo-app-entry", appComponentPath: appFile, mainModuleName: "index" };
+    }
+    if (spec.startsWith(".") || isAbsolute2(spec) || spec.startsWith("src/") || spec.startsWith("app/")) {
+      const hit = probeEntryBase(resolve3(absRoot, spec), platform);
+      if (hit) {
+        const rel = relative2(absRoot, hit).replaceAll("\\", "/").replace(/\.[^.]+$/, "");
+        return { kind: "file", path: hit, mainModuleName: rel || "index" };
+      }
+    }
+    const resolved = resolveFromApp(absRoot, spec);
+    if (resolved) {
+      if (resolved.replaceAll("\\", "/").endsWith("/expo/AppEntry.js")) {
+        const appFile = probeEntryBase(join5(absRoot, "App"), platform);
+        if (appFile) return { kind: "expo-app-entry", appComponentPath: appFile, mainModuleName: "index" };
+      }
+      const rel = relative2(absRoot, resolved).replaceAll("\\", "/");
+      return {
+        kind: "file",
+        path: resolved,
+        mainModuleName: rel.startsWith("..") ? spec.replace(/\.[^.]+$/, "") : rel.replace(/\.[^.]+$/, "")
+      };
+    }
+    const direct = probeEntryBase(resolve3(absRoot, spec), platform);
+    if (direct) {
+      return {
+        kind: "file",
+        path: direct,
+        mainModuleName: relative2(absRoot, direct).replaceAll("\\", "/").replace(/\.[^.]+$/, "")
+      };
+    }
+    return void 0;
+  };
+  if (explicitEntry && !VIRTUAL_METRO_ENTRY_RE.test(explicitEntry)) {
+    const hit = trySpecifier(explicitEntry);
+    if (hit) return hit;
+    throw new Error(`vite-native: could not resolve entry file ${JSON.stringify(explicitEntry)} from ${absRoot}`);
+  }
+  const pkgMain = readPackageMain(absRoot);
+  if (pkgMain) {
+    const hit = trySpecifier(pkgMain);
+    if (hit) return hit;
+  }
+  for (const candidate of ["index", "src/index", "App"]) {
+    const hit = probeEntryBase(join5(absRoot, candidate), platform);
+    if (hit) {
+      if (candidate === "App" && hasInstalledPackage(absRoot, "expo")) {
+        return { kind: "expo-app-entry", appComponentPath: hit, mainModuleName: "index" };
+      }
+      return { kind: "file", path: hit, mainModuleName: candidate };
+    }
+  }
+  throw new Error(
+    `vite-native: could not locate an entry file in ${absRoot}. Set "main" in package.json, pass entryFile, or create index.js / index.ts.`
+  );
+}
+function generateReactNativeVirtualEntry(options) {
+  const entry = resolveAppEntry(options.root, options.platform, options.entryFile);
+  const lines = [
+    `require("@react-native/js-polyfills/console.js");`,
+    `require("@react-native/js-polyfills/error-guard.js");`,
+    `require("react-native/Libraries/Core/InitializeCore.js");`
+  ];
+  if (resolveFromApp(options.root, "expo/virtual/streams.js")) {
+    lines.push(`require("expo/virtual/streams.js");`);
+  }
+  if (entry.kind === "expo-app-entry") {
+    lines.push(
+      `const registerRootComponent = require("expo/src/launch/registerRootComponent").default || require("expo/src/launch/registerRootComponent");`,
+      `const AppMod = require(${JSON.stringify(entry.appComponentPath)});`,
+      `registerRootComponent(AppMod.default || AppMod);`
+    );
+  } else {
+    lines.push(`require(${JSON.stringify(entry.path)});`);
+  }
+  return `${lines.join("\n")}
+`;
+}
+function resolveMainModuleName(root, platform, explicitEntry) {
+  try {
+    return resolveAppEntry(root, platform, explicitEntry).mainModuleName;
+  } catch {
+    return "index";
+  }
+}
+
+// src/react-native/adapter.ts
+import { sep as sep3 } from "node:path";
+
 // src/react-native/babel-compat.ts
 import { existsSync as existsSync5 } from "node:fs";
-import { dirname as dirname6, join as join8 } from "node:path";
+import { dirname as dirname5, join as join7 } from "node:path";
 
 // src/core/babel-pool.ts
 import { availableParallelism } from "node:os";
@@ -1757,9 +1768,9 @@ var FILES_WORTH_A_WORKER = 6;
 var IDLE_MS = 2e3;
 var defaultMaxWorkers = () => Math.min(4, Math.max(1, availableParallelism() - 1));
 var workerUrl = () => import.meta.url.endsWith(".ts") ? new URL("./babel-worker.ts", import.meta.url) : pathToFileURL(packageFile("dist/node/babel-worker.js"));
-function runHere({ request, resolve: resolve13, reject }) {
+function runHere({ request, resolve: resolve10, reject }) {
   try {
-    resolve13(runBabelTransform(request.projectRoot, request.code, request.options));
+    resolve10(runBabelTransform(request.projectRoot, request.code, request.options));
   } catch (error) {
     reject(error);
   }
@@ -1771,8 +1782,8 @@ var BabelPool = class {
   isScheduled = false;
   canUseWorkers = true;
   run(request, maxWorkers) {
-    return new Promise((resolve13, reject) => {
-      this.queue.push({ request, resolve: resolve13, reject });
+    return new Promise((resolve10, reject) => {
+      this.queue.push({ request, resolve: resolve10, reject });
       if (this.lanes.length > 0) this.assign(maxWorkers);
       else this.schedule(maxWorkers);
     });
@@ -1883,9 +1894,9 @@ function applyReplacements(code, replacements) {
 
 // src/react-native/expo-router.ts
 import { createHash as createHash3 } from "node:crypto";
-import { existsSync as existsSync4, readdirSync as readdirSync4, readFileSync as readFileSync4 } from "node:fs";
+import { existsSync as existsSync4, readdirSync as readdirSync4 } from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
-import { dirname as dirname5, join as join7, relative as relative2, resolve as resolve4, sep as sep2 } from "node:path";
+import { dirname as dirname4, join as join6, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
 var VIRTUAL_CONTEXT_PREFIX = "\0vite-native:context:";
 var VIRTUAL_CONTEXT_SPEC_PREFIX = "virtual:vite-native/context/";
 function detectExpoRouterAppRoot(root, explicitRoot) {
@@ -1894,25 +1905,13 @@ function detectExpoRouterAppRoot(root, explicitRoot) {
     const dir = resolve4(absRoot, explicitRoot);
     return existsSync4(dir) ? dir : void 0;
   }
-  try {
-    const req = createRequire2(join7(absRoot, "package.json"));
-    const { getConfig } = req("expo/config");
-    const plugins = getConfig(absRoot, { skipSDKVersionRequirement: true }).exp?.plugins;
-    if (Array.isArray(plugins)) {
-      for (const entry of plugins) {
-        if (Array.isArray(entry) && entry[0] === "expo-router" && entry[1] && typeof entry[1] === "object") {
-          const configured = entry[1].root;
-          if (typeof configured === "string" && configured.length > 0) {
-            const dir = resolve4(absRoot, configured);
-            if (existsSync4(dir)) return dir;
-          }
-        }
-      }
-    }
-  } catch {
+  const plugins = readExpoConfig(absRoot)?.plugins;
+  for (const plugin of Array.isArray(plugins) ? plugins : []) {
+    const configured = Array.isArray(plugin) && plugin[0] === "expo-router" ? plugin[1]?.root : void 0;
+    if (typeof configured === "string" && existsSync4(resolve4(absRoot, configured))) return resolve4(absRoot, configured);
   }
   for (const candidate of ["app", "src/app"]) {
-    const dir = join7(absRoot, candidate);
+    const dir = join6(absRoot, candidate);
     if (existsSync4(dir)) return dir;
   }
   return void 0;
@@ -1965,7 +1964,7 @@ function transformExpoRouterAndRequireContext(code, filename, options, routerApp
     if (lit !== null) return lit;
     const envKey = isProcessEnvMember(node);
     if (envKey === "EXPO_ROUTER_APP_ROOT" && routerAppRoot) {
-      return relative2(dirname5(filename), routerAppRoot).split(sep2).join("/") || ".";
+      return relative3(dirname4(filename), routerAppRoot).split(sep2).join("/") || ".";
     }
     if (envKey === "EXPO_ROUTER_IMPORT_MODE") {
       return options.routerImportMode;
@@ -1984,7 +1983,7 @@ function transformExpoRouterAndRequireContext(code, filename, options, routerApp
           const regex = readRegexArg(args[2]) ?? { source: "^\\./.*$", flags: "" };
           const rawMode = evalStringArg(args[3]);
           const mode = rawMode === "lazy" ? "lazy" : "sync";
-          const absDir = resolve4(dirname5(filename), rawDir);
+          const absDir = resolve4(dirname4(filename), rawDir);
           const hash = createHash3("sha256").update(`${absDir}\0${recursive}\0${regex.source}\0${regex.flags}\0${mode}\0${options.platform}`).digest("hex").slice(0, 16);
           const id = `${VIRTUAL_CONTEXT_PREFIX}${hash}`;
           const spec = `${VIRTUAL_CONTEXT_SPEC_PREFIX}${hash}`;
@@ -2005,7 +2004,7 @@ function transformExpoRouterAndRequireContext(code, filename, options, routerApp
     if (node.type === "MemberExpression" && node.start != null && node.end != null) {
       const envKey = isProcessEnvMember(node);
       if (envKey === "EXPO_ROUTER_APP_ROOT" && routerAppRoot) {
-        const rel = relative2(dirname5(filename), routerAppRoot).split(sep2).join("/") || ".";
+        const rel = relative3(dirname4(filename), routerAppRoot).split(sep2).join("/") || ".";
         replacements.push({ start: node.start, end: node.end, text: JSON.stringify(rel) });
         return false;
       }
@@ -2029,20 +2028,15 @@ function scanContextFiles(desc) {
   const excludePlatform = OTHER_PLATFORM_RE[desc.platform];
   const found = [];
   const walk = (dir) => {
-    let entries;
-    try {
-      entries = readdirSync4(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    const entries = readdirSync4(dir, { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (entry.name === "node_modules" || entry.name === ".git") continue;
-      const full = join7(dir, entry.name);
+      const full = join6(dir, entry.name);
       if (entry.isDirectory()) {
         if (desc.recursive) walk(full);
       } else if (entry.isFile()) {
-        const rel = `./${relative2(desc.dir, full).split(sep2).join("/")}`;
+        const rel = `./${relative3(desc.dir, full).split(sep2).join("/")}`;
         if (excludePlatform.test(rel)) continue;
         if (!regex.test(rel)) continue;
         found.push({ key: rel, absPath: full });
@@ -2078,20 +2072,17 @@ viteNativeContext.id = ${JSON.stringify(desc.id)};
 module.exports = viteNativeContext;
 `;
 }
-function readExpoAppConfigSafe(root) {
+var reportedConfigErrors = /* @__PURE__ */ new Set();
+function readExpoConfig(root) {
+  const file = resolveFromApp(root, "expo/config");
+  if (!file) return void 0;
   try {
-    const req = createRequire2(join7(resolve4(root), "package.json"));
-    const { getConfig } = req("expo/config");
+    const { getConfig } = createRequire2(file)(file);
     return getConfig(resolve4(root), { isPublicConfig: true, skipSDKVersionRequirement: true }).exp;
-  } catch {
-    const appJson = join7(resolve4(root), "app.json");
-    if (existsSync4(appJson)) {
-      try {
-        const parsed = JSON.parse(readFileSync4(appJson, "utf8"));
-        return parsed.expo ?? parsed;
-      } catch {
-      }
-    }
+  } catch (error) {
+    const { message } = error;
+    if (!reportedConfigErrors.has(message)) console.warn(`vite-native: could not read the Expo config: ${message}`);
+    reportedConfigErrors.add(message);
     return void 0;
   }
 }
@@ -2135,7 +2126,7 @@ function resolveReactCompilerConfig(options, tryResolve) {
   if (setting === false) return null;
   let enabled = setting !== "auto";
   if (setting === "auto") {
-    const exp = readExpoAppConfigSafe(options.root);
+    const exp = readExpoConfig(options.root);
     const experiments = exp?.experiments;
     enabled = Boolean(experiments?.reactCompiler);
   }
@@ -2285,7 +2276,7 @@ function createReactBabelCompatPlugins(options) {
   const tryResolve = createBabelPluginResolver(options.root);
   const plugins = [];
   const envName = babelEnvName(options.dev);
-  const babelCacheDir = join8(options.cacheDir, "babel-compat");
+  const babelCacheDir = join7(options.cacheDir, "babel-compat");
   const reactCompiler = resolveReactCompilerConfig(options, tryResolve);
   const worklets = resolveWorkletsConfig(options.worklets, tryResolve);
   const userBabel = options.babel?.plugins && options.babel.plugins.length > 0 ? options.babel : void 0;
@@ -2366,7 +2357,7 @@ function createReactBabelCompatPlugins(options) {
           code = await runBabel(code, ["typescript", "decorators-legacy", ...isTs ? [] : ["jsx"]], compilerPlugins);
           if (code === null) return null;
         }
-        const stripped = stripTypeScriptFast(id2, code, options.root);
+        const stripped = stripTypeScript(id2, code, options.root);
         code = stripped.code;
         if (stripped.map) maps.push(stripped.map);
         plugins2 = activePlugins;
@@ -2402,7 +2393,7 @@ function createReactBabelCompatPlugins(options) {
   }
   if (options.inlinePlatform) {
     const preset = options.babelPreset === "react-native" ? tryResolve("@react-native/babel-preset") : void 0;
-    const inlinePlugin = preset ? join8(dirname6(preset), "inline-platform-plugin.js") : "";
+    const inlinePlugin = preset ? join7(dirname5(preset), "inline-platform-plugin.js") : "";
     const hasInlinePlugin = existsSync5(inlinePlugin);
     plugins.push({
       name: "vite-native:platform-select-fold",
@@ -2455,163 +2446,9 @@ function createReactBabelCompatPlugins(options) {
   return plugins;
 }
 
-// src/react-native/entry.ts
-import { existsSync as existsSync6, readFileSync as readFileSync5, statSync as statSync4 } from "node:fs";
-import { createRequire as createRequire3 } from "node:module";
-import { dirname as dirname7, isAbsolute as isAbsolute2, join as join9, relative as relative3, resolve as resolve5 } from "node:path";
-var VIRTUAL_METRO_ENTRY_RE = /(?:\.expo[\\/]\.virtual-metro-entry|index\.bundle$)/;
-function isFile2(p) {
-  try {
-    return statSync4(p).isFile();
-  } catch {
-    return false;
-  }
-}
-function probeEntryBase(base, platform) {
-  if (isFile2(base)) return base;
-  const exts = [
-    `.${platform}.tsx`,
-    `.${platform}.ts`,
-    `.${platform}.jsx`,
-    `.${platform}.js`,
-    ".native.tsx",
-    ".native.ts",
-    ".native.jsx",
-    ".native.js",
-    ".tsx",
-    ".ts",
-    ".jsx",
-    ".js",
-    ".mjs",
-    ".cjs"
-  ];
-  for (const ext of exts) {
-    if (isFile2(base + ext)) return base + ext;
-  }
-  for (const ext of exts) {
-    const idx = join9(base, `index${ext}`);
-    if (isFile2(idx)) return idx;
-  }
-  return void 0;
-}
-function readPackageMain(root) {
-  const pkgPath = join9(root, "package.json");
-  if (!existsSync6(pkgPath)) return void 0;
-  try {
-    const pkg = JSON.parse(readFileSync5(pkgPath, "utf8"));
-    return typeof pkg.main === "string" && pkg.main.trim().length > 0 ? pkg.main.trim() : void 0;
-  } catch {
-    return void 0;
-  }
-}
-function resolveAppEntry(root, platform, explicitEntry) {
-  const absRoot = resolve5(root);
-  const req = createRequire3(join9(absRoot, "package.json"));
-  const trySpecifier = (spec) => {
-    const normalized = spec.replaceAll("\\", "/");
-    if (normalized === "expo/AppEntry" || normalized === "expo/AppEntry.js" || normalized === "node_modules/expo/AppEntry.js" || normalized.endsWith("/expo/AppEntry.js")) {
-      const appFile = probeEntryBase(join9(absRoot, "App"), platform);
-      if (appFile) return { kind: "expo-app-entry", appComponentPath: appFile, mainModuleName: "index" };
-    }
-    if (spec.startsWith(".") || isAbsolute2(spec) || spec.startsWith("src/") || spec.startsWith("app/")) {
-      const hit = probeEntryBase(resolve5(absRoot, spec), platform);
-      if (hit) {
-        const rel = relative3(absRoot, hit).replaceAll("\\", "/").replace(/\.[^.]+$/, "");
-        return { kind: "file", path: hit, mainModuleName: rel || "index" };
-      }
-    }
-    try {
-      const resolved = req.resolve(spec);
-      if (resolved.replaceAll("\\", "/").endsWith("/expo/AppEntry.js")) {
-        const appFile = probeEntryBase(join9(absRoot, "App"), platform);
-        if (appFile) return { kind: "expo-app-entry", appComponentPath: appFile, mainModuleName: "index" };
-      }
-      const rel = relative3(absRoot, resolved).replaceAll("\\", "/");
-      return {
-        kind: "file",
-        path: resolved,
-        mainModuleName: rel.startsWith("..") ? spec.replace(/\.[^.]+$/, "") : rel.replace(/\.[^.]+$/, "")
-      };
-    } catch {
-    }
-    const direct = probeEntryBase(resolve5(absRoot, spec), platform);
-    if (direct) {
-      return {
-        kind: "file",
-        path: direct,
-        mainModuleName: relative3(absRoot, direct).replaceAll("\\", "/").replace(/\.[^.]+$/, "")
-      };
-    }
-    return void 0;
-  };
-  if (explicitEntry && !VIRTUAL_METRO_ENTRY_RE.test(explicitEntry)) {
-    const hit = trySpecifier(explicitEntry);
-    if (hit) return hit;
-    throw new Error(`vite-native: could not resolve entry file ${JSON.stringify(explicitEntry)} from ${absRoot}`);
-  }
-  const pkgMain = readPackageMain(absRoot);
-  if (pkgMain) {
-    const hit = trySpecifier(pkgMain);
-    if (hit) return hit;
-  }
-  for (const candidate of ["index", "src/index", "App"]) {
-    const hit = probeEntryBase(join9(absRoot, candidate), platform);
-    if (hit) {
-      if (candidate === "App") {
-        try {
-          req.resolve("expo/package.json");
-          return { kind: "expo-app-entry", appComponentPath: hit, mainModuleName: "index" };
-        } catch {
-        }
-      }
-      return { kind: "file", path: hit, mainModuleName: candidate };
-    }
-  }
-  throw new Error(
-    `vite-native: could not locate an entry file in ${absRoot}. Set "main" in package.json, pass entryFile, or create index.js / index.ts.`
-  );
-}
-function tryResolveOptional(root, specifier) {
-  try {
-    return createRequire3(join9(resolve5(root), "package.json")).resolve(specifier);
-  } catch {
-    return void 0;
-  }
-}
-function generateReactNativeVirtualEntry(options) {
-  const entry = resolveAppEntry(options.root, options.platform, options.entryFile);
-  const lines = [
-    `require("@react-native/js-polyfills/console.js");`,
-    `require("@react-native/js-polyfills/error-guard.js");`,
-    `require("react-native/Libraries/Core/InitializeCore.js");`
-  ];
-  if (tryResolveOptional(options.root, "expo/virtual/streams.js")) {
-    lines.push(`require("expo/virtual/streams.js");`);
-  }
-  if (entry.kind === "expo-app-entry") {
-    lines.push(
-      `const registerRootComponent = require("expo/src/launch/registerRootComponent").default || require("expo/src/launch/registerRootComponent");`,
-      `const AppMod = require(${JSON.stringify(entry.appComponentPath)});`,
-      `registerRootComponent(AppMod.default || AppMod);`
-    );
-  } else {
-    lines.push(`require(${JSON.stringify(entry.path)});`);
-  }
-  return `${lines.join("\n")}
-`;
-}
-function resolveMainModuleName(root, platform, explicitEntry) {
-  try {
-    return resolveAppEntry(root, platform, explicitEntry).mainModuleName;
-  } catch {
-    return "index";
-  }
-}
-
 // src/react-native/expo-manifest.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
-import { createRequire as createRequire4 } from "node:module";
-import { join as join10, resolve as resolve6 } from "node:path";
+import { readFileSync as readFileSync5 } from "node:fs";
 function isExpoManifestRequest(req, pathname) {
   if (pathname === "/manifest" || pathname === "/index.exp") return true;
   if (pathname !== "/") return false;
@@ -2633,21 +2470,15 @@ function resolveRuntimeVersion(root, exp, platform) {
   if (typeof configured === "string" && configured.length > 0) return configured;
   const policy = typeof configured === "object" ? configured.policy : void 0;
   if (policy === "appVersion" || policy === "nativeVersion") {
-    const version = native.version ?? app.version ?? "1.0.0";
-    if (policy === "appVersion") return version;
-    return `${version}(${platform === "ios" ? native.buildNumber ?? "1" : native.versionCode ?? 1})`;
+    const version2 = native.version ?? app.version ?? "1.0.0";
+    if (policy === "appVersion") return version2;
+    return `${version2}(${platform === "ios" ? native.buildNumber ?? "1" : native.versionCode ?? 1})`;
   }
   if (typeof exp.sdkVersion === "string" && exp.sdkVersion.length > 0) return `exposdk:${exp.sdkVersion}`;
-  try {
-    const req = createRequire4(join10(resolve6(root), "package.json"));
-    const expoPkg = req("expo/package.json");
-    if (expoPkg.version) {
-      const major = expoPkg.version.split(".")[0];
-      return `exposdk:${major}.0.0`;
-    }
-  } catch {
-  }
-  return "1.0.0";
+  const expoPackage = resolveFromApp(root, "expo/package.json");
+  if (!expoPackage) return "1.0.0";
+  const { version } = JSON.parse(readFileSync5(expoPackage, "utf8"));
+  return `exposdk:${version.split(".")[0]}.0.0`;
 }
 function encodeMultipartManifest(manifestJson) {
   const boundary = `vite-native-${randomUUID2().replaceAll("-", "")}`;
@@ -2672,11 +2503,11 @@ function createExpoManifestMiddleware(ctx) {
       return;
     }
     const platform = parsePlatform(req, parsed);
-    const exp = readExpoAppConfigSafe(ctx.root) ?? { name: "app", slug: "app" };
+    const exp = readExpoConfig(ctx.root) ?? { name: "app", slug: "app" };
     const slug = typeof exp.slug === "string" && exp.slug ? exp.slug : "app";
     const hostHeader = String(req.headers.host ?? `localhost:${ctx.port}`);
     const proto = (String(req.headers["x-forwarded-proto"] ?? "http").split(",")[0] ?? "http").trim();
-    const mainModuleName = resolveMainModuleName(ctx.root, platform);
+    const mainModuleName = ctx.entryFor(platform);
     const cleanEntry = mainModuleName.replace(/^\/+/, "");
     const bundleUrl = `${proto}://${hostHeader}/${cleanEntry}.bundle?platform=${platform}&dev=true&minify=false`;
     const runtimeVersion = resolveRuntimeVersion(ctx.root, exp, platform);
@@ -2909,75 +2740,11 @@ function validatePort(port, label = "port") {
 
 // src/core/user-plugins.ts
 import { transform as esbuildTransform2 } from "esbuild";
-var WEB_ONLY_PLUGIN_RE = /^(?:vite:|builtin:|@vitejs\/plugin-react|vite-plugin-react|react-refresh|@tailwindcss\/vite)/;
-var isWebOnlyPlugin = (name) => WEB_ONLY_PLUGIN_RE.test(name);
-var isUserNativePlugin = (plugin) => !isWebOnlyPlugin(plugin.name) && !/^vite-native(?::|$)/.test(plugin.name);
-var expectsJavaScript = (plugin) => Boolean(plugin.transform) && plugin.enforce !== "pre" && isUserNativePlugin(plugin);
-async function toJavaScript(code, id) {
-  const ext = /\.([cm]?ts|tsx|jsx)$/.exec(id)?.[1];
-  if (!ext) return null;
-  const out = await esbuildTransform2(code, {
-    loader: ext === "tsx" || ext === "jsx" ? ext : "ts",
-    target: "es2022",
-    jsx: "automatic",
-    sourcemap: "external",
-    sourcefile: id
-  });
-  return { code: out.code, map: out.map };
-}
-var BUILD_HOOKS = ["buildStart", "resolveId", "load", "transform"];
-async function resolveUserPlugins(root, plugins, dev) {
-  const { resolveConfig } = await loadVite(root);
-  const inlineConfig = { root, configFile: false, plugins, mode: dev ? "development" : "production" };
-  return withViteSafeErrorCapture(() => resolveConfig(inlineConfig, "build", inlineConfig.mode));
-}
-async function createUserBuildPlugins(config, platform) {
-  const environment = {
-    name: platform,
-    mode: "build",
-    config: { ...config, consumer: "server" },
-    getTopLevelConfig: () => config
-  };
-  const active = [];
-  const add = async (candidate, enforce) => {
-    const plugin = await candidate;
-    if (!plugin) return;
-    if (Array.isArray(plugin)) {
-      for (const item of plugin) await add(item, enforce);
-      return;
-    }
-    const applied = await plugin.applyToEnvironment?.(environment);
-    if (applied === false) return;
-    if (applied && typeof applied === "object") return add(applied, plugin.enforce);
-    active.push({ ...plugin, enforce: plugin.enforce ?? enforce });
-  };
-  const viteAlias = config.plugins.find((plugin) => plugin.name === "alias");
-  const hasAlias = config.resolve.alias.some(({ find }) => !String(find).includes("@vite"));
-  for (const plugin of config.plugins) {
-    if ((plugin !== viteAlias || hasAlias) && isUserNativePlugin(plugin)) await add(plugin);
-  }
-  const bound = active.map((plugin) => {
-    const out = { name: plugin.name, enforce: plugin.enforce };
-    for (const name of BUILD_HOOKS) {
-      const hook = plugin[name];
-      if (!hook) continue;
-      const run = typeof hook === "function" ? hook : hook.handler;
-      const handler = function(...args) {
-        this.environment ??= environment;
-        return run.apply(this, args);
-      };
-      out[name] = typeof hook === "function" ? handler : { ...hook, handler };
-    }
-    return out;
-  });
-  const normal = bound.filter((p) => p.enforce !== "pre");
-  if (normal.some(expectsJavaScript)) {
-    normal.unshift({ name: "vite-native:to-javascript", transform: (code, id) => toJavaScript(code, id) });
-  }
-  return { pre: bound.filter((p) => p.enforce === "pre"), normal };
-}
 
 // src/core/options.ts
+import { existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
+import { dirname as dirname6, join as join8, resolve as resolve5 } from "node:path";
+import { pathToFileURL as pathToFileURL2 } from "node:url";
 var USER_VITE_CONFIG_FILES = [
   "vite.config.ts",
   "vite.config.mts",
@@ -3048,12 +2815,8 @@ async function withViteSafeErrorCapture(fn) {
   }
 }
 async function loadVite(root) {
-  try {
-    const viteEntry = createRequire5(join11(resolve7(root), "package.json")).resolve("vite");
-    return await import(pathToFileURL2(viteEntry).href);
-  } catch {
-    return await import("vite");
-  }
+  const vite = resolveFromApp(root, "vite");
+  return vite ? await import(pathToFileURL2(vite).href) : await import("vite");
 }
 function mergeUserViteConfig(input, userConfig) {
   const merged = { ...input };
@@ -3092,14 +2855,27 @@ function isWebOnlyNativeAlias(key, replacement) {
   const normTarget = replacement.replaceAll("\\", "/");
   return (key === "react-native" || key.startsWith("react-native/")) && (normTarget === "react-native-web" || normTarget.startsWith("react-native-web/") || normTarget.includes("/react-native-web/"));
 }
+function readAlias(alias) {
+  const entries = Array.isArray(alias) ? alias.map(({ find, replacement }) => [find, replacement]) : Object.entries(alias ?? {});
+  return Object.fromEntries(
+    entries.filter(
+      (entry) => typeof entry[0] === "string" && typeof entry[1] === "string" && !isWebOnlyNativeAlias(entry[0], entry[1])
+    )
+  );
+}
+function readDefine(define) {
+  return Object.fromEntries(
+    Object.entries(define ?? {}).filter(([, value]) => value !== void 0).map(([key, value]) => [key, typeof value === "string" ? value : JSON.stringify(value)])
+  );
+}
 async function readUserConfig(loadViteConfig, root, command) {
   if (loadViteConfig === void 0 || loadViteConfig === true) return loadUserViteNativeConfig(root, command);
   return { alias: {}, define: {}, ...loadViteConfig || void 0 };
 }
 async function loadUserViteNativeConfig(root, command) {
   const empty = { alias: {}, define: {} };
-  const absRoot = resolve7(root);
-  if (!USER_VITE_CONFIG_FILES.some((file) => existsSync7(join11(absRoot, file)))) return empty;
+  const absRoot = resolve5(root);
+  if (!USER_VITE_CONFIG_FILES.some((file) => existsSync6(join8(absRoot, file)))) return empty;
   try {
     return await withViteSafeErrorCapture(async () => {
       const { loadConfigFromFile } = await loadVite(absRoot);
@@ -3112,25 +2888,7 @@ async function loadUserViteNativeConfig(root, command) {
       );
       const config = result?.config;
       if (!config) return empty;
-      const alias = {};
-      const rawAlias = config.resolve?.alias;
-      if (Array.isArray(rawAlias)) {
-        for (const entry of rawAlias) {
-          if (entry && typeof entry.find === "string" && typeof entry.replacement === "string" && !isWebOnlyNativeAlias(entry.find, entry.replacement)) {
-            alias[entry.find] = entry.replacement;
-          }
-        }
-      } else if (rawAlias && typeof rawAlias === "object") {
-        for (const [k, v] of Object.entries(rawAlias)) {
-          if (typeof v === "string" && !isWebOnlyNativeAlias(k, v)) alias[k] = v;
-        }
-      }
-      const define = {};
-      if (config.define && typeof config.define === "object") {
-        for (const [k, v] of Object.entries(config.define)) {
-          if (v !== void 0) define[k] = typeof v === "string" ? v : JSON.stringify(v);
-        }
-      }
+      const alias = readAlias(config.resolve?.alias);
       const extracted = {};
       const plugins = await flattenPlugins(config.plugins);
       for (const plugin of plugins) {
@@ -3147,7 +2905,7 @@ async function loadUserViteNativeConfig(root, command) {
       return {
         ...extracted,
         alias,
-        define,
+        define: readDefine(config.define),
         plugins: plugins.filter(isUserNativePlugin),
         configFiles: [result.path, ...result.dependencies]
       };
@@ -3158,22 +2916,19 @@ async function loadUserViteNativeConfig(root, command) {
   }
 }
 function parseDotEnvFile(file) {
-  if (!existsSync7(file)) return {};
+  if (!isFile(file)) return {};
   const out = {};
-  try {
-    for (const rawLine of readFileSync6(file, "utf8").split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith("#")) continue;
-      const eq = line.indexOf("=");
-      if (eq <= 0) continue;
-      const key = line.slice(0, eq).trim();
-      let val = line.slice(eq + 1).trim();
-      if (val.startsWith('"') && val.endsWith('"') || val.startsWith("'") && val.endsWith("'")) {
-        val = val.slice(1, -1);
-      }
-      if (/^[A-Za-z_$][\w$]*$/.test(key)) out[key] = val;
+  for (const rawLine of readFileSync6(file, "utf8").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    let val = line.slice(eq + 1).trim();
+    if (val.startsWith('"') && val.endsWith('"') || val.startsWith("'") && val.endsWith("'")) {
+      val = val.slice(1, -1);
     }
-  } catch {
+    if (/^[A-Za-z_$][\w$]*$/.test(key)) out[key] = val;
   }
   return out;
 }
@@ -3184,13 +2939,13 @@ function collectPublicEnv(root, extra) {
   let cur = root;
   for (let i = 0; i < 3; i++) {
     dirs.unshift(cur);
-    const parent = dirname8(cur);
+    const parent = dirname6(cur);
     if (parent === cur) break;
     cur = parent;
   }
   for (const dir of dirs) {
     for (const name of [".env", ".env.local"]) {
-      for (const [key, value] of Object.entries(parseDotEnvFile(join11(dir, name)))) {
+      for (const [key, value] of Object.entries(parseDotEnvFile(join8(dir, name)))) {
         if (isPublic(key)) out[key] = value;
       }
     }
@@ -3204,13 +2959,13 @@ function collectPublicEnv(root, extra) {
   return out;
 }
 var MIN_REACT_NATIVE_MINOR = 84;
+function readVersion(root, name) {
+  const manifest = resolveFromApp(root, `${name}/package.json`);
+  return manifest && JSON.parse(readFileSync6(manifest, "utf8")).version;
+}
 function readReactNativeVersion(root) {
-  let version;
-  try {
-    ({ version } = createRequire5(join11(root, "package.json"))("react-native/package.json"));
-  } catch {
-    return void 0;
-  }
+  const version = readVersion(root, "react-native");
+  if (!version) return void 0;
   const minor = Number(/^0\.(\d+)\./.exec(version)?.[1]);
   if (minor > 0 && minor < MIN_REACT_NATIVE_MINOR) {
     throw new Error(`vite-native: found React Native ${version}, 0.${MIN_REACT_NATIVE_MINOR}+ is required`);
@@ -3218,28 +2973,27 @@ function readReactNativeVersion(root) {
   return version;
 }
 function metroDefaults(root, dev, reactNative) {
-  try {
-    const expo = createRequire5(join11(root, "package.json"))("expo/package.json");
+  const expo = readVersion(root, "expo");
+  if (expo) {
     return {
       sourceExtensions: [".ts", ".tsx", ".mjs", ".js", ".jsx", ".json", ".cjs"],
-      exportsFromPackageRoot: Number.parseInt(expo.version, 10) >= 59,
+      exportsFromPackageRoot: Number.parseInt(expo, 10) >= 59,
       inlinePlatform: dev ? false : "all",
       babelPreset: "expo"
     };
-  } catch {
-    const minor = Number(reactNative?.split(".")[1]);
-    return {
-      sourceExtensions: [".js", ".jsx", ".json", ".ts", ".tsx"],
-      exportsFromPackageRoot: minor === 0 || minor >= 89,
-      // The preset of 0.89 is the first that also replaces those of `react-native` in development.
-      inlinePlatform: dev && minor !== 0 && minor < 89 ? "not-imported" : "react-native",
-      babelPreset: "react-native"
-    };
   }
+  const minor = Number(reactNative?.split(".")[1]);
+  return {
+    sourceExtensions: [".js", ".jsx", ".json", ".ts", ".tsx"],
+    exportsFromPackageRoot: minor === 0 || minor >= 89,
+    // The preset of 0.89 is the first that also replaces those of `react-native` in development.
+    inlinePlatform: dev && minor !== 0 && minor < 89 ? "not-imported" : "react-native",
+    babelPreset: "react-native"
+  };
 }
 function resolveNativeOptions(options) {
   validateViteNativeOptions(options);
-  const root = resolve7(options.root ?? process.cwd());
+  const root = resolve5(options.root ?? process.cwd());
   const dev = options.dev ?? false;
   const defaults = metroDefaults(root, dev, readReactNativeVersion(root));
   const singletons = options.singletons ? [.../* @__PURE__ */ new Set([...DEFAULT_SINGLETONS, ...options.singletons])] : [...DEFAULT_SINGLETONS];
@@ -3272,21 +3026,90 @@ function resolveNativeOptions(options) {
     inlinePlatform: defaults.inlinePlatform,
     babelPreset: defaults.babelPreset,
     publicEnv: collectPublicEnv(root, options.env),
-    cacheDir: options.cacheDir ?? join11(root, ".vite-native", "cache"),
+    cacheDir: options.cacheDir ?? join8(root, ".vite-native", "cache"),
     resetCache: options.resetCache ?? false,
     adapter: options.adapter ?? reactNativeAdapter()
   };
 }
 
+// src/core/user-plugins.ts
+var WEB_ONLY_PLUGIN_RE = /^(?:vite:|builtin:|@vitejs\/plugin-react|vite-plugin-react|react-refresh|@tailwindcss\/vite)/;
+var isWebOnlyPlugin = (name) => WEB_ONLY_PLUGIN_RE.test(name);
+var isUserNativePlugin = (plugin) => !isWebOnlyPlugin(plugin.name) && !/^vite-native(?::|$)/.test(plugin.name);
+var expectsJavaScript = (plugin) => Boolean(plugin.transform) && plugin.enforce !== "pre" && isUserNativePlugin(plugin);
+async function toJavaScript(code, id) {
+  const ext = /\.([cm]?ts|tsx|jsx)$/.exec(id)?.[1];
+  if (!ext) return null;
+  const out = await esbuildTransform2(code, {
+    loader: ext === "tsx" || ext === "jsx" ? ext : "ts",
+    target: "es2022",
+    jsx: "automatic",
+    sourcemap: "external",
+    sourcefile: id
+  });
+  return { code: out.code, map: out.map };
+}
+var BUILD_HOOKS = ["buildStart", "resolveId", "load", "transform"];
+async function resolveUserPlugins(root, plugins, dev) {
+  const { resolveConfig } = await loadVite(root);
+  const inlineConfig = { root, configFile: false, plugins, mode: dev ? "development" : "production" };
+  return withViteSafeErrorCapture(() => resolveConfig(inlineConfig, "build", inlineConfig.mode));
+}
+async function createUserBuildPlugins(config, platform) {
+  const environment = {
+    name: platform,
+    mode: "build",
+    config: { ...config, consumer: "server" },
+    getTopLevelConfig: () => config
+  };
+  const active = [];
+  const add = async (candidate, enforce) => {
+    const plugin = await candidate;
+    if (!plugin) return;
+    if (Array.isArray(plugin)) {
+      for (const item of plugin) await add(item, enforce);
+      return;
+    }
+    const applied = await plugin.applyToEnvironment?.(environment);
+    if (applied === false) return;
+    if (applied && typeof applied === "object") return add(applied, plugin.enforce);
+    active.push({ ...plugin, enforce: plugin.enforce ?? enforce });
+  };
+  const viteAlias = config.plugins.find((plugin) => plugin.name === "alias");
+  const hasAlias = config.resolve.alias.some(({ find }) => !String(find).includes("@vite"));
+  for (const plugin of config.plugins) {
+    if ((plugin !== viteAlias || hasAlias) && isUserNativePlugin(plugin)) await add(plugin);
+  }
+  const bound = active.map((plugin) => {
+    const out = { name: plugin.name, enforce: plugin.enforce };
+    for (const name of BUILD_HOOKS) {
+      const hook = plugin[name];
+      if (!hook) continue;
+      const run = typeof hook === "function" ? hook : hook.handler;
+      const handler = function(...args) {
+        this.environment ??= environment;
+        return run.apply(this, args);
+      };
+      out[name] = typeof hook === "function" ? handler : { ...hook, handler };
+    }
+    return out;
+  });
+  const normal = bound.filter((p) => p.enforce !== "pre");
+  if (normal.some(expectsJavaScript)) {
+    normal.unshift({ name: "vite-native:to-javascript", transform: (code, id) => toJavaScript(code, id) });
+  }
+  return { pre: bound.filter((p) => p.enforce === "pre"), normal };
+}
+
 // src/core/packages.ts
-import { existsSync as existsSync8, readFileSync as readFileSync7 } from "node:fs";
-import { basename as basename3, dirname as dirname9, extname as extname2, isAbsolute as isAbsolute3, join as join12, relative as relative4, resolve as resolve8 } from "node:path";
+import { existsSync as existsSync7, readFileSync as readFileSync7 } from "node:fs";
+import { basename as basename3, dirname as dirname7, extname as extname2, isAbsolute as isAbsolute3, join as join9, relative as relative4, resolve as resolve6 } from "node:path";
 function aliasFields(options) {
   return options.resolve.mainFields.filter((field) => field !== "main" && field !== "module").map((field) => [field]);
 }
 function lookupPackageAliasField(spec, importer, extensions, mainFields, cache) {
   if (!importer || importer.startsWith("\0")) return void 0;
-  let dir = dirname9(importer);
+  let dir = dirname7(importer);
   let entry;
   const visited = [];
   for (let depth = 0; depth < 8; depth++) {
@@ -3295,8 +3118,8 @@ function lookupPackageAliasField(spec, importer, extensions, mainFields, cache) 
       break;
     }
     visited.push(dir);
-    const manifest = join12(dir, "package.json");
-    if (existsSync8(manifest)) {
+    const manifest = join9(dir, "package.json");
+    if (existsSync7(manifest)) {
       try {
         const pkg = JSON.parse(readFileSync7(manifest, "utf8"));
         const merged = {};
@@ -3313,7 +3136,7 @@ function lookupPackageAliasField(spec, importer, extensions, mainFields, cache) 
       }
       break;
     }
-    const parent = dirname9(dir);
+    const parent = dirname7(dir);
     if (parent === dir) {
       entry = null;
       break;
@@ -3326,7 +3149,7 @@ function lookupPackageAliasField(spec, importer, extensions, mainFields, cache) 
   const { dir: pkgDir, map } = resolvedEntry;
   let mapped;
   if (spec.startsWith("./") || spec.startsWith("../")) {
-    const absTarget = resolve8(dirname9(importer), spec);
+    const absTarget = resolve6(dirname7(importer), spec);
     const rel = relative4(pkgDir, absTarget).replaceAll("\\", "/");
     if (!rel.startsWith("..")) {
       const normalized = `./${rel}`;
@@ -3349,7 +3172,7 @@ function lookupPackageAliasField(spec, importer, extensions, mainFields, cache) 
   if (mapped === void 0) return void 0;
   if (mapped === false) return { kind: "empty" };
   if (mapped.startsWith("./") || mapped.startsWith("../")) {
-    const targetFile = resolveWithPlatformExtensions(resolve8(pkgDir, mapped), extensions);
+    const targetFile = resolveWithPlatformExtensions(resolve6(pkgDir, mapped), extensions);
     if (!targetFile || realOr(targetFile) === realOr(importer)) return void 0;
     return { kind: "file", path: targetFile };
   }
@@ -3368,8 +3191,7 @@ var PackageResolver = class {
   constructor(options) {
     this.options = options;
     this.extensions = platformExtensions(options);
-    const Resolver = loadOxc(options.root)?.ResolverFactory;
-    if (!Resolver) throw new Error("vite-native: could not load Rolldown, which comes with Vite 8");
+    const { ResolverFactory: Resolver } = loadOxc(options.root);
     const create = (kind, fields2) => new Resolver({
       extensions: [...this.extensions],
       mainFields: [...options.resolve.mainFields],
@@ -3388,7 +3210,7 @@ var PackageResolver = class {
   /** `answer` is only replaced when it is the ordinary one, and not that of a plugin or an alias. */
   correct(answer, specifier, importer, kind) {
     const { ordinary, exact, withoutMaps } = this.resolvers;
-    const directory = dirname9(realOr(importer));
+    const directory = dirname7(realOr(importer));
     const isOrdinary = !answer || ordinary[kind].sync(directory, specifier).path === answer.id;
     if (!isOrdinary) return answer;
     const found = specifier.startsWith("#") ? void 0 : this.findPackage(specifier, directory);
@@ -3399,7 +3221,7 @@ var PackageResolver = class {
     else if (!this.hasNestedManifest(found)) {
       path = found.subpath && this.mapFile(`./${found.subpath}`, found.directory) || withoutMaps[kind].sync(directory, specifier).path;
     }
-    path ??= found && this.findPlainFile(join12(found.directory, found.subpath));
+    path ??= found && this.findPlainFile(join9(found.directory, found.subpath));
     return !path || path === answer?.id ? answer : { id: path };
   }
   /** What `resolve.extraNodeModules` has for a package that is not installed. */
@@ -3409,11 +3231,11 @@ var PackageResolver = class {
     if (!extra) return null;
     const installed = /^(.*)\/node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(extra);
     if (!installed && isAbsolute3(extra)) {
-      const file = this.findPlainFile(join12(extra, subpath));
+      const file = this.findPlainFile(join9(extra, subpath));
       return file ? { id: file } : null;
     }
     const [, parent, target] = installed ?? ["", this.options.root, extra];
-    return this.correct(null, subpath ? `${target}/${subpath}` : target, join12(parent, "package.json"), kind);
+    return this.correct(null, subpath ? `${target}/${subpath}` : target, join9(parent, "package.json"), kind);
   }
   clear() {
     this.manifests.clear();
@@ -3426,7 +3248,7 @@ var PackageResolver = class {
   readManifest(directory) {
     let manifest = this.manifests.get(directory);
     if (manifest === void 0) {
-      const file = join12(directory, "package.json");
+      const file = join9(directory, "package.json");
       manifest = isFile(file) ? JSON.parse(readFileSync7(file, "utf8")) : null;
       this.manifests.set(directory, manifest);
     }
@@ -3436,17 +3258,17 @@ var PackageResolver = class {
     const { name, subpath } = splitSpecifier(specifier);
     if (!name) return void 0;
     for (const start of [from, this.options.root]) {
-      for (let parent = start; ; parent = dirname9(parent)) {
-        const directory = join12(parent, "node_modules", name);
+      for (let parent = start; ; parent = dirname7(parent)) {
+        const directory = join9(parent, "node_modules", name);
         const manifest = this.readManifest(directory);
         if (manifest) return { directory: realOr(directory), manifest, subpath };
-        if (parent === dirname9(parent)) break;
+        if (parent === dirname7(parent)) break;
       }
     }
     return void 0;
   }
   hasNestedManifest({ directory, subpath }) {
-    for (let nested = join12(directory, subpath); nested !== directory; nested = dirname9(nested)) {
+    for (let nested = join9(directory, subpath); nested !== directory; nested = dirname7(nested)) {
       if (this.readManifest(nested)) return true;
     }
     return false;
@@ -3454,13 +3276,13 @@ var PackageResolver = class {
   findPlainFile(target) {
     const manifest = this.readManifest(target);
     const main = manifest && this.options.resolve.mainFields.map((field) => manifest[field]).find((v) => v && typeof v === "string");
-    const path = manifest ? join12(target, main ?? "index") : target;
+    const path = manifest ? join9(target, main ?? "index") : target;
     const file = resolveWithPlatformExtensions(path, this.extensions);
     if (!file) return void 0;
-    return this.mapFile(`./${basename3(file)}`, dirname9(file)) ?? file;
+    return this.mapFile(`./${basename3(file)}`, dirname7(file)) ?? file;
   }
   mapFile(path, directory) {
-    const importer = join12(directory, "package.json");
+    const importer = join9(directory, "package.json");
     const { mainFields } = this.options.resolve;
     const mapped = lookupPackageAliasField(path, importer, this.extensions, mainFields, this.maps);
     return mapped?.kind === "file" ? mapped.path : void 0;
@@ -3469,12 +3291,12 @@ var PackageResolver = class {
 
 // src/core/resolve.ts
 import { readFileSync as readFileSync9 } from "node:fs";
-import { createRequire as createRequire6 } from "node:module";
-import { dirname as dirname11, extname as extname3, isAbsolute as isAbsolute4, join as join14, relative as relative5, resolve as resolve10, sep as sep4 } from "node:path";
+import { createRequire as createRequire3 } from "node:module";
+import { dirname as dirname9, extname as extname3, isAbsolute as isAbsolute4, join as join11, relative as relative5, resolve as resolve8, sep as sep4 } from "node:path";
 
 // src/core/shared-resolutions.ts
-import { existsSync as existsSync9, readFileSync as readFileSync8 } from "node:fs";
-import { basename as basename4, dirname as dirname10, join as join13, resolve as resolve9 } from "node:path";
+import { existsSync as existsSync8, readFileSync as readFileSync8 } from "node:fs";
+import { basename as basename4, dirname as dirname8, join as join10, resolve as resolve7 } from "node:path";
 var SCOPE_MARKERS = ["package.json", "node_modules", "tsconfig.json", "jsconfig.json"];
 var SharedResolutions = class {
   answers = /* @__PURE__ */ new Map();
@@ -3482,12 +3304,12 @@ var SharedResolutions = class {
   /** Undefined when the answer must not be shared. */
   key(source, importer, kind) {
     if (!importer || importer.startsWith("\0") || source.startsWith("\0") || source.includes("?")) return void 0;
-    const dir = dirname10(importer);
+    const dir = dirname8(importer);
     const scope = this.scopeOf(dir);
     if (scope === null) return void 0;
     let target = source;
     if (/^\.\.?(?:\/|$)/.test(source)) {
-      target = resolve9(dir, source) + (/(?:^|\/)\.{0,2}$/.test(source) ? "/" : "");
+      target = resolve7(dir, source) + (/(?:^|\/)\.{0,2}$/.test(source) ? "/" : "");
     }
     return `${kind}\0${scope}\0${target}`;
   }
@@ -3502,8 +3324,8 @@ var SharedResolutions = class {
   scopeOf(dir) {
     const known = this.scopes.get(dir);
     if (known !== void 0) return known;
-    const parent = dirname10(dir);
-    const isScope = parent === dir || basename4(parent) === "node_modules" || SCOPE_MARKERS.some((name) => existsSync9(join13(dir, name)));
+    const parent = dirname8(dir);
+    const isScope = parent === dir || basename4(parent) === "node_modules" || SCOPE_MARKERS.some((name) => existsSync8(join10(dir, name)));
     const scope = isScope ? hasProjectReferences(dir) ? null : dir : this.scopeOf(parent);
     this.scopes.set(dir, scope);
     return scope;
@@ -3511,7 +3333,7 @@ var SharedResolutions = class {
 };
 function hasProjectReferences(dir) {
   try {
-    return readFileSync8(join13(dir, "tsconfig.json"), "utf8").includes('"references"');
+    return readFileSync8(join10(dir, "tsconfig.json"), "utf8").includes('"references"');
   } catch {
     return false;
   }
@@ -3551,10 +3373,10 @@ function stripScriptQuery(id) {
 function applyFileAliasPrefix(spec, alias, root) {
   for (const [find, replacement] of Object.entries(alias)) {
     if (!isAbsolute4(replacement) && !replacement.startsWith(".")) continue;
-    const base = isAbsolute4(replacement) ? replacement : resolve10(root, replacement);
+    const base = isAbsolute4(replacement) ? replacement : resolve8(root, replacement);
     if (spec === find) return base;
     const prefix = find.endsWith("/") ? find : `${find}/`;
-    if (spec.startsWith(prefix)) return join14(base, spec.slice(prefix.length));
+    if (spec.startsWith(prefix)) return join11(base, spec.slice(prefix.length));
   }
   return void 0;
 }
@@ -3569,15 +3391,11 @@ function applyPackageAlias(spec, alias) {
   return void 0;
 }
 function createNativeResolvePlugin(options, alias = {}, otherResolvers = { before: false, after: false }) {
-  const appPkgAnchor = join14(options.root, "package.json");
-  const requireFromApp = createRequire6(appPkgAnchor);
-  let reactNativeRoot;
-  let requireFromRn;
-  try {
-    reactNativeRoot = dirname11(requireFromApp.resolve("react-native/package.json"));
-    requireFromRn = createRequire6(join14(reactNativeRoot, "package.json"));
-  } catch {
-  }
+  const appPkgAnchor = join11(options.root, "package.json");
+  const requireFromApp = createRequire3(appPkgAnchor);
+  const reactNativeManifest = resolveFromApp(options.root, "react-native/package.json");
+  const reactNativeRoot = reactNativeManifest && dirname9(reactNativeManifest);
+  const requireFromRn = reactNativeManifest ? createRequire3(reactNativeManifest) : void 0;
   const assetExts = createAssetExtensionSet(options.assetExtensions);
   const extensions = platformExtensions(options);
   const hmrClientPath = options.adapter.hmrClientPath?.(options);
@@ -3586,10 +3404,10 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
   const withoutExt = (p) => p.replace(/\.[cm]?[jt]sx?$/, "");
   const stubbedFiles = /* @__PURE__ */ new Map();
   for (const file of options.stubbedFiles)
-    stubbedFiles.set(withoutExt(resolve10(file)), relative5(options.root, withoutExt(resolve10(file))));
+    stubbedFiles.set(withoutExt(resolve8(file)), relative5(options.root, withoutExt(resolve8(file))));
   const stubbedDirs = options.stubbedDirectories.map((dir) => ({
-    prefix: resolve10(dir).replace(/[\\/]+$/, "") + sep4,
-    label: `${relative5(options.root, resolve10(dir))}/`
+    prefix: resolve8(dir).replace(/[\\/]+$/, "") + sep4,
+    label: `${relative5(options.root, resolve8(dir))}/`
   }));
   const assets = /* @__PURE__ */ new Map();
   const stubContents = /* @__PURE__ */ new Map();
@@ -3613,7 +3431,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
   const replacedHmrClient = (file) => {
     if (!file.replaceAll("\\", "/").endsWith("react-native/Libraries/Utilities/HMRClient.js")) return void 0;
     if (hmrClientPath || options.dev) return hmrClientPath;
-    const shim = join14(dirname11(file), "HMRClientProdShim.js");
+    const shim = join11(dirname9(file), "HMRClientProdShim.js");
     return isFile(shim) ? shim : void 0;
   };
   const packages = new PackageResolver(options);
@@ -3690,7 +3508,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       const params = new URLSearchParams(source.slice(qIdx + 1));
       if (params.has("raw")) {
         const bareSource = source.slice(0, qIdx);
-        const candidate = isAbsolute4(bareSource) ? bareSource : importer && !importer.startsWith("\0") && (bareSource.startsWith("./") || bareSource.startsWith("../")) ? resolve10(dirname11(importer), bareSource) : void 0;
+        const candidate = isAbsolute4(bareSource) ? bareSource : importer && !importer.startsWith("\0") && (bareSource.startsWith("./") || bareSource.startsWith("../")) ? resolve8(dirname9(importer), bareSource) : void 0;
         if (candidate && isFile(candidate)) return `${VIRTUAL_RAW_PREFIX}${candidate}`;
         const viaResolve = await this.resolve(bareSource, importer, { ...resolveOpts, skipSelf: true });
         const clean = viaResolve?.id.split("?")[0];
@@ -3716,7 +3534,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
     const stubbedPkg = options.stubbedPackages.find((name) => isInPackage(moduleName, name));
     if (stubbedPkg !== void 0) return registerStub(stubbedPkg);
     if (stubbedFiles.size > 0 && importer && (moduleName.startsWith("./") || moduleName.startsWith("../"))) {
-      const key = withoutExt(resolve10(dirname11(importer), moduleName));
+      const key = withoutExt(resolve8(dirname9(importer), moduleName));
       const label = stubbedFiles.get(key);
       if (label !== void 0) return registerStub(label);
     }
@@ -3727,18 +3545,12 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       }
     }
     if (moduleName.startsWith("@react-native/js-polyfills/")) {
-      if (requireFromRn) {
-        try {
-          return requireFromRn.resolve(moduleName);
-        } catch {
-        }
-      }
-      return requireFromApp.resolve(moduleName);
+      return resolveFromAny(requireFromRn ? [requireFromRn] : [], moduleName) ?? requireFromApp.resolve(moduleName);
     }
     if (reactNativeRoot) {
       if (moduleName === "react-native" && !("react-native" in alias)) {
         const hit = resolveWithPlatformExtensions(
-          join14(reactNativeRoot, "index"),
+          join11(reactNativeRoot, "index"),
           extensions,
           void 0,
           dirEntriesCache,
@@ -3748,7 +3560,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       }
       if (moduleName === "react-native/asset-registry") {
         const hit = resolveWithPlatformExtensions(
-          join14(reactNativeRoot, "src/asset-registry"),
+          join11(reactNativeRoot, "src/asset-registry"),
           extensions,
           void 0,
           dirEntriesCache,
@@ -3760,7 +3572,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       if (moduleName.startsWith("react-native/Libraries/") || moduleName.startsWith("react-native/src/")) {
         const subpath = moduleName.slice("react-native/".length);
         const hit = resolveWithPlatformExtensions(
-          join14(reactNativeRoot, subpath),
+          join11(reactNativeRoot, subpath),
           extensions,
           void 0,
           dirEntriesCache,
@@ -3772,7 +3584,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       }
     }
     if (isAssetPath(moduleName, assetExts)) {
-      const candidatePath = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../")) ? resolve10(dirname11(importer), moduleName) : applyFileAliasPrefix(moduleName, alias, options.root);
+      const candidatePath = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../")) ? resolve8(dirname9(importer), moduleName) : applyFileAliasPrefix(moduleName, alias, options.root);
       if (candidatePath) {
         const discovered = discoverAsset(candidatePath, options.root, options.platform);
         if (discovered) {
@@ -3817,7 +3629,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
         const platHit = resolveWithPlatformExtensions(aliasedPath, extensions, importer, dirEntriesCache, cachedRealOr);
         if (platHit) resolved = { id: platHit, external: false };
       } else if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute4(moduleName)) {
-        const base = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") ? resolve10(dirname11(importer), moduleName) : void 0;
+        const base = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") ? resolve8(dirname9(importer), moduleName) : void 0;
         const platHit = base ? resolveWithPlatformExtensions(base, extensions, importer, dirEntriesCache, cachedRealOr) : void 0;
         if (platHit) resolved = { id: platHit, external: false };
       }
@@ -3854,162 +3666,9 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
   return { plugin, context };
 }
 
-// src/core/strict-mode.ts
-var BASE64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-var DIGITS = new Uint8Array(128);
-for (let i = 0; i < BASE64.length; i++) DIGITS[BASE64.charCodeAt(i)] = i;
-var COMMA = 44;
-var SEMICOLON = 59;
-function encodeVlq(value) {
-  let rest = value < 0 ? -value << 1 | 1 : value << 1;
-  let out = "";
-  do {
-    const digit = rest & 31;
-    rest >>>= 5;
-    out += BASE64[rest > 0 ? digit | 32 : digit];
-  } while (rest > 0);
-  return out;
-}
-function scanMappings(mappings, onLine) {
-  const state = [0, 0, 0, 0];
-  let field = 0;
-  let value = 0;
-  let shift = 0;
-  onLine(0, state);
-  for (let i = 0; i < mappings.length; i++) {
-    const char = mappings.charCodeAt(i);
-    if (char === SEMICOLON) {
-      field = 0;
-      onLine(i + 1, state);
-    } else if (char === COMMA) {
-      field = 0;
-    } else {
-      const digit = DIGITS[char];
-      value |= (digit & 31) << shift;
-      if (digit & 32) {
-        shift += 5;
-      } else {
-        if (field > 0) state[field - 1] += value & 1 ? -(value >>> 1) : value >>> 1;
-        field++;
-        value = 0;
-        shift = 0;
-      }
-    }
-  }
-  return state;
-}
-function shiftFirstSegment(text, changes) {
-  const needed = Math.max(...changes.keys());
-  for (const { 0: segment, index } of text.matchAll(/[^,;]+/g)) {
-    const fields = segment.match(/[g-z0-9+/]*[A-Za-f]/g);
-    if (fields.length <= needed) continue;
-    for (const [field, change] of changes) {
-      let value = 0;
-      for (let i = 0; i < fields[field].length; i++) value |= (DIGITS[fields[field].charCodeAt(i)] & 31) << 5 * i;
-      fields[field] = encodeVlq((value & 1 ? -(value >>> 1) : value >>> 1) + change);
-    }
-    return text.slice(0, index) + fields.join("") + text.slice(index + segment.length);
-  }
-  return void 0;
-}
-function moveMappings(mappings, order) {
-  const edges = new Set(order.flatMap((block) => block ? [block.from, block.to] : []));
-  const at = /* @__PURE__ */ new Map();
-  let line = 0;
-  const last = scanMappings(mappings, (start, state) => {
-    if (edges.has(line)) at.set(line, { start, state: [...state] });
-    line++;
-  });
-  const written = [0, 0, 0, 0];
-  const out = order.map((block) => {
-    const begin = block && at.get(block.from);
-    const end = block && at.get(block.to);
-    if (!block || !begin) return ";".repeat(block ? block.to - block.from - 1 : 0);
-    let text = mappings.slice(begin.start, end ? end.start - 1 : mappings.length);
-    const after = end?.state ?? last;
-    const change = (field) => begin.state[field] - written[field];
-    const moved = shiftFirstSegment(
-      text,
-      /* @__PURE__ */ new Map([
-        [1, change(0)],
-        [2, change(1)],
-        [3, change(2)]
-      ])
-    );
-    if (moved !== void 0) {
-      text = moved;
-      for (const field of [0, 1, 2]) written[field] = after[field];
-    }
-    const named2 = shiftFirstSegment(text, /* @__PURE__ */ new Map([[4, change(3)]]));
-    if (named2 !== void 0) {
-      text = named2;
-      written[3] = after[3];
-    }
-    return text;
-  });
-  return out.join(";");
-}
-var WRAPPED_CJS_RE = /^\tvar [\w$]+ = (?:\/\* @__PURE__ \*\/ )?__commonJSMin\(/;
-var SHARED_NAME_RE = /^\tvar ([\w$]+) = (?=(?:\/\* @__PURE__ \*\/ )?(?:__esmMin|__exportAll|__commonJSMin)\()/;
-function separateStrictModules(code, mappings, syntaxOf, strictModules) {
-  const lines = code.split("\n");
-  const starts = [];
-  for (let i = 1; i < lines.length; i++) {
-    const text2 = lines[i];
-    if (text2.startsWith("// ") && lines[i - 1] === "" && syntaxOf.has(text2.slice(3))) {
-      starts.push({ line: i, marker: text2.slice(3) });
-    }
-  }
-  const end = lines.lastIndexOf("})();");
-  if (starts.length === 0 || end < 0) throw new Error("vite-native: could not find the modules in Rolldown's output");
-  const helpers = [];
-  const loose = [];
-  const strict = [];
-  starts.forEach(({ line, marker }, index) => {
-    const block = { from: line, to: starts[index + 1]?.line ?? end };
-    const isCommonJs = WRAPPED_CJS_RE.test(lines[line + 1] ?? "");
-    if (marker.startsWith("\\0rolldown/")) helpers.push(block);
-    else ((isCommonJs ? syntaxOf.get(marker)().isStrict : strictModules) ? strict : loose).push(block);
-  });
-  const helper = lines.findIndex((line) => line.startsWith("	var __commonJSMin = "));
-  if (helper >= 0) lines[helper] = lines[helper].replace("mod, mod.exports)", "mod, globalThis)");
-  for (const { from } of strict) {
-    const self = WRAPPED_CJS_RE.test(lines[from + 1] ?? "") && /, (this\$\d+)\) => \{$/.exec(lines[from + 1])?.[1];
-    if (self) lines[from + 1] += ` ${self} = void 0;`;
-  }
-  const used = /* @__PURE__ */ new Set();
-  for (const { from, to } of loose) {
-    for (let i = from; i < to; i++) {
-      for (const [name] of lines[i].matchAll(/\b(?:require_|init_)[\w$]+|[\w$]+_exports\b(?:\$\d+)?/g)) used.add(name);
-    }
-  }
-  const shared = [];
-  for (const { from, to } of strict) {
-    for (let i = from; i < to; i++) {
-      const name = SHARED_NAME_RE.exec(lines[i])?.[1];
-      if (!name || !used.has(name)) continue;
-      shared.push(name);
-      lines[i] = lines[i].replace("var ", "    ");
-    }
-  }
-  const head = { from: 0, to: starts[0].line };
-  const open = `${shared.length > 0 ? `var ${shared.join(", ")};` : ""}(function() { "use strict";`;
-  const text = (block) => lines.slice(block.from, block.to).join("\n");
-  const tail = { from: end, to: lines.length };
-  const inner = [open, ...strict, "})();"];
-  const parts = [head, ...helpers, ...strictModules ? [...loose, ...inner] : [...inner, ...loose], tail];
-  return {
-    code: parts.map((part) => typeof part === "string" ? part : text(part)).join("\n"),
-    mappings: moveMappings(
-      mappings,
-      parts.map((part) => typeof part === "string" ? null : part)
-    )
-  };
-}
-
 // src/core/transform.ts
-import { createRequire as createRequire8 } from "node:module";
-import { join as join16 } from "node:path";
+import { createRequire as createRequire4 } from "node:module";
+import { join as join13 } from "node:path";
 
 // src/core/async-rest.ts
 function findAsyncRestPatterns(code, id, projectRoot) {
@@ -4084,9 +3743,8 @@ function analyzeClassFields(code, id, projectRoot) {
 }
 
 // src/core/rn-imports.ts
-import { existsSync as existsSync10 } from "node:fs";
-import { createRequire as createRequire7 } from "node:module";
-import { dirname as dirname12, join as join15, resolve as resolve11 } from "node:path";
+import { existsSync as existsSync9 } from "node:fs";
+import { dirname as dirname10, join as join12, resolve as resolve9 } from "node:path";
 var def = (path) => ({ path, exportKind: "default" });
 var ns = (path) => ({ path, exportKind: "namespace" });
 var named = (path, exportName) => ({ path, exportKind: exportName });
@@ -4195,24 +3853,20 @@ function cjsRequireExpr(target) {
 var validatedSymbolsByRoot = /* @__PURE__ */ new Map();
 function subpathExistsInRn(rnRoot, spec) {
   const rel = spec.replace(/^react-native\//, "");
-  const base = join15(rnRoot, rel);
+  const base = join12(rnRoot, rel);
   for (const suffix of [".js", ".android.js", ".ios.js", ".native.js", ".ts", ".tsx", "/index.js"]) {
-    if (existsSync10(`${base}${suffix}`)) return true;
+    if (existsSync9(`${base}${suffix}`)) return true;
   }
-  return existsSync10(base);
+  return existsSync9(base);
 }
 function getValidatedSymbolMap(projectRoot) {
   if (!projectRoot) return RN_SYMBOL_IMPORTS;
-  const key = resolve11(projectRoot);
+  const key = resolve9(projectRoot);
   const cached = validatedSymbolsByRoot.get(key);
   if (cached) return cached;
-  let rnRoot;
-  try {
-    rnRoot = dirname12(createRequire7(join15(key, "package.json")).resolve("react-native/package.json"));
-  } catch {
-    validatedSymbolsByRoot.set(key, RN_SYMBOL_IMPORTS);
-    return RN_SYMBOL_IMPORTS;
-  }
+  const reactNative = resolveFromApp(key, "react-native/package.json");
+  if (!reactNative) return RN_SYMBOL_IMPORTS;
+  const rnRoot = dirname10(reactNative);
   const filtered = {};
   for (const [symbol, target] of Object.entries(RN_SYMBOL_IMPORTS)) {
     if (subpathExistsInRn(rnRoot, target.path)) filtered[symbol] = target;
@@ -4329,7 +3983,7 @@ function findReactNativeImports(code, id, projectRoot) {
 }
 
 // src/core/transform.ts
-var selfRequire = createRequire8(import.meta.url);
+var selfRequire = createRequire4(import.meta.url);
 var FLOW_CODE_RE = /@flow\b|\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bexport\s+(?:interface|enum)\s+[A-Z]\w*\b|\bcomponent\s+[A-Z]\w*\s*\(|\(\s*[A-Za-z_$][\w$]*\s*\??\s*:\s*[A-Za-z_$?{[]/;
 var FLOW_LINE_DECL_RE = /^[ \t]*(?:(?:import|export)\s+type\b|(?:export\s+)?opaque\s+type\b|export\s+(?:interface|enum)\s+[A-Z]\w*\b|(?:export\s+(?:default\s+)?)?component\s+[A-Z]\w*\s*\()/m;
 var FLOW_PARAM_ANN_RE = /\(\s*[A-Za-z_$][\w$]*\s*\??\s*:\s*[A-Za-z_$?{[]/;
@@ -4348,17 +4002,7 @@ function isFlowFile(id, code, projectRoot) {
     return /\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bcomponent\s+[A-Z]\w*\s*\(/.test(code);
   }
   if (FLOW_LINE_DECL_RE.test(code)) return true;
-  if (FLOW_PARAM_ANN_RE.test(code)) {
-    const oxc = loadOxc(projectRoot);
-    if (oxc) {
-      try {
-        return oxc.parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" }).errors.length > 0;
-      } catch {
-        return true;
-      }
-    }
-  }
-  return false;
+  return FLOW_PARAM_ANN_RE.test(code) && loadOxc(projectRoot).parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" }).errors.length > 0;
 }
 function flowParserOptions(code, { babelPreset }) {
   const takesRef = babelPreset === "expo" && code.includes("@flow");
@@ -4376,9 +4020,9 @@ function resolveFlowPlugins(tryResolve) {
   return plugins;
 }
 function createNativeTransformPlugins(options) {
-  const flowCacheDir = join16(options.cacheDir, "flow");
-  const codegenCacheDir = join16(options.cacheDir, "codegen");
-  const hermesCompatCacheDir = join16(options.cacheDir, "hermes-compat");
+  const flowCacheDir = join13(options.cacheDir, "flow");
+  const codegenCacheDir = join13(options.cacheDir, "codegen");
+  const hermesCompatCacheDir = join13(options.cacheDir, "hermes-compat");
   const stats = {
     flowFiles: 0,
     flowCacheHits: 0,
@@ -4407,7 +4051,7 @@ function createNativeTransformPlugins(options) {
   const tsBabelPlugin = tryResolveBabelPlugin("@babel/plugin-transform-typescript");
   const stripTsIfNeeded = (id, code) => {
     if (!/\.tsx?$/.test(id) || isAlreadyStripped(id, code)) return { code };
-    const stripped = stripTypeScriptFast(id, code, options.root);
+    const stripped = stripTypeScript(id, code, options.root);
     markStripped(id, stripped.code);
     return stripped;
   };
@@ -4536,7 +4180,7 @@ function createNativeTransformPlugins(options) {
         const isTs = TYPESCRIPT_FILE_RE.test(id) && !isAlreadyStripped(id, rawCode);
         if (!filesWithDecorators.has(id)) {
           if (!isTs) return null;
-          const { code, map } = stripTypeScriptFast(id, rawCode, options.root);
+          const { code, map } = stripTypeScript(id, rawCode, options.root);
           markStripped(id, code);
           return toTransformResult(code, map ?? null, "jsx");
         }
@@ -4717,413 +4361,25 @@ function createNativeTransformPlugins(options) {
   return { plugins, stats };
 }
 
-// src/core/hermes.ts
-function findHermesc(projectRoot) {
-  const appReq = createRequire9(join17(resolve12(projectRoot), "package.json"));
-  let compilerRoot;
-  try {
-    const rnPkg = appReq.resolve("react-native/package.json");
-    compilerRoot = dirname13(createRequire9(rnPkg).resolve("hermes-compiler/package.json"));
-  } catch {
-  }
-  if (!compilerRoot) {
-    try {
-      compilerRoot = dirname13(appReq.resolve("hermes-compiler/package.json"));
-    } catch {
-    }
-  }
-  if (!compilerRoot) {
-    compilerRoot = dirname13(createRequire9(import.meta.url).resolve("hermes-compiler/package.json"));
-  }
-  const hostDir = process.platform === "darwin" ? "osx-bin" : process.platform === "win32" ? "win64-bin" : "linux64-bin";
-  const binName = process.platform === "win32" ? "hermesc.exe" : "hermesc";
-  const candidate = join17(compilerRoot, "hermesc", hostDir, binName);
-  if (!existsSync11(candidate)) {
-    throw new Error(`vite-native: hermesc binary not found at ${candidate}`);
-  }
-  return candidate;
-}
-var DEBUG_ID_PLACEHOLDER = "00000000-0000-4000-8000-000000000000";
-function hasSentryInstalled(projectRoot) {
-  try {
-    createRequire9(join17(resolve12(projectRoot), "package.json")).resolve("@sentry/react-native/package.json");
-    return true;
-  } catch {
-    return false;
-  }
-}
-function deterministicDebugId(code) {
-  const hex = createHash4("sha256").update(code).digest("hex");
-  const versionHex = `4${hex.slice(13, 16)}`;
-  const variantNibble = (Number.parseInt(hex.slice(16, 17), 16) & 3 | 8).toString(16);
-  const variantHex = `${variantNibble}${hex.slice(17, 20)}`;
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${versionHex}-${variantHex}-${hex.slice(20, 32)}`;
-}
-function attachDebugIdToMapJson(mapJson, debugId) {
-  return `${mapJson.slice(0, mapJson.lastIndexOf("}"))},"debugId":${JSON.stringify(debugId)}}`;
-}
-function compileToHermesBytecode(params) {
-  const hermesc = findHermesc(params.projectRoot);
-  const args = [
-    "-emit-binary",
-    ...params.optimize ? ["-O"] : ["-Og"],
-    "-output-source-map",
-    "-out",
-    params.hbcPath,
-    params.jsPath
-  ];
-  const t0 = performance.now();
-  const res = spawnSync(hermesc, args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
-  const hermescMs = performance.now() - t0;
-  if (res.status !== 0) {
-    throw new Error(`hermesc failed (exit ${res.status}):
-${res.stderr || res.stdout}`);
-  }
-  const emittedMapPath = `${params.hbcPath}.map`;
-  if (existsSync11(emittedMapPath)) {
-    if (params.jsMapJson) {
-      const hbcMap = JSON.parse(readFileSync10(emittedMapPath, "utf8"));
-      const jsMap = JSON.parse(params.jsMapJson);
-      const composed = remapping([hbcMap, jsMap], () => null);
-      writeFileSync4(
-        params.hbcMapPath,
-        params.debugId ? JSON.stringify({ ...composed, debugId: params.debugId }) : JSON.stringify(composed)
-      );
-    } else {
-      const raw = readFileSync10(emittedMapPath, "utf8");
-      const out = params.debugId ? attachDebugIdToMapJson(raw, params.debugId) : raw;
-      if (emittedMapPath !== params.hbcMapPath || params.debugId) {
-        writeFileSync4(params.hbcMapPath, out);
-      }
-    }
-  }
-  return { hermescMs, hbcBytes: statSync5(params.hbcPath).size };
-}
-async function loadRolldown(projectRoot) {
-  const tryLoadFrom = async (anchor) => {
-    try {
-      const req = createRequire9(anchor);
-      const entry = req.resolve("rolldown");
-      const mod = await import(pathToFileURL3(entry).href);
-      return mod.rolldown;
-    } catch {
-      return void 0;
-    }
-  };
-  const projectPkg = join17(projectRoot, "package.json");
-  const fromProject = await tryLoadFrom(projectPkg);
-  if (fromProject) return fromProject;
-  try {
-    const vitePkg = createRequire9(projectPkg).resolve("vite/package.json");
-    const fromVite = await tryLoadFrom(vitePkg);
-    if (fromVite) return fromVite;
-  } catch {
-  }
-  try {
-    const selfVitePkg = createRequire9(import.meta.url).resolve("vite/package.json");
-    const fromSelfVite = await tryLoadFrom(selfVitePkg);
-    if (fromSelfVite) return fromSelfVite;
-  } catch {
-  }
-  const fromSelf = await tryLoadFrom(import.meta.url);
-  if (fromSelf) return fromSelf;
-  throw new Error("vite-native: could not resolve `rolldown` (expected via Vite 8)");
-}
-function minifyBundle(code, map, projectRoot) {
-  const oxc = loadOxc(projectRoot);
-  if (!oxc) throw new Error("vite-native: could not load Rolldown's minifier");
-  const result = oxc.minifySync("index.js", code, {
-    compress: { target: "es2022" },
-    mangle: true,
-    sourcemap: true,
-    inputMap: map
-  });
-  if (result.errors.length > 0) throw new Error(`vite-native: minifying failed: ${result.errors[0].message}`);
-  return { code: result.code, map: result.map };
-}
-var listsSideEffects = /* @__PURE__ */ new Map();
-function runsLikeMetro(id) {
-  const root = /^.*[\\/]node_modules[\\/](?:@[^\\/]+[\\/])?[^\\/]+/.exec(id)?.[0];
-  if (!root) return void 0;
-  let listed = listsSideEffects.get(root);
-  if (listed === void 0) {
-    try {
-      const pkg = JSON.parse(readFileSync10(join17(root, "package.json"), "utf8"));
-      listed = Array.isArray(pkg.sideEffects);
-    } catch {
-      listed = false;
-    }
-    listsSideEffects.set(root, listed);
-  }
-  return listed || void 0;
-}
-async function buildNativeBundle(input) {
-  const tStart = performance.now();
-  setDefaultNodeEnv(Boolean(input.dev));
-  const rootDir = resolve12(input.root ?? process.cwd());
-  const userConfig = await readUserConfig(input.loadViteConfig, rootDir, input.dev ? "serve" : "build");
-  const options = resolveNativeOptions(mergeUserViteConfig({ ...input, root: rootDir }, userConfig));
-  const outDir = resolve12(input.outDir ?? join17(options.root, ".vite-native/dist", options.platform));
-  mkdirSync4(outDir, { recursive: true });
-  const useBytecode = input.bytecode ?? !options.dev;
-  const defaultBundleName = options.platform === "ios" ? "main.jsbundle" : useBytecode ? "index.hbc" : "index.android.bundle";
-  const bundlePath = resolve12(input.bundleOutput ?? join17(outDir, defaultBundleName));
-  const sourcemapPath = resolve12(input.sourcemapOutput ?? `${bundlePath}.map`);
-  const assetsDir = resolve12(input.assetsDest ?? join17(outDir, "assets"));
-  mkdirSync4(dirname13(bundlePath), { recursive: true });
-  mkdirSync4(dirname13(sourcemapPath), { recursive: true });
-  const mergedAlias = { ...userConfig.alias, ...input.alias ?? {} };
-  const { plugins: transformPlugins, stats: transformStats } = createNativeTransformPlugins(options);
-  const viteConfig = input.viteConfig ?? (userConfig.plugins?.length ? await resolveUserPlugins(rootDir, userConfig.plugins, options.dev) : void 0);
-  const userPlugins = viteConfig ? await createUserBuildPlugins(viteConfig, options.platform) : { pre: [], normal: [] };
-  const resolvesImports = (plugin) => Boolean(plugin.resolveId);
-  const { plugin: resolvePlugin, context: resolveCtx } = createNativeResolvePlugin(options, mergedAlias, {
-    before: [...input.plugins ?? [], ...userPlugins.pre].some(resolvesImports),
-    after: userPlugins.normal.some(resolvesImports)
-  });
-  const define = buildNativeDefines(options, userConfig.define);
-  const minify = input.minify ?? !options.dev;
-  const tBundle0 = performance.now();
-  const rolldown = await loadRolldown(options.root);
-  const syntaxOf = /* @__PURE__ */ new Map();
-  const bundle = await rolldown({
-    input: VIRTUAL_ENTRY,
-    cwd: options.root,
-    platform: "neutral",
-    treeshake: options.adapter.trustsSideEffects ? true : { moduleSideEffects: runsLikeMetro },
-    shimMissingExports: true,
-    checks: { bundlerTimings: false },
-    moduleTypes: { ".js": "jsx" },
-    transform: {
-      target: "es2022",
-      define,
-      // Set explicitly, so that `tsconfig.json` does not decide: Metro and `vite-native dev` do not read them from it.
-      jsx: { runtime: "automatic", development: false, importSource: "react" },
-      typescript: { onlyRemoveTypeImports: false }
-    },
-    resolve: {
-      extensions: [...platformExtensions(options)],
-      mainFields: options.resolve.mainFields,
-      aliasFields: aliasFields(options),
-      conditionNames: options.resolve.conditions,
-      alias: Object.keys(mergedAlias).length > 0 ? mergedAlias : void 0
-    },
-    plugins: [
-      ...input.plugins ?? [],
-      ...userPlugins.pre,
-      resolvePlugin,
-      ...transformPlugins,
-      ...userPlugins.normal,
-      createMixedModulesPlugin(options),
-      {
-        name: "vite-native:metro-interop",
-        async renderChunk(code, { modules: modules2 }) {
-          const idOf = /* @__PURE__ */ new Map();
-          const known = /* @__PURE__ */ new Map();
-          const read = (id) => {
-            const syntax = known.get(id) ?? readModuleSyntax(this.getModuleInfo(id)?.code ?? "", id, options);
-            known.set(id, syntax);
-            return syntax;
-          };
-          const listNames = async (id, seen) => {
-            if (seen.has(id)) return [];
-            seen.add(id);
-            const { names, stars } = read(id).exports;
-            const found = [...names];
-            for (const star of stars) {
-              const target = await this.resolve(star, id);
-              if (target) found.push(...await listNames(target.id, seen));
-            }
-            return found;
-          };
-          for (const id of Object.keys(modules2)) {
-            const marker = id.startsWith("\0") ? id.replaceAll("\0", "\\0") : relative6(options.root, id).replaceAll("\\", "/");
-            idOf.set(marker, id);
-            syntaxOf.set(marker, () => read(id));
-          }
-          const patched = await applyMetroExportsToBundle(code, async (marker) => {
-            const id = idOf.get(marker);
-            return id === void 0 ? void 0 : { ...read(id).exports, names: [...new Set(await listNames(id, /* @__PURE__ */ new Set()))] };
-          });
-          return patched === code ? null : { code: patched, map: null };
-        }
-      }
-    ],
-    onwarn(warning, defaultHandler) {
-      if (warning.code === "CIRCULAR_DEPENDENCY" || warning.code === "EVAL" || warning.code === "THIS_IS_UNDEFINED" || warning.code === "MODULE_LEVEL_DIRECTIVE" || warning.code === "CONFIGURATION_FIELD_CONFLICT")
-        return;
-      if (warning.code === "SHIMMED_EXPORT" && warning.message?.includes("node_modules/")) return;
-      defaultHandler(warning);
-    }
-  });
-  const nodeEnv = options.dev ? "development" : "production";
-  const debugIdSetting = input.debugId ?? "auto";
-  const wantDebugId = typeof debugIdSetting === "string" && debugIdSetting !== "auto" ? true : debugIdSetting === true || debugIdSetting === "auto" && !options.dev && hasSentryInstalled(options.root);
-  const bannerParts = [
-    `var __BUNDLE_START_TIME__ = globalThis.nativePerformanceNow ? globalThis.nativePerformanceNow() : Date.now();`,
-    `var __DEV__ = ${options.dev ? "true" : "false"};`,
-    `var global = globalThis;`,
-    `var process = globalThis.process || (globalThis.process = {});`,
-    `process.env = process.env || {};`,
-    `process.env.NODE_ENV = process.env.NODE_ENV || "${nodeEnv}";`,
-    `if (!globalThis.__ExpoImportMetaRegistry) globalThis.__ExpoImportMetaRegistry = { url: "" };`
-  ];
-  if (wantDebugId) {
-    bannerParts.push(
-      `var _sentryDebugIds,_sentryDebugIdIdentifier;void 0===_sentryDebugIds&&(_sentryDebugIds={});try{var _vnStack=(new Error).stack;_vnStack&&(_sentryDebugIds[_vnStack]="${DEBUG_ID_PLACEHOLDER}",_sentryDebugIdIdentifier="sentry-dbid-${DEBUG_ID_PLACEHOLDER}")}catch(_e){}`
-    );
-  }
-  const banner = bannerParts.join(" ");
-  const intro = `var module = { exports: {} }, exports = module.exports; var require = typeof globalThis.require === "function" ? globalThis.require : function(id) { throw new Error("Cannot find module '" + id + "'"); };`;
-  const { output } = await bundle.generate({
-    format: "iife",
-    codeSplitting: false,
-    sourcemap: true,
-    minify: false,
-    banner,
-    intro
-  });
-  const chunk = output.find((item) => item.type === "chunk");
-  if (!chunk) {
-    throw new Error("vite-native: Rolldown produced no output chunk");
-  }
-  const mapFile = output.find((item) => item.type === "asset" && item.fileName === chunk.sourcemapFileName);
-  if (mapFile?.type !== "asset") throw new Error("vite-native: Rolldown produced no source map");
-  const map = JSON.parse(String(mapFile.source));
-  const separated = separateStrictModules(
-    chunk.code.replace(/\n\/\/# sourceMappingURL=.*\s*$/, "\n"),
-    map.mappings,
-    syntaxOf,
-    options.babelPreset === "expo"
-  );
-  map.mappings = separated.mappings;
-  const bundled = minify ? minifyBundle(separated.code, map, options.root) : { code: separated.code, map };
-  await bundle.close();
-  saveAnalysisCache(options);
-  const bundleMs = performance.now() - tBundle0;
-  let debugId;
-  let finalJsCode = bundled.code;
-  if (wantDebugId) {
-    debugId = typeof debugIdSetting === "string" && debugIdSetting !== "auto" ? debugIdSetting : deterministicDebugId(bundled.code);
-    finalJsCode = `${bundled.code.replaceAll(DEBUG_ID_PLACEHOLDER, debugId)}
-//# debugId=${debugId}
-`;
-  }
-  const jsBytes = Buffer.byteLength(finalJsCode, "utf8");
-  const rawJsMapJson = JSON.stringify(bundled.map);
-  const jsMapJson = debugId ? attachDebugIdToMapJson(rawJsMapJson, debugId) : rawJsMapJson;
-  const modules = Object.entries(chunk.modules ?? {}).map(([id, mod]) => ({
-    id: id.startsWith("\0") ? id : relative6(options.root, id),
-    renderedLength: mod.renderedLength
-  })).sort((a, b) => b.renderedLength - a.renderedLength);
-  let hermescMs = 0;
-  let hbcBytes = jsBytes;
-  if (useBytecode) {
-    const jsPath = `${bundlePath}.js`;
-    writeFileSync4(jsPath, finalJsCode, "utf8");
-    const compiled = compileToHermesBytecode({
-      projectRoot: options.root,
-      jsPath,
-      jsMapJson,
-      hbcPath: bundlePath,
-      hbcMapPath: sourcemapPath,
-      optimize: !options.dev,
-      debugId
-    });
-    hermescMs = compiled.hermescMs;
-    hbcBytes = compiled.hbcBytes;
-    if (!input.keepJs && existsSync11(jsPath)) rmSync3(jsPath, { force: true });
-  } else {
-    writeFileSync4(bundlePath, finalJsCode, "utf8");
-    if (jsMapJson) writeFileSync4(sourcemapPath, jsMapJson, "utf8");
-  }
-  const discoveredAssets = [...resolveCtx.assets.values()];
-  const writtenAssets = writeReleaseAssets(discoveredAssets, assetsDir, options.platform, {
-    assetCatalogDest: input.assetCatalogDest
-  });
-  const bundleHash = createHash4("sha256").update(readFileSync10(bundlePath)).digest("hex");
-  const manifestPath = join17(outDir, "manifest.json");
-  const manifest = {
-    bundler: "vite-native-rolldown",
-    platform: options.platform,
-    dev: options.dev,
-    bytecode: useBytecode,
-    bundle: relative6(outDir, bundlePath),
-    bundleSha256: bundleHash,
-    sourcemap: relative6(outDir, sourcemapPath),
-    jsBytes,
-    hbcBytes,
-    moduleCount: modules.length,
-    assets: discoveredAssets.map((a) => ({
-      name: a.name,
-      type: a.type,
-      httpServerLocation: a.httpServerLocation,
-      scales: a.scales,
-      hash: a.hash,
-      width: a.width,
-      height: a.height
-    }))
-  };
-  writeFileSync4(manifestPath, `${JSON.stringify(manifest, null, 2)}
-`);
-  let reportPath;
-  if (input.report) {
-    reportPath = join17(outDir, "report.json");
-    writeFileSync4(
-      reportPath,
-      `${JSON.stringify(
-        {
-          platform: options.platform,
-          jsBytes,
-          hbcBytes,
-          bundleMs: Math.round(bundleMs),
-          hermescMs: Math.round(hermescMs),
-          moduleCount: modules.length,
-          assetCount: writtenAssets.length,
-          transformStats,
-          topModules: modules.slice(0, 50)
-        },
-        null,
-        2
-      )}
-`
-    );
-  }
-  return {
-    platform: options.platform,
-    bundlePath,
-    sourcemapPath,
-    assetsDir,
-    manifestPath,
-    reportPath,
-    ...debugId ? { debugId } : {},
-    jsBytes,
-    hbcBytes,
-    moduleCount: modules.length,
-    assetCount: writtenAssets.length,
-    bundleMs,
-    hermescMs,
-    totalMs: performance.now() - tStart,
-    transformStats,
-    discoveredAssets,
-    modules
-  };
-}
-
 export {
   discoverAsset,
   filterPlatformAssetScales,
   createAndroidKeepXml,
+  writeReleaseAssets,
   createExpoUpdatesEmbeddedManifest,
+  platformExtensions,
   hashContent,
   DevModuleDiskCache,
+  loadOxc,
   parseAstSync,
   walkAst,
   readStringLiteral,
-  platformExtensions,
+  saveAnalysisCache,
   readModuleSyntax,
   METRO_EXPORTS_RUNTIME,
   applyMetroExports,
+  applyMetroExportsToBundle,
+  createMixedModulesPlugin,
   toTransformResult,
   resolveAppEntry,
   resolveMainModuleName,
@@ -5133,21 +4389,22 @@ export {
   isUserNativePlugin,
   expectsJavaScript,
   toJavaScript,
+  resolveUserPlugins,
+  createUserBuildPlugins,
   withViteSafeErrorCapture,
   loadVite,
   mergeUserViteConfig,
   buildNativeDefines,
-  isWebOnlyNativeAlias,
+  readAlias,
+  readDefine,
   readUserConfig,
   readReactNativeVersion,
   resolveNativeOptions,
+  aliasFields,
   VIRTUAL_ENTRY,
   VIRTUAL_EMPTY,
   VIRTUAL_ASSET_PREFIX,
   stripScriptQuery,
   createNativeResolvePlugin,
-  createNativeTransformPlugins,
-  findHermesc,
-  compileToHermesBytecode,
-  buildNativeBundle
+  createNativeTransformPlugins
 };

@@ -47,10 +47,7 @@ export type AttachedNativeProtocol = {
     handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer): boolean;
     close(): void;
 };
-/**
- * Attaches the React Native + Expo HTTP & WebSocket dev protocol to a `ViteDevServer` (reusable in both
- * standalone `:8081` mode and dual-port / shared-port `viteNative()` Vite plugin mode).
- */
+/** Answers what React Native and Expo ask of a dev server, for `vite-native dev` as well as for the Vite plugin. */
 export declare function attachNativeDevProtocol(viteServer: ViteDevServer, setup: PlatformBundleSetup, options: {
     root: string;
     port: number;
@@ -62,8 +59,4 @@ export declare function attachNativeDevProtocol(viteServer: ViteDevServer, setup
 }): AttachedNativeProtocol;
 /** A wildcard listener can start next to one bound to a loopback address, and each then gets part of the requests. */
 export declare function assertPortFree(port: number): Promise<void>;
-/**
- * Starts a standalone Vite 8 dev server speaking React Native & Expo's `:8081` HTTP + WebSocket protocol
- * for both `android` and `ios` concurrently.
- */
 export declare function startNativeDevServer(input?: NativeDevServerOptions): Promise<NativeDevServerHandle>;

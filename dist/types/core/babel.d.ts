@@ -28,7 +28,4 @@ export declare function readDiskCache(dir: string, key: string, reset: boolean):
 export declare function writeDiskCache(dir: string, key: string, entry: CachedTransform): void;
 export declare function composeMaps(maps: readonly (SourceMapInput | null | undefined)[]): SourceMapInput | null;
 export declare function createBabelPluginResolver(projectRoot: string): (name: string) => string | undefined;
-type BabelTransformSyncFn = (code: string, opts?: BabelTransformOptions) => BabelFileResult | null;
-export declare function loadBabelTransformSync(projectRoot: string): BabelTransformSyncFn;
 export declare function runBabelTransform(projectRoot: string, code: string, opts: BabelTransformOptions): BabelFileResult | null;
-export {};

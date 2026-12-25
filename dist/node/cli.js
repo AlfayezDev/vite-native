@@ -3,21 +3,28 @@ import {
   PACKAGE_NAME,
   applyGradleViteBundler,
   applyXcodeViteEnv,
+  readBoolFlag,
+  readFlag,
   runExportCli
-} from "./chunks/chunk-7TN6C6D6.js";
+} from "./chunks/chunk-4JAQ5Q7E.js";
 import {
-  hasInstalledPackage,
-  runDoctor,
   startNativeDevServer
-} from "./chunks/chunk-7M6XJEM4.js";
+} from "./chunks/chunk-WJ3LPNZF.js";
 import {
   buildNativeBundle,
+  findHermesc
+} from "./chunks/chunk-G4SLGEVW.js";
+import {
+  readReactNativeVersion,
+  resolveAppEntry,
   validatePort
-} from "./chunks/chunk-DDKDSJTF.js";
+} from "./chunks/chunk-4M3FS5S4.js";
 import {
   assertNativePlatform
 } from "./chunks/chunk-E73TPFPB.js";
-import "./chunks/chunk-MOHXA56A.js";
+import {
+  hasInstalledPackage
+} from "./chunks/chunk-PVV2QCUA.js";
 
 // src/cli/index.ts
 import { spawn } from "node:child_process";
@@ -25,68 +32,43 @@ import { networkInterfaces } from "node:os";
 
 // src/cli/bundle.ts
 import { resolve } from "node:path";
-function readFlagValue(args2, name) {
-  for (let i = 0; i < args2.length; i++) {
-    const arg = args2[i];
-    if (arg === void 0) continue;
-    if (arg === name) return args2[i + 1];
-    if (arg.startsWith(`${name}=`)) return arg.slice(name.length + 1);
-  }
-  return void 0;
-}
-function readBoolFlag(args2, name, defaultValue) {
-  for (let i = 0; i < args2.length; i++) {
-    const arg = args2[i];
-    if (arg === void 0) continue;
-    if (arg === name) {
-      const next = args2[i + 1];
-      if (next === "true") return true;
-      if (next === "false") return false;
-      return true;
-    }
-    if (arg === `${name}=true`) return true;
-    if (arg === `${name}=false`) return false;
-    if (arg === `--no-${name.replace(/^--/, "")}`) return false;
-  }
-  return defaultValue;
-}
 async function runBundleCli(root2, args2) {
   if (args2.includes("--help") || args2.includes("-h")) {
     console.log(`Usage: vite-native bundle [options]
 
-  Drop-in React Native / Expo bundle command powered by Vite 8 / Rolldown + hermesc.
+  Takes the flags of React Native's own bundle command, so Gradle and Xcode can run it.
 
-  --platform <android|ios>     Target platform (default: android)
-  --dev <true|false>           Development mode (default: false)
-  --entry-file <path>          Entry file (auto-detected when omitted or .virtual-metro-entry)
-  --bundle-output <path>       Output path for JS or .hbc bundle
-  --sourcemap-output <path>    Output path for source map
-  --assets-dest <dir>          Output directory for Android drawables or iOS assets
-  --asset-catalog-dest <dir>   Accepted for Xcode react-native-xcode.sh compatibility
-  --minify <true|false>        Minify JS output (default: !dev)
-  --bytecode                   Compile directly to Hermes .hbc bytecode with hermesc
-  --keep-js                    Keep intermediate .js beside .hbc when --bytecode is used
+  --platform <android|ios>     Default: android
+  --dev <true|false>           Default: false
+  --entry-file <path>          Default: main in package.json, or index
+  --bundle-output <path>       Where to write the bundle
+  --sourcemap-output <path>    Where to write the source map
+  --assets-dest <dir>          Where to write images and fonts
+  --asset-catalog-dest <dir>   Where to write images for an iOS asset catalog
+  --minify <true|false>        Default: true, or false with --dev
+  --bytecode                   Compile to Hermes bytecode. Default when --bundle-output ends with .hbc
+  --keep-js                    Keep the JavaScript next to the bytecode
   --max-workers <number>       Most threads that may run Babel at once (default: up to 4)
-  --reset-cache                Ignore persistent disk transform caches
-  --report                     Emit report.json with module sizes and timings`);
+  --reset-cache                Ignore what earlier builds cached
+  --report                     Write report.json with the size of each module`);
     return 0;
   }
-  const platform = assertNativePlatform(readFlagValue(args2, "--platform") ?? "android", "vite-native bundle");
+  const platform = assertNativePlatform(readFlag(args2, "--platform") ?? "android", "vite-native bundle");
   const dev = readBoolFlag(args2, "--dev", false);
   const minify = readBoolFlag(args2, "--minify", !dev);
-  const bundleOutput = readFlagValue(args2, "--bundle-output");
+  const bundleOutput = readFlag(args2, "--bundle-output");
   const bytecode = readBoolFlag(args2, "--bytecode", bundleOutput?.endsWith(".hbc") ?? false);
-  const sourcemapOutput = readFlagValue(args2, "--sourcemap-output");
-  const assetsDest = readFlagValue(args2, "--assets-dest");
-  const assetCatalogDest = readFlagValue(args2, "--asset-catalog-dest");
+  const sourcemapOutput = readFlag(args2, "--sourcemap-output");
+  const assetsDest = readFlag(args2, "--assets-dest");
+  const assetCatalogDest = readFlag(args2, "--asset-catalog-dest");
   const resetCache = args2.includes("--reset-cache");
   const report = args2.includes("--report");
   const keepJs = args2.includes("--keep-js");
-  const maxWorkers = readFlagValue(args2, "--max-workers");
+  const maxWorkers = readFlag(args2, "--max-workers");
   if (maxWorkers !== void 0 && !/^[1-9]\d*$/.test(maxWorkers)) {
     throw new Error(`vite-native bundle: --max-workers must be a positive whole number, got ${maxWorkers}`);
   }
-  const rawEntry = readFlagValue(args2, "--entry-file");
+  const rawEntry = readFlag(args2, "--entry-file");
   const entryFile = !rawEntry || rawEntry.includes(".virtual-metro-entry") ? void 0 : rawEntry;
   const result = await buildNativeBundle({
     root: resolve(root2),
@@ -111,69 +93,156 @@ async function runBundleCli(root2, args2) {
   return 0;
 }
 
-// src/cli/init.ts
-import { existsSync, readFileSync, writeFileSync } from "node:fs";
+// src/cli/doctor.ts
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { join, resolve as resolve2 } from "node:path";
-function runInit(projectRoot, args2 = []) {
+function runDoctor(projectRoot) {
   const absRoot = resolve2(projectRoot);
-  const actions = [];
-  const appJsonPath = join(absRoot, "app.json");
-  if (existsSync(appJsonPath)) {
+  const req = createRequire(join(absRoot, "package.json"));
+  let failures = 0;
+  const check = (label, fn) => {
     try {
-      const json = JSON.parse(readFileSync(appJsonPath, "utf8"));
-      if (json.expo) {
-        const plugins = Array.isArray(json.expo.plugins) ? json.expo.plugins : [];
-        const hasPlugin = plugins.some((p) => p === PACKAGE_NAME || Array.isArray(p) && p[0] === PACKAGE_NAME);
-        if (!hasPlugin) {
-          json.expo.plugins = [...plugins, PACKAGE_NAME];
-          writeFileSync(appJsonPath, `${JSON.stringify(json, null, 2)}
+      console.log(`  [ok]   ${label}: ${fn()}`);
+    } catch (error) {
+      failures++;
+      console.log(`  [fail] ${label}: ${error.message}`);
+    }
+  };
+  const warn = (label, msg) => console.log(`  [warn] ${label}: ${msg}`);
+  console.log(`vite-native doctor (${absRoot})
 `);
-          actions.push(`Added "${PACKAGE_NAME}" to app.json expo.plugins`);
-        }
-      }
-    } catch {
+  check("vite", () => {
+    const pkg = req("vite/package.json");
+    const major = Number(pkg.version.split(".")[0]);
+    if (major < 8) throw new Error(`found Vite ${pkg.version}, Vite 8+ is required`);
+    return `v${pkg.version}`;
+  });
+  check("react-native", () => {
+    const version = readReactNativeVersion(absRoot);
+    if (!version) throw new Error("not installed");
+    return `v${version}`;
+  });
+  check("hermesc", () => findHermesc(absRoot));
+  check("entry (android)", () => {
+    const e = resolveAppEntry(absRoot, "android");
+    return e.kind === "expo-app-entry" ? `expo/AppEntry -> ${e.appComponentPath}` : e.path;
+  });
+  if (hasInstalledPackage(absRoot, "expo")) {
+    console.log("  [ok]   expo: installed");
+  } else {
+    console.log("  [info] expo: not installed");
+  }
+  if (!hasInstalledPackage(absRoot, "@babel/core")) {
+    warn("@babel/core", "not installed. React Native's own files need it, because they have Flow types");
+  }
+  if (!hasInstalledPackage(absRoot, "react-refresh")) {
+    warn("react-refresh", "not installed. Fast Refresh needs it. Expo brings it along");
+  }
+  for (const name of ["metro.config.js", "metro.config.cjs", "metro.config.ts"]) {
+    const metroPath = join(absRoot, name);
+    if (!existsSync(metroPath)) continue;
+    const text = readFileSync(metroPath, "utf8");
+    if (text.includes("react-native-svg-transformer")) {
+      warn(
+        name,
+        "uses `react-native-svg-transformer`. Add an SVG plugin such as `vite-plugin-svgr` to `vite.config.ts` instead"
+      );
+    }
+    if (text.includes("withNativeWind")) {
+      warn(name, "uses `withNativeWind`. NativeWind needs Metro, so it is not supported yet");
+    }
+    if (text.includes("assetExts")) {
+      warn(name, "sets `resolver.assetExts`. Set `viteNative({ assetExtensions: [...] })` instead");
+    }
+    if (/unstable_conditionNames|resolverMainFields/.test(text)) {
+      warn(
+        name,
+        "chooses which files of packages are used. Set the same in `viteNative({ resolve: { conditions, mainFields } })`"
+      );
     }
   }
   const gradlePath = join(absRoot, "android", "app", "build.gradle");
   if (existsSync(gradlePath)) {
-    const before = readFileSync(gradlePath, "utf8");
-    const after = applyGradleViteBundler(before, true);
-    if (after !== before) {
-      writeFileSync(gradlePath, after);
-      actions.push("Patched android/app/build.gradle react { cliFile, bundleCommand }");
-    }
+    const text = readFileSync(gradlePath, "utf8");
+    if (text.includes("vite-native")) console.log("  [ok]   android/app/build.gradle: uses vite-native");
+    else
+      warn(
+        "android/app/build.gradle",
+        "still uses Metro. Run `vite-native init`, or `npx expo prebuild` with the Expo plugin"
+      );
   }
-  const iosDir = join(absRoot, "ios");
-  if (existsSync(iosDir)) {
-    const envPath = join(iosDir, ".xcode.env.local");
-    const before = existsSync(envPath) ? readFileSync(envPath, "utf8") : "";
-    const after = applyXcodeViteEnv(before, true);
-    if (after !== before) {
-      writeFileSync(envPath, after);
-      actions.push("Updated ios/.xcode.env.local (CLI_PATH, BUNDLE_COMMAND)");
-    }
+  const xcodeEnvPath = join(absRoot, "ios", ".xcode.env.local");
+  if (existsSync(join(absRoot, "ios"))) {
+    const text = existsSync(xcodeEnvPath) ? readFileSync(xcodeEnvPath, "utf8") : "";
+    if (text.includes("vite-native")) console.log("  [ok]   ios/.xcode.env.local: uses vite-native");
+    else
+      warn(
+        "ios/.xcode.env.local",
+        "still uses Metro. Run `vite-native init`, or `npx expo prebuild` with the Expo plugin"
+      );
   }
-  const hasViteConfig = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"].some(
-    (f) => existsSync(join(absRoot, f))
-  );
-  if (!hasViteConfig && args2.includes("--vite-config")) {
-    writeFileSync(
-      join(absRoot, "vite.config.ts"),
-      `import { defineConfig } from "vite";
+  return failures > 0 ? 1 : 0;
+}
+
+// src/cli/init.ts
+import { existsSync as existsSync2, readFileSync as readFileSync2, writeFileSync } from "node:fs";
+import { join as join2, resolve as resolve3 } from "node:path";
+var VITE_CONFIGS = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"];
+var APP_CONFIGS = ["app.config.ts", "app.config.js", "app.config.mjs", "app.config.cjs"];
+var NEW_VITE_CONFIG = `import { defineConfig } from "vite";
 import { viteNative } from "${PACKAGE_NAME}/vite";
 
 export default defineConfig({
   plugins: [viteNative()],
 });
-`
+`;
+function runInit(projectRoot, args2 = []) {
+  const root2 = resolve3(projectRoot);
+  const actions = [];
+  const patch = (file, action, edit) => {
+    const path = join2(root2, file);
+    const before = existsSync2(path) ? readFileSync2(path, "utf8") : "";
+    const after = edit(before);
+    if (after === before) return;
+    writeFileSync(path, after);
+    actions.push(action);
+  };
+  const appConfig = APP_CONFIGS.find((file) => existsSync2(join2(root2, file)));
+  if (appConfig) {
+    const configs = [appConfig, "app.json"].filter((file) => existsSync2(join2(root2, file)));
+    if (!configs.some((file) => readFileSync2(join2(root2, file), "utf8").includes(PACKAGE_NAME))) {
+      console.log(`  ! Add "${PACKAGE_NAME}" to \`plugins\` in ${appConfig} yourself`);
+    }
+  } else if (existsSync2(join2(root2, "app.json"))) {
+    patch("app.json", `Added "${PACKAGE_NAME}" to the plugins in app.json`, (text) => {
+      const json = JSON.parse(text);
+      const plugins = json.expo?.plugins ?? [];
+      if (!json.expo || plugins.some((plugin) => [plugin].flat()[0] === PACKAGE_NAME)) return text;
+      json.expo.plugins = [...plugins, PACKAGE_NAME];
+      return `${JSON.stringify(json, null, 2)}
+`;
+    });
+  }
+  if (existsSync2(join2(root2, "android/app/build.gradle"))) {
+    patch(
+      "android/app/build.gradle",
+      "Set cliFile and bundleCommand in android/app/build.gradle",
+      (text) => applyGradleViteBundler(text, true)
     );
-    actions.push("Created vite.config.ts");
   }
-  if (actions.length === 0) {
-    console.log("vite-native init: project is already configured (nothing changed).");
-  } else {
-    for (const line of actions) console.log(`  + ${line}`);
+  if (existsSync2(join2(root2, "ios"))) {
+    patch(
+      "ios/.xcode.env.local",
+      "Set CLI_PATH and BUNDLE_COMMAND in ios/.xcode.env.local",
+      (text) => applyXcodeViteEnv(text, true)
+    );
   }
+  if (args2.includes("--vite-config") && !VITE_CONFIGS.some((file) => existsSync2(join2(root2, file)))) {
+    patch("vite.config.ts", "Created vite.config.ts", () => NEW_VITE_CONFIG);
+  }
+  for (const action of actions) console.log(`  + ${action}`);
+  if (actions.length === 0) console.log("vite-native init: nothing to change");
   return 0;
 }
 
@@ -199,12 +268,6 @@ async function exitAfterFlush(status) {
   }
   process.exit(status);
 }
-function flagValue(rawArgs, name) {
-  const idx = rawArgs.indexOf(name);
-  if (idx >= 0) return rawArgs[idx + 1];
-  const eq = rawArgs.find((a) => a.startsWith(`${name}=`));
-  return eq ? eq.slice(name.length + 1) : void 0;
-}
 function detectLanIp() {
   const nets = networkInterfaces();
   for (const list of Object.values(nets)) {
@@ -216,13 +279,13 @@ function detectLanIp() {
 }
 var isLocalHost = (host) => host === "localhost" || host === "127.0.0.1" || host === "::1";
 async function startServer(rawArgs) {
-  const rawPort = flagValue(rawArgs, "--port") ?? flagValue(rawArgs, "-p");
+  const rawPort = readFlag(rawArgs, "--port") ?? readFlag(rawArgs, "-p");
   try {
     return await startNativeDevServer({
       root,
       port: rawPort ? validatePort(Number(rawPort), "--port") : 8081,
-      host: flagValue(rawArgs, "--host") ?? true,
-      entryFile: flagValue(rawArgs, "--entry-file"),
+      host: readFlag(rawArgs, "--host") ?? true,
+      entryFile: readFlag(rawArgs, "--entry-file"),
       resetCache: rawArgs.includes("--reset-cache")
     });
   } catch (error) {
@@ -236,7 +299,7 @@ function runNativeLauncher(projectRoot, platform, extraArgs) {
   const cliArgs = isExpo ? ["expo", `run:${platform}`] : ["react-native", `run-${platform}`];
   cliArgs.push(...launcherArgs(extraArgs, isExpo));
   const env = { ...process.env };
-  const port = flagValue(extraArgs, "--port") ?? flagValue(extraArgs, "-p");
+  const port = readFlag(extraArgs, "--port") ?? readFlag(extraArgs, "-p");
   if (port && port !== "8081") Object.assign(env, { VITE_NATIVE_PORT: port, VITE_NATIVE_LAN_IP: detectLanIp() ?? "" });
   return spawn("npx", cliArgs, { cwd: projectRoot, stdio: "inherit", env });
 }
@@ -244,14 +307,14 @@ var wantsHelp = args.includes("--help") || args.includes("-h");
 if (["help", "--help", "-h"].includes(command) || wantsHelp && command !== "bundle" && command !== "export") {
   console.log(`Usage: vite-native <command> [options]
 
-  dev        Start the Vite 8 native dev server (:8081) for iOS, Android, Expo Dev Client & Expo Go
-  bundle     Drop-in React Native Gradle / Xcode bundle hook powered by Vite 8 / Rolldown
-  build      Build a standalone Hermes bytecode bundle (--platform android|ios [--report] [--keep-js])
-  export     Export Expo Updates / OTA-compatible bundles (metadata.json, .hbc, hashed assets)
-  android    Start Vite dev server and launch Android (expo run:android / react-native run-android)
-  ios        Start Vite dev server and launch iOS (expo run:ios / react-native run-ios)
-  init       Wire Vite native bundling into app.json, android/app/build.gradle, and ios/.xcode.env.local
-  doctor     Verify Vite 8, React Native, hermesc, entry resolution, and Metro migration hints`);
+  dev        Start the dev server on port 8081, for Android, iOS, Expo Go and development builds
+  android    Start the dev server, then build and open the Android app
+  ios        Start the dev server, then build and open the iOS app
+  bundle     Bundle the app. Gradle and Xcode run this for release builds
+  build      Bundle the app to Hermes bytecode, without Gradle or Xcode
+  export     Export an update for expo-updates
+  init       Set up app.json, build.gradle and .xcode.env.local
+  doctor     Check the versions and the setup of the app`);
   await exitAfterFlush(0);
 }
 if (command === "bundle") {
@@ -267,14 +330,14 @@ if (command === "doctor") {
   await exitAfterFlush(runDoctor(root));
 }
 if (command === "build") {
-  const platform = assertNativePlatform(flagValue(args, "--platform") ?? "android", "vite-native build");
+  const platform = assertNativePlatform(readFlag(args, "--platform") ?? "android", "vite-native build");
   const result = await buildNativeBundle({
     root,
     platform,
     dev: args.includes("--dev"),
     bytecode: !args.includes("--no-bytecode"),
-    entryFile: flagValue(args, "--entry-file"),
-    outDir: flagValue(args, "--out-dir"),
+    entryFile: readFlag(args, "--entry-file"),
+    outDir: readFlag(args, "--out-dir"),
     report: args.includes("--report"),
     keepJs: args.includes("--keep-js"),
     resetCache: args.includes("--reset-cache")
@@ -290,7 +353,7 @@ if (command === "android" || command === "ios") {
   if (startsOwnServer(args)) {
     const srv = await startServer(args);
     viteServer = srv;
-    console.log(`vite-native: Vite 8 native dev server listening on ${srv.url}`);
+    console.log(`vite-native: dev server listening on ${srv.url}`);
   }
   const child = runNativeLauncher(root, command, args);
   const stop = () => {
@@ -313,11 +376,9 @@ if (command === "android" || command === "ios") {
   });
 } else if (command === "dev" || command === "start") {
   const srv = await startServer(args);
-  const lanIp = isLocalHost(flagValue(args, "--host")) ? void 0 : detectLanIp();
+  const lanIp = isLocalHost(readFlag(args, "--host")) ? void 0 : detectLanIp();
   const isExpo = hasInstalledPackage(root, "expo");
-  console.log(`
-  vite-native (Vite 8 · Rolldown + Hermes)
-`);
+  console.log("\n  vite-native\n");
   console.log(`  Local:   http://localhost:${srv.port}`);
   if (lanIp) {
     console.log(`  Network: http://${lanIp}:${srv.port}`);
@@ -346,7 +407,7 @@ if (command === "android" || command === "ios") {
         console.log("  [vite-native] reloading connected devices...");
         srv.reloadAll();
       } else if (key === "d") {
-        console.log("  [vite-native] opening DevMenu...");
+        console.log("  [vite-native] opening the dev menu...");
         srv.openDevMenu();
       } else if (key === "c") console.clear();
     });
@@ -354,5 +415,5 @@ if (command === "android" || command === "ios") {
   await new Promise(() => {
   });
 } else {
-  throw new Error(`Unknown command: ${command}. Run \`vite-native --help\` for available commands.`);
+  throw new Error(`Unknown command: ${command}. Run \`vite-native --help\` for the list.`);
 }

@@ -14,14 +14,6 @@ export type CachedDevModuleEntry = {
     resolvedDeps?: Record<string, string>;
 };
 export declare function hashContent(content: string): string;
-export declare function computeDevCacheFingerprint(params: {
-    options: ResolvedNativeOptions;
-    define: Readonly<Record<string, string>>;
-    alias: Readonly<Record<string, string>>;
-    pluginNames: readonly string[];
-    /** Local files imported by `vite.config`, such as a plugin of the app. */
-    configFiles?: readonly string[];
-}): string;
 export declare function isDevDiskCacheEnabled(): boolean;
 export declare class DevModuleDiskCache {
     readonly enabled: boolean;
@@ -55,19 +47,17 @@ export declare class DevModuleDiskCache {
     recordDir(dir: string): void;
     invalidateDirs(): void;
     private ensureMapsLoaded;
-    /** Lazily loads source maps sidecar only when `/index.bundle.map` or `/symbolicate` needs them. */
+    /** The maps have a file of their own, which is only read for an error or a debugger. */
     getRawMap(id: string): SourceMapInput | null;
-    /** Fast stat-based lookup: zero `readFileSync` when `(mtimeMs, size)` match. */
     getByStat(id: string, mtimeMs: number, size: number): CachedDevModuleEntry | undefined;
-    /** Content-hash fallback when mtime drifted (e.g. git checkout) or a custom `load` hook ran. */
+    /** For files that `getByStat` misses although they are the same, as after a `git checkout`. */
     getByHash(id: string, hash: string, mtimeMs: number, size: number): CachedDevModuleEntry | undefined;
     set(id: string, entry: CachedDevModuleEntry, rawMap: SourceMapInput | null): void;
     delete(id: string): void;
     private serializeEntries;
     private serializeMaps;
     private pruneStaleFiles;
-    /** Non-blocking atomic persist after a bundle completes. */
     scheduleFlush(): void;
-    /** Synchronous atomic persist used on server shutdown so no cache update is lost. */
+    /** For a server that closes, which cannot wait for `scheduleFlush`. */
     flushSync(): void;
 }

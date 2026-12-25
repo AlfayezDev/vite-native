@@ -14,8 +14,8 @@ export type NativeBuildOptions = ViteNativeOptions & {
     keepJs?: boolean;
     report?: boolean;
     /**
-     * Inject TC39 / Sentry `_sentryDebugIds` + source-map `debugId` UUID into release bundles.
-     * `"auto"` (default) enables it automatically in release builds when `@sentry/react-native` is installed.
+     * Whether the bundle and its source map get a debug ID, which Sentry matches them by. `"auto"` (default) adds it to
+     * release builds of apps with `@sentry/react-native`.
      */
     debugId?: boolean | "auto" | string;
     plugins?: readonly Plugin[];
@@ -45,10 +45,7 @@ export type NativeBuildResult = {
         renderedLength: number;
     }[];
 };
-/**
- * Locates the version-matched `hermesc` binary by resolving `hermes-compiler` through `react-native` first
- * (matching `react-native-xcode.sh` so bytecode version always matches the app's Hermes VM).
- */
+/** Looks from React Native first, because bytecode only runs in the Hermes version it was compiled for. */
 export declare function findHermesc(projectRoot: string): string;
 export declare function compileToHermesBytecode(params: {
     projectRoot: string;

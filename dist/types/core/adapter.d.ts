@@ -6,53 +6,52 @@ export type NativePlatform = "ios" | "android";
 export type BabelPluginSpec = string | [string, Record<string, unknown>];
 export type WorkletsOption = boolean | "auto" | {
     enabled?: boolean | "auto";
-    /** Extra regexes matching file paths or contents that must run the worklets/reanimated Babel plugin. */
+    /** Paths or code of more files that have worklets. */
     include?: readonly RegExp[];
-    /** Run worklets plugin on every non-node_modules JS/TS file (slowest, guaranteed zero misses). */
+    /** Runs the plugin on every file outside of `node_modules`, which is slower. */
     all?: boolean;
 };
-export type BabelEscapeHatch = {
+export type BabelOptions = {
     plugins?: readonly BabelPluginSpec[];
-    /** File path or source regexes that should run `plugins`. Defaults to non-node_modules JS/TS files when `plugins` is set. */
+    /** Paths or code of the files to run `plugins` on (default: everything outside of `node_modules`). */
     include?: readonly RegExp[];
     exclude?: readonly RegExp[];
 };
 export type ViteNativeOptions = {
-    /** Project root (defaults to Vite `config.root` or `process.cwd()`). */
+    /** The folder of the app (default: Vite's `root`, or the current folder). */
     root?: string;
-    /** Target platform for single-platform builds. */
     platform: NativePlatform;
-    /** Development mode (`__DEV__ = true`) vs production release (`__DEV__ = false`). */
+    /** The value of `__DEV__` (default `false`). */
     dev?: boolean;
-    /** Explicit entry file path relative to `root` (defaults to auto-detected RN/Expo entry). */
+    /** The entry file, relative to `root` (default: the one that Expo or React Native's CLI would use). */
     entryFile?: string;
-    /** Additional file extensions treated as React Native static assets (e.g. `[".glsl"]`); `"!.svg"` removes a built-in one. */
+    /** More file extensions to treat as assets, such as `".glsl"`. `"!.svg"` removes a built-in one. */
     assetExtensions?: readonly string[];
-    /** Rewrite `import { View, ... } from "react-native"` to deep subpaths in production bundles (default `!dev`). */
+    /** Imports only what is used from `react-native`, instead of everything it exports (default `!dev`). */
     treeShakeReactNativeImports?: boolean;
     /** Most threads that may run Babel at once (default: up to 4, depending on the cores). */
     maxWorkers?: number;
-    /** React Fast Refresh in dev builds (default `true`). */
+    /** React Fast Refresh in development (default `true`). */
     fastRefresh?: boolean;
-    /** Auto-detect and selectively run `react-native-worklets/plugin` or `react-native-reanimated/plugin` (default `"auto"`). */
+    /** The Babel plugin of Worklets or Reanimated. `"auto"` (default) runs it when one of them is installed. */
     worklets?: WorkletsOption;
-    /** Enable `babel-plugin-react-compiler` (`"auto"` reads `app.config` `experiments.reactCompiler`, default `"auto"`). */
+    /** React Compiler, or its options. `"auto"` (default) follows `experiments.reactCompiler` in the app config. */
     reactCompiler?: boolean | "auto" | Record<string, unknown>;
-    /** Custom Babel plugin escape hatch for libraries that require Babel transforms. */
-    babel?: BabelEscapeHatch;
-    /** Override `expo-router` app directory relative to `root` (auto-detected from `app/` or `src/app/` or `app.config`). */
+    /** Babel plugins that a library of the app needs. */
+    babel?: BabelOptions;
+    /** The folder of the `expo-router` routes, relative to `root` (default: from the app config, `app` or `src/app`). */
     routerRoot?: string;
-    /** `expo-router` import mode: `"sync"` (default) or `"lazy"`. */
+    /** Whether `expo-router` loads all routes at once, or each when it is opened (default `"sync"`). */
     routerImportMode?: "sync" | "lazy";
-    /** How to handle `.css` imports on native when no CSS plugin handles them (default `"ignore"`). */
+    /** What to do with `.css` imports that no plugin handles (default `"ignore"`). */
     css?: "ignore" | "error";
-    /** Packages replaced with runtime-throwing stubs in native bundles. */
+    /** Packages to leave out. Using one throws an error in the app. */
     stubbedPackages?: readonly string[];
-    /** Absolute file paths replaced with runtime-throwing stubs. */
+    /** Files to leave out, by absolute path. */
     stubbedFiles?: readonly string[];
-    /** Absolute directory paths whose files are replaced with runtime-throwing stubs. */
+    /** Folders to leave out, by absolute path. */
     stubbedDirectories?: readonly string[];
-    /** Package names pinned to resolve from `root/package.json` to avoid duplicates in monorepos. */
+    /** Packages that must only exist once, so everything gets the copy of the app. React and Expo always are. */
     singletons?: readonly string[];
     /** Which file of a package is used. The defaults are those of Metro. */
     resolve?: {
@@ -72,18 +71,18 @@ export type ViteNativeOptions = {
          */
         extraNodeModules?: Readonly<Record<string, string>>;
     };
-    /** Additional public env variables exposed on `process.env` and `import.meta.env`. */
+    /** More variables for `process.env` and `import.meta.env`. */
     env?: Record<string, string>;
-    /** Persistent disk cache directory (defaults to `<root>/.vite-native/cache`). */
+    /** The folder of the caches (default `<root>/.vite-native/cache`). */
     cacheDir?: string;
-    /** Disable reading/writing persistent transform caches (`--reset-cache`). */
+    /** Ignores what earlier builds cached. */
     resetCache?: boolean;
     /**
      * Load `resolve.alias`, `define`, plugins and `viteNative(...)` options from `vite.config.*` (default `true`),
      * or the ones to use instead of loading it.
      */
     loadViteConfig?: boolean | Partial<UserViteNativeConfig>;
-    /** Framework adapter (defaults to built-in React Native + Expo adapter). */
+    /** The framework of the app (default: React, with React Native or Expo). */
     adapter?: NativeFrameworkAdapter;
 };
 /** Expo replaces `"all"`, React Native those that are not imported, where `"react-native"` makes bundles smaller. */
@@ -99,7 +98,7 @@ export type ResolvedNativeOptions = {
     fastRefresh: boolean;
     worklets: WorkletsOption;
     reactCompiler: boolean | "auto" | Record<string, unknown>;
-    babel?: BabelEscapeHatch;
+    babel?: BabelOptions;
     routerRoot?: string;
     routerImportMode: "sync" | "lazy";
     css: "ignore" | "error";
@@ -125,11 +124,10 @@ export type ResolvedNativeOptions = {
     adapter: NativeFrameworkAdapter;
 };
 export type WatchInvalidationContext = {
-    /** Currently loaded module IDs in the dev graph. */
+    /** The IDs of all modules in the app right now. */
     hasModule(id: string): boolean;
-    /** Marks a module ID (including virtual IDs) to be recompiled on this file event. */
+    /** Compiles a module again, which can be a virtual one. */
     invalidate(id: string): void;
-    /** All currently loaded module IDs. */
     moduleIds(): Iterable<string>;
 };
 export type DevMiddlewareContext = {
@@ -138,10 +136,7 @@ export type DevMiddlewareContext = {
     platforms: readonly NativePlatform[];
     entryFor(platform: NativePlatform): string;
 };
-/**
- * Extension seam allowing non-React frameworks (such as `expo-svelte`) to reuse the core
- * Vite 8 / Rolldown + Hermes bundler & dev server with custom compilation, virtual modules, and HMR.
- */
+/** Lets another framework than React use the bundler and the dev server, as `expo-svelte` does. */
 export interface NativeFrameworkAdapter {
     readonly name: string;
     /** Anything that changes how the adapter compiles a file, such as its settings, so that the dev cache is not reused. */
@@ -151,15 +146,15 @@ export interface NativeFrameworkAdapter {
      * By default they run them, like Metro.
      */
     readonly trustsSideEffects?: boolean;
-    /** Extra file extensions appended/prepended per platform tier (e.g. `.svelte`). */
+    /** The framework's own file extensions, such as `.svelte`. */
     extensions?(platform: NativePlatform): readonly string[];
-    /** Virtual entry source code loaded for `\0vite-native:entry`. */
+    /** The code that starts the app. */
     virtualEntry(options: ResolvedNativeOptions): string;
-    /** Device-side HMR client file path replacing `react-native/Libraries/Utilities/HMRClient` in dev. */
+    /** The file to use for `react-native/Libraries/Utilities/HMRClient` in development. */
     hmrClientPath?(options: ResolvedNativeOptions): string | undefined;
-    /** Whether the dev runtime prelude should enable React Fast Refresh boundary semantics. */
+    /** Without it, an edit runs modules again up to the ones that call `import.meta.hot.accept`. */
     useReactFastRefresh?(options: ResolvedNativeOptions): boolean;
-    /** Custom resolveId hook run inside the core native resolver. */
+    /** Runs before anything else resolves an import. */
     resolveId?(source: string, importer: string | undefined, options: ResolvedNativeOptions): string | null | undefined | Promise<string | null | undefined>;
     /**
      * Another file to use instead of the one an import was resolved to, such as the framework's own renderer.
@@ -168,14 +163,14 @@ export interface NativeFrameworkAdapter {
     resolveFile?(file: string, importer: string | undefined, options: ResolvedNativeOptions): string | null | undefined;
     /** The error of a package or file that `stubbedPackages`, `stubbedFiles` or `stubbedDirectories` left out. */
     stubMessage?(name: string, options: ResolvedNativeOptions): string;
-    /** Custom load hook for adapter-owned virtual module IDs. */
+    /** Loads the virtual modules that `resolveId` returned. */
     load?(id: string, options: ResolvedNativeOptions): NativeLoadResult | null | undefined | Promise<NativeLoadResult | null | undefined>;
-    /** Additional transform plugins (run between Flow/Codegen and Hermes compat). */
+    /** They get code that may still have TypeScript and JSX, but no Flow types. */
     transformPlugins?(options: ResolvedNativeOptions): Plugin[];
-    /** Extra HTTP middleware mounted on the dev server (e.g. Expo Go manifest endpoint). */
+    /** Answers requests before the dev server does. */
     configureDevMiddleware?(ctx: DevMiddlewareContext): ((req: IncomingMessage, res: ServerResponse, next: () => void) => void | Promise<void>) | undefined;
-    /** Called on file change/add/unlink so the adapter can invalidate virtual modules (e.g. `require.context`). */
+    /** For virtual modules that depend on files, such as a table of routes. */
     onFileEvent?(event: "change" | "add" | "unlink", absFilePath: string, options: ResolvedNativeOptions, ctx: WatchInvalidationContext): void;
-    /** Clears any per-build caches inside the adapter when files change. */
+    /** Called when files were added or deleted. */
     invalidateCaches?(): void;
 }

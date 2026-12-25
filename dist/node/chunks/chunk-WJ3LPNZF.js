@@ -10,7 +10,6 @@ import {
   createNativeTransformPlugins,
   discoverAsset,
   expectsJavaScript,
-  findHermesc,
   hashContent,
   isUserNativePlugin,
   isWebOnlyPlugin,
@@ -19,10 +18,8 @@ import {
   parseAstSync,
   platformExtensions,
   readModuleSyntax,
-  readReactNativeVersion,
   readStringLiteral,
   readUserConfig,
-  resolveAppEntry,
   resolveMainModuleName,
   resolveNativeOptions,
   stripScriptQuery,
@@ -30,129 +27,31 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-DDKDSJTF.js";
+} from "./chunk-4M3FS5S4.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
   parseSymbolicateRequest
 } from "./chunk-E73TPFPB.js";
+import {
+  composeMaps,
+  hasInstalledPackage,
+  requiresAlong,
+  resolveFromAny,
+  resolveFromApp
+} from "./chunk-PVV2QCUA.js";
 
 // src/core/dev-server.ts
 import { spawn } from "node:child_process";
-import { existsSync as existsSync3, readFileSync as readFileSync4, statSync as statSync2 } from "node:fs";
-import { createRequire as createRequire2 } from "node:module";
-import { connect } from "node:net";
-import { extname as extname2, join as join2, relative as relative2, resolve as resolve3 } from "node:path";
-
-// src/cli/doctor.ts
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync as existsSync2, readFileSync as readFileSync3, statSync as statSync2 } from "node:fs";
 import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
-function hasInstalledPackage(projectRoot, pkgName) {
-  try {
-    createRequire(join(resolve(projectRoot), "package.json")).resolve(`${pkgName}/package.json`);
-    return true;
-  } catch {
-    return false;
-  }
-}
-function runDoctor(projectRoot) {
-  const absRoot = resolve(projectRoot);
-  const req = createRequire(join(absRoot, "package.json"));
-  let failures = 0;
-  const check = (label, fn) => {
-    try {
-      console.log(`  [ok]   ${label}: ${fn()}`);
-    } catch (error) {
-      failures++;
-      console.log(`  [fail] ${label}: ${error.message}`);
-    }
-  };
-  const warn = (label, msg) => console.log(`  [warn] ${label}: ${msg}`);
-  console.log(`vite-native doctor (${absRoot})
-`);
-  check("vite", () => {
-    const pkg = req("vite/package.json");
-    const major = Number(pkg.version.split(".")[0]);
-    if (major < 8) throw new Error(`found Vite ${pkg.version}, Vite 8+ is required`);
-    return `v${pkg.version}`;
-  });
-  check("react-native", () => {
-    const version = readReactNativeVersion(absRoot);
-    if (!version) throw new Error("not installed");
-    return `v${version}`;
-  });
-  check("hermesc", () => findHermesc(absRoot));
-  check("entry (android)", () => {
-    const e = resolveAppEntry(absRoot, "android");
-    return e.kind === "expo-app-entry" ? `expo/AppEntry -> ${e.appComponentPath}` : e.path;
-  });
-  if (hasInstalledPackage(absRoot, "expo")) {
-    console.log("  [ok]   expo: installed");
-  } else {
-    console.log("  [info] expo: not installed (bare React Native mode)");
-  }
-  if (!hasInstalledPackage(absRoot, "@babel/core")) {
-    warn(
-      "@babel/core",
-      "not installed — Flow stripping, RN codegen, Worklets, and Hermes loop transforms require `@babel/core`"
-    );
-  }
-  if (!hasInstalledPackage(absRoot, "react-refresh")) {
-    warn("react-refresh", "not installed — React Fast Refresh requires `react-refresh` (bundled with Expo)");
-  }
-  for (const name of ["metro.config.js", "metro.config.cjs", "metro.config.ts"]) {
-    const metroPath = join(absRoot, name);
-    if (!existsSync(metroPath)) continue;
-    const text = readFileSync(metroPath, "utf8");
-    if (text.includes("react-native-svg-transformer")) {
-      warn(
-        name,
-        "uses `react-native-svg-transformer` -> add an SVG Vite plugin (e.g. `vite-plugin-svgr`) in `vite.config.ts`"
-      );
-    }
-    if (text.includes("withNativeWind")) {
-      warn(name, "uses `withNativeWind` -> NativeWind is not supported yet: it needs Metro");
-    }
-    if (text.includes("assetExts")) {
-      warn(
-        name,
-        "customizes `resolver.assetExts` -> pass custom extensions via `viteNative({ assetExtensions: [...] })`"
-      );
-    }
-    if (/unstable_conditionNames|resolverMainFields/.test(text)) {
-      warn(
-        name,
-        "customizes which package files are used -> set the same in `viteNative({ resolve: { conditions, mainFields } })`"
-      );
-    }
-  }
-  const gradlePath = join(absRoot, "android", "app", "build.gradle");
-  if (existsSync(gradlePath)) {
-    const text = readFileSync(gradlePath, "utf8");
-    if (text.includes("vite-native")) console.log("  [ok]   android/app/build.gradle: wired to vite-native");
-    else
-      warn(
-        "android/app/build.gradle",
-        "not wired yet — run `vite-native init` or `npx expo prebuild` with the Expo plugin"
-      );
-  }
-  const xcodeEnvPath = join(absRoot, "ios", ".xcode.env.local");
-  if (existsSync(join(absRoot, "ios"))) {
-    const text = existsSync(xcodeEnvPath) ? readFileSync(xcodeEnvPath, "utf8") : "";
-    if (text.includes("vite-native")) console.log("  [ok]   ios/.xcode.env.local: wired to vite-native");
-    else
-      warn(
-        "ios/.xcode.env.local",
-        "not wired yet — run `vite-native init` or `npx expo prebuild` with the Expo plugin"
-      );
-  }
-  return failures > 0 ? 1 : 0;
-}
+import { connect } from "node:net";
+import { extname as extname2, relative as relative2, resolve as resolve2 } from "node:path";
+import { WebSocketServer } from "ws";
 
 // src/core/dev-bundle.ts
-import { readFileSync as readFileSync2, statSync } from "node:fs";
-import { basename, dirname, extname, relative, resolve as resolve2 } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { basename, dirname, extname, relative, resolve } from "node:path";
 import remapping from "@jridgewell/remapping";
 import { originalPositionFor, TraceMap } from "@jridgewell/trace-mapping";
 import { transform as esbuildTransform } from "esbuild";
@@ -712,19 +611,13 @@ function countLines(text) {
 }
 var BUILTIN_VIRTUAL_LOAD_PLUGINS = /* @__PURE__ */ new Set(["vite-native:resolve", "vite-native:react-native-adapter"]);
 var TRY_BLOCK_RE = /\btry\s*\{/;
-var VIRTUAL_CONTEXT_SPEC_PREFIX = "virtual:vite-native/context/";
 function isNodeModulePath(id) {
   return id.includes("/node_modules/") || id.includes("\\node_modules\\");
 }
 function isPluginActiveForNativeEnv(plugin, env) {
   if (isWebOnlyPlugin(plugin.name)) return false;
   if (typeof plugin.applyToEnvironment === "function") {
-    try {
-      const applied = plugin.applyToEnvironment(env);
-      if (applied === false) return false;
-    } catch {
-      return false;
-    }
+    return plugin.applyToEnvironment(env) !== false;
   }
   return true;
 }
@@ -826,7 +719,7 @@ var NativeDevBundler = class {
       meta: { ...pluginContainer.minimalContext.meta, watchMode: true },
       resolve: (spec, importer) => pluginContainer.resolveId(spec, importer ?? currentId),
       addWatchFile: (file) => {
-        const abs = resolve2(this.options.root, file);
+        const abs = resolve(this.options.root, file);
         this.watchedBy.set(abs, (this.watchedBy.get(abs) ?? /* @__PURE__ */ new Set()).add(currentId));
         this.watchers.add(currentId);
       },
@@ -893,8 +786,7 @@ var NativeDevBundler = class {
         }
       }
     }
-    const composed = maps.length === 0 ? null : maps.length === 1 ? maps[0] ?? null : remapping(maps.slice().reverse(), () => null);
-    return { code, map: composed };
+    return { code, map: composeMaps(maps) };
   }
   verifiedTargets = /* @__PURE__ */ new Set();
   /** Files registered with `this.addWatchFile()` -> the modules built from them. */
@@ -1004,7 +896,7 @@ var NativeDevBundler = class {
       };
     }
     if (id.endsWith(".json") && !id.startsWith("\0")) {
-      const json = readFileSync2(id, "utf8");
+      const json = readFileSync(id, "utf8");
       const code = `module.exports = ${json.trim()};`;
       return { id, code, deps: {}, map: null, rawMap: null, lineCount: countLines(code) };
     }
@@ -1033,7 +925,7 @@ var NativeDevBundler = class {
         }
       }
     }
-    const rawCode = await this.runPluginLoad(id) ?? readFileSync2(id, "utf8");
+    const rawCode = await this.runPluginLoad(id) ?? readFileSync(id, "utf8");
     let rawHash = "";
     if (!isVirtual && this.diskCache.enabled) {
       rawHash = hashContent(rawCode);
@@ -1097,7 +989,7 @@ ${compiled}` : compiled;
     );
     for (const [spec, target] of resolvedList) deps[spec] = target;
     const lineCount = countLines(cjsCode);
-    if (!isVirtual && this.diskCache.enabled && st && !this.watchers.has(id) && !specs.some((spec) => spec.startsWith(VIRTUAL_CONTEXT_SPEC_PREFIX))) {
+    if (!isVirtual && this.diskCache.enabled && st && !this.watchers.has(id) && !specs.some((spec) => spec.startsWith("virtual:vite-native/context/"))) {
       let resolvedDeps;
       if (specs.length > 0) {
         const cachedDeps = {};
@@ -1233,7 +1125,7 @@ ${compiled}` : compiled;
   }
   async buildBundle(entryOverride) {
     const t0 = performance.now();
-    const entryId = entryOverride ? resolve2(this.options.root, entryOverride) : VIRTUAL_ENTRY;
+    const entryId = entryOverride ? resolve(this.options.root, entryOverride) : VIRTUAL_ENTRY;
     if (!this.bundleDirty && this.lastBundle && this.lastEntryId === entryId) {
       const cached = this.lastBundle;
       return {
@@ -1315,7 +1207,7 @@ ${compiled}` : compiled;
   }
   async handleFileEvent(event, changedFile) {
     const t0 = performance.now();
-    const abs = resolve2(changedFile);
+    const abs = resolve(changedFile);
     const targets = /* @__PURE__ */ new Set();
     if (event === "change" && this.modules.has(abs)) targets.add(abs);
     if (event !== "unlink" && !this.isSourceFile(abs)) {
@@ -1449,16 +1341,16 @@ ${compiled}` : compiled;
 };
 
 // src/core/dev-errors.ts
-import { existsSync as existsSync2, readFileSync as readFileSync3 } from "node:fs";
+import { existsSync, readFileSync as readFileSync2 } from "node:fs";
 import { isAbsolute } from "node:path";
 import { codeFrameColumns } from "@babel/code-frame";
 function codeFrameOf(stack) {
   const isCollapsed = stack.every(({ collapse }) => collapse);
   for (const { file, lineNumber, column, collapse } of stack) {
-    if (collapse && !isCollapsed || lineNumber === null || !file || !isAbsolute(file) || !existsSync2(file)) continue;
+    if (collapse && !isCollapsed || lineNumber === null || !file || !isAbsolute(file) || !existsSync(file)) continue;
     const start = { line: lineNumber, column: (column ?? 0) + 1 };
     return {
-      content: codeFrameColumns(readFileSync3(file, "utf8"), { start }, { forceColor: true }),
+      content: codeFrameColumns(readFileSync2(file, "utf8"), { start }, { forceColor: true }),
       location: { row: lineNumber, column: column ?? 0 },
       fileName: file
     };
@@ -1483,7 +1375,7 @@ function describeCompileError(error) {
   if (text.startsWith(filename)) text = text.slice(filename.length).replace(/^(?::\d+)*:?\s*/, "");
   let source;
   try {
-    source = readFileSync3(filename, "utf8");
+    source = readFileSync2(filename, "utf8");
   } catch {
   }
   const isOriginalLine = loc.lineText === void 0 || source?.split("\n")[line - 1] === loc.lineText;
@@ -1568,58 +1460,20 @@ var MIME_BY_EXT = {
   ".json": "application/json",
   ".wasm": "application/wasm"
 };
-function requireChain(root) {
-  const roots = [];
-  const seen = /* @__PURE__ */ new Set();
-  const addAnchor = (from, pkg) => {
-    try {
-      const target = from.resolve(pkg);
-      if (seen.has(target)) return void 0;
-      seen.add(target);
-      const r = createRequire2(target);
-      roots.push(r);
-      return r;
-    } catch {
-      return void 0;
-    }
-  };
-  const appReq = createRequire2(join2(root, "package.json"));
-  roots.push(appReq);
-  const expoReq = addAnchor(appReq, "expo/package.json");
-  if (expoReq) {
-    const expoCliReq = addAnchor(expoReq, "@expo/cli/package.json");
-    if (expoCliReq) addAnchor(expoCliReq, "@react-native/dev-middleware/package.json");
-  }
-  const rnReq = addAnchor(appReq, "react-native/package.json");
-  if (rnReq) {
-    const cliPluginReq = addAnchor(rnReq, "@react-native/community-cli-plugin/package.json");
-    if (cliPluginReq) addAnchor(cliPluginReq, "@react-native/dev-middleware/package.json");
-  }
-  addAnchor(appReq, "@react-native/dev-middleware/package.json");
-  roots.push(createRequire2(import.meta.url));
-  return roots;
+function createReactNativeDevTools(root, port) {
+  const requires = requiresAlong(root, [
+    ["expo", "@expo/cli", "@react-native/dev-middleware"],
+    ["react-native", "@react-native/community-cli-plugin", "@react-native/dev-middleware"]
+  ]);
+  const file = resolveFromAny(requires, "@react-native/dev-middleware");
+  if (!file) throw new Error("`@react-native/dev-middleware` is not installed");
+  const { createDevMiddleware } = createRequire(file)(file);
+  return createDevMiddleware({ serverBaseUrl: `http://localhost:${port}` });
 }
-function loadWebSocketServer(root) {
-  for (const req of requireChain(root)) {
-    try {
-      const mod = req("ws");
-      if (mod.WebSocketServer) return mod.WebSocketServer;
-    } catch {
-    }
+function sendToAll(clients, text) {
+  for (const client of clients) {
+    if (client.readyState === client.OPEN) client.send(text);
   }
-  throw new Error("vite-native: `ws` package is required for the HMR WebSocket server");
-}
-function loadDevMiddleware(root) {
-  for (const req of requireChain(root)) {
-    try {
-      const mod = req("@react-native/dev-middleware");
-      if (typeof mod.createDevMiddleware === "function") {
-        return mod.createDevMiddleware;
-      }
-    } catch {
-    }
-  }
-  return void 0;
 }
 async function readBody(req) {
   const chunks = [];
@@ -1628,28 +1482,23 @@ async function readBody(req) {
 }
 function openFileInEditor(file, lineNumber) {
   const editor = process.env.REACT_EDITOR || process.env.VISUAL || process.env.EDITOR;
-  if (!editor || !existsSync3(file)) return;
+  if (!editor || !existsSync2(file)) return;
+  const [command, ...options] = editor.split(" ");
   const target = lineNumber ? `${file}:${lineNumber}` : file;
-  const args = /code|cursor|windsurf/i.test(editor) ? ["-g", target] : [target];
-  try {
-    const child = spawn(editor, args, { stdio: "ignore", detached: true });
-    child.unref();
-  } catch {
-  }
+  const args = /code|cursor|windsurf/i.test(command) ? [...options, "-g", target] : [...options, target];
+  const child = spawn(command, args, { stdio: "ignore", detached: true });
+  child.once("error", (error) => console.warn(`  [vite-native] could not open ${editor}: ${error.message}`));
+  child.unref();
 }
 function createNativeEnvironmentSetup(input, platforms, userConfig) {
-  const root = resolve3(input.root ?? process.cwd());
+  const root = resolve2(input.root ?? process.cwd());
   const hasUserAlias = Object.keys(userConfig.alias).length > 0;
   const optsByPlatform = /* @__PURE__ */ new Map();
   const ctxByPlatform = /* @__PURE__ */ new Map();
   const pluginsByPlatform = /* @__PURE__ */ new Map();
   const plugins = [];
   const environments = {};
-  let rnPackageEntry;
-  try {
-    rnPackageEntry = createRequire2(join2(root, "package.json")).resolve("react-native");
-  } catch {
-  }
+  const rnPackageEntry = resolveFromApp(root, "react-native");
   for (const platform of platforms) {
     const resolved = resolveNativeOptions({ ...input, root, platform, dev: true });
     optsByPlatform.set(platform, resolved);
@@ -1704,19 +1553,14 @@ function attachNativeDevProtocol(viteServer, setup, options) {
   ]);
   const deviceLoggers = { android: createDeviceLogger("android"), ios: createDeviceLogger("ios") };
   const messageClients = /* @__PURE__ */ new Set();
-  const WsServer = loadWebSocketServer(root);
-  const hmrWss = new WsServer({ noServer: true });
-  const messageWss = new WsServer({ noServer: true });
-  let devMiddlewareFn;
-  let devMiddlewareEndpoints = {};
-  const enableDevMiddleware = options.devMiddleware ?? process.env.NODE_ENV !== "test";
-  const createDevMiddleware = enableDevMiddleware ? loadDevMiddleware(root) : void 0;
-  if (createDevMiddleware) {
+  const hmrWss = new WebSocketServer({ noServer: true });
+  const messageWss = new WebSocketServer({ noServer: true });
+  let devTools;
+  if (options.devMiddleware ?? process.env.NODE_ENV !== "test") {
     try {
-      const dm = createDevMiddleware({ serverBaseUrl: `http://localhost:${port}` });
-      devMiddlewareEndpoints = dm.websocketEndpoints ?? {};
-      devMiddlewareFn = dm.middleware;
-    } catch {
+      devTools = createReactNativeDevTools(root, port);
+    } catch (error) {
+      console.warn(`  [vite-native] no React Native DevTools: ${error.message}`);
     }
   }
   const primaryPlatform = platforms[0] ?? "android";
@@ -1740,28 +1584,14 @@ function attachNativeDevProtocol(viteServer, setup, options) {
     }
     return bundler;
   };
-  const broadcastHmr = (platform, payload) => {
-    const json = JSON.stringify(payload);
-    for (const ws of hmrClients.get(platform) ?? []) {
-      if (ws.readyState === 1) {
-        try {
-          ws.send(json);
-        } catch {
-        }
-      }
-    }
+  const broadcastHmr = (platform, payload) => sendToAll(hmrClients.get(platform) ?? [], JSON.stringify(payload));
+  const broadcastMessage = (method) => {
+    const payload = { version: 2, method };
+    sendToAll(messageClients, JSON.stringify(payload));
   };
-  const broadcastMessage = (method, params) => {
-    const payload = { version: 2, method, ...params ? { params } : {} };
-    const json = JSON.stringify(payload);
-    for (const ws of messageClients) {
-      if (ws.readyState === 1) {
-        try {
-          ws.send(json);
-        } catch {
-        }
-      }
-    }
+  const reloadAll = () => {
+    for (const platform of platforms) broadcastHmr(platform, { type: "reload" });
+    broadcastMessage("reload");
   };
   let hmrChain = Promise.resolve();
   const compiledVersion = /* @__PURE__ */ new Map();
@@ -1835,8 +1665,7 @@ ${info.message}`);
         const hello = { type: "connected" };
         ws.send(JSON.stringify(hello));
         ws.on("message", (raw) => {
-          const text = typeof raw === "string" ? raw : Buffer.isBuffer(raw) ? raw.toString("utf8") : "";
-          const msg = parseHmrClientMessage(text);
+          const msg = parseHmrClientMessage(String(raw));
           if (!msg) return;
           const data = msg.data.filter((arg, i, all) => !(arg.includes("\n    at ") && all.indexOf(arg) < i)).map((arg) => symbolicateLog(platform, arg));
           if (options.onDeviceLog) {
@@ -1855,15 +1684,8 @@ ${info.message}`);
       messageWss.handleUpgrade(req, socket, head, (ws) => {
         messageClients.add(ws);
         ws.on("message", (raw) => {
-          const text = typeof raw === "string" ? raw : Buffer.isBuffer(raw) ? raw.toString("utf8") : "";
-          for (const peer of messageClients) {
-            if (peer !== ws && peer.readyState === 1) {
-              try {
-                peer.send(text);
-              } catch {
-              }
-            }
-          }
+          const others = [...messageClients].filter((client) => client !== ws);
+          sendToAll(others, String(raw));
         });
         ws.on("close", () => {
           messageClients.delete(ws);
@@ -1871,7 +1693,7 @@ ${info.message}`);
       });
       return true;
     }
-    const endpoint = devMiddlewareEndpoints[parsed.pathname];
+    const endpoint = devTools?.websocketEndpoints[parsed.pathname];
     if (endpoint) {
       endpoint.handleUpgrade(req, socket, head, (ws) => {
         endpoint.emit("connection", ws, req);
@@ -1888,10 +1710,11 @@ ${info.message}`);
   const handleRequest = async (req, res, next) => {
     const parsed = new URL(req.url ?? "/", `http://localhost:${port}`);
     const pathname = parsed.pathname;
-    if (devMiddlewareFn) {
+    if (devTools) {
+      const { middleware } = devTools;
       let passed = false;
       await new Promise((resolveStep) => {
-        devMiddlewareFn(req, res, () => {
+        middleware(req, res, () => {
           passed = true;
           resolveStep();
         });
@@ -1913,15 +1736,14 @@ ${info.message}`);
       return;
     }
     if (pathname === "/reload") {
-      for (const p of platforms) broadcastHmr(p, { type: "reload" });
-      broadcastMessage("reload");
+      reloadAll();
       res.statusCode = 200;
       res.end("OK");
       return;
     }
     if (pathname === "/open-stack-frame" && req.method === "POST") {
       const frame = parseOpenStackFrameRequest(await readBody(req));
-      if (frame) openFileInEditor(resolve3(root, frame.file), frame.lineNumber);
+      if (frame) openFileInEditor(resolve2(root, frame.file), frame.lineNumber);
       res.statusCode = 200;
       res.end("OK");
       return;
@@ -1954,7 +1776,7 @@ ${info.message}`);
       const platform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
       const rawRel = pathname === "/assets" ? (parsed.searchParams.get("unstable_path") ?? "").replace(/^\/+/, "") : decodeURIComponent(pathname.slice("/assets/".length));
       const relPart = rawRel.split("/").map((seg) => seg === "_" ? ".." : seg).join("/");
-      const candidate = resolve3(root, relPart);
+      const candidate = resolve2(root, relPart);
       let fileToServe;
       const discovered = discoverAsset(candidate, root, platform);
       if (discovered) {
@@ -1962,15 +1784,15 @@ ${info.message}`);
         const wantedScale = scaleMatch ? Number(scaleMatch[1]) : 1;
         const index = discovered.scales.findIndex((scale) => scale >= wantedScale);
         fileToServe = discovered.files.at(index);
-      } else if (existsSync3(candidate)) {
+      } else if (existsSync2(candidate)) {
         fileToServe = candidate;
       }
-      if (fileToServe && existsSync3(fileToServe)) {
+      if (fileToServe && existsSync2(fileToServe)) {
         const ext = extname2(fileToServe).toLowerCase();
         res.statusCode = 200;
         res.setHeader("Content-Type", MIME_BY_EXT[ext] ?? "application/octet-stream");
         res.setHeader("Cache-Control", "no-cache");
-        res.end(readFileSync4(fileToServe));
+        res.end(readFileSync3(fileToServe));
         return;
       }
       res.statusCode = 404;
@@ -2016,10 +1838,7 @@ ${message}`);
     next();
   };
   return {
-    reloadAll() {
-      for (const p of platforms) broadcastHmr(p, { type: "reload" });
-      broadcastMessage("reload");
-    },
+    reloadAll,
     openDevMenu() {
       broadcastMessage("devMenu");
     },
@@ -2034,7 +1853,7 @@ ${message}`);
       bundlers.clear();
       hmrWss.close();
       messageWss.close();
-      for (const endpoint of Object.values(devMiddlewareEndpoints)) endpoint.close();
+      for (const endpoint of Object.values(devTools?.websocketEndpoints ?? {})) endpoint.close();
     }
   };
 }
@@ -2056,7 +1875,7 @@ async function assertPortFree(port) {
   }
 }
 async function startNativeDevServer(input = {}) {
-  const root = resolve3(input.root ?? process.cwd());
+  const root = resolve2(input.root ?? process.cwd());
   const port = validatePort(input.port ?? 8081, "startNativeDevServer({ port })");
   await assertPortFree(port);
   const host = input.host === "localhost" ? "127.0.0.1" : input.host ?? true;
@@ -2101,7 +1920,7 @@ async function startNativeDevServer(input = {}) {
             "**/android/build/**",
             "**/ios/build/**",
             "**/ios/Pods/**",
-            ...input.cacheDir ? [`${resolve3(input.cacheDir).replaceAll("\\", "/")}/**`] : []
+            ...input.cacheDir ? [`${resolve2(input.cacheDir).replaceAll("\\", "/")}/**`] : []
           ]
         }
       },
@@ -2134,8 +1953,6 @@ async function startNativeDevServer(input = {}) {
 }
 
 export {
-  hasInstalledPackage,
-  runDoctor,
   matchesHookFilter,
   createNativeEnvironmentSetup,
   attachNativeDevProtocol,

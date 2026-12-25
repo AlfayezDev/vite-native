@@ -1,29 +1,24 @@
 import type { PluginOption } from "vite";
 import type { NativePlatform, ViteNativeOptions } from "../core/adapter.js";
-export type { BabelEscapeHatch, BabelPluginSpec, DevMiddlewareContext, NativeFrameworkAdapter, NativePlatform, ResolvedNativeOptions, ViteNativeOptions, WatchInvalidationContext, WorkletsOption, } from "../core/adapter.js";
+export type { BabelOptions, BabelPluginSpec, DevMiddlewareContext, NativeFrameworkAdapter, NativePlatform, ResolvedNativeOptions, ViteNativeOptions, WatchInvalidationContext, WorkletsOption, } from "../core/adapter.js";
 export type ViteNativePluginOptions = Omit<ViteNativeOptions, "platform" | "dev" | "root"> & {
-    /** Native platforms to enable in dev (default `["android", "ios"]`). */
+    /** The platforms that `vite dev` serves (default `["android", "ios"]`). */
     platforms?: readonly NativePlatform[];
-    /**
-     * Port for the React Native / Expo `:8081` packager protocol in `vite dev`.
-     * - `"shared"`: mount directly onto Vite's own HTTP server.
-     * - `number` (default `8081`): mounts directly if Vite is on that port, or starts a sidecar listener
-     *   sharing the same `ViteDevServer` (so Web stays on `:5173` while iOS/Android connect to `:8081`).
-     */
+    /** The port that apps connect to (default `8081`). `"shared"` uses the port of Vite's own server. */
     port?: number | "shared";
-    /** Host for the sidecar native listener when running alongside web Vite (default `"0.0.0.0"`). */
+    /** The address to listen on, when `port` is not that of Vite (default `"0.0.0.0"`). */
     host?: string;
-    /** Mount `@react-native/dev-middleware` for Hermes DevTools (default `true` outside `NODE_ENV=test`). */
+    /** React Native DevTools (default `true`, except with `NODE_ENV=test`). */
     devMiddleware?: boolean;
-    /** Custom callback for forwarded device `console.*` logs. */
+    /** Receives the `console` calls of devices, instead of the terminal. */
     onDeviceLog?: (platform: NativePlatform, level: string, args: readonly string[]) => void;
-    /** When `"native"`, `vite build` emits a native Hermes bundle for `buildPlatform` instead of a web build. */
+    /** What `vite build` builds: the web app (default), or a native bundle for `buildPlatform`. */
     target?: "web" | "native";
-    /** Target platform for `vite build` when `target === "native"` (default `"android"`). */
+    /** The platform of the native bundle (default `"android"`). */
     buildPlatform?: NativePlatform;
-    /** Additional native-only module aliases (merged over shared Vite `resolve.alias`, excluding web-only `react-native-web` remaps). */
+    /** Aliases for native code only, on top of `resolve.alias`. */
     alias?: Record<string, string>;
-    /** Compile `vite build` native output to `.hbc` bytecode (default `true`). */
+    /** Whether the native bundle is Hermes bytecode (default `true`). */
     bytecode?: boolean;
 };
 export declare function viteNative(options?: ViteNativePluginOptions): PluginOption;

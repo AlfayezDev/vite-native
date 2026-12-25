@@ -10,15 +10,11 @@ export type ContextDescriptor = {
     mode: "sync" | "lazy";
     platform: NativePlatform;
 };
-/** Detects `expo-router` app root directory (`routerRoot` option -> `app.config` plugin -> `app/` -> `src/app/`). */
+/** The folder of the routes: the `routerRoot` option, that of the `expo-router` plugin, `app` or `src/app`. */
 export declare function detectExpoRouterAppRoot(root: string, explicitRoot?: string): string | undefined;
-/**
- * Rewrites `process.env.EXPO_ROUTER_APP_ROOT`, `process.env.EXPO_ROUTER_IMPORT_MODE`, and static
- * `require.context(...)` calls in one AST pass without Babel.
- */
+/** Replaces `require.context(...)`, and the two variables that `expo-router` passes to it. */
 export declare function transformExpoRouterAndRequireContext(code: string, filename: string, options: ResolvedNativeOptions, routerAppRoot: string | undefined, registry: Map<string, ContextDescriptor>): string | null;
-/** Emits a Metro/Webpack-compatible `require.context` virtual module. */
 export declare function generateContextModuleSource(desc: ContextDescriptor): string;
-export declare function readExpoAppConfigSafe(root: string): Record<string, unknown> | undefined;
+export declare function readExpoConfig(root: string): Record<string, unknown> | undefined;
 /** Takes `loader` and `generateMetadata`, which only a server runs, out of a route. */
 export declare function removeServerExports(code: string, id: string, projectRoot: string): string | null;

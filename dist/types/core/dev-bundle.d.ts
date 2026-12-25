@@ -35,22 +35,11 @@ export type HmrPatchResult = {
     elapsedMs: number;
 };
 export declare function extractStaticRequires(code: string): string[];
-/**
- * Rewrites static ES dynamic `import("...")` expressions into Hermes-compatible `Promise.resolve().then(...)`
- * backed by `require("...")` so Hermes never throws `SyntaxError: Invalid expression encountered` in dev
- * and `extractStaticRequires` automatically pulls dynamically imported modules into the dev graph.
- */
+/** Hermes has no `import()`. A `require` also gets the module into the bundle, through `extractStaticRequires`. */
 export declare function rewriteDynamicImportsForHermes(code: string, filename: string, projectRoot?: string): string;
-/**
- * Collects string-literal `require("...")` specifiers that appear inside a `try { ... }` block
- * so dev bundling emits a runtime-throwing optional module stub (matching Metro & Rolldown)
- * instead of failing the whole bundle when an optional peer is absent.
- */
+/** Packages load optional dependencies in a `try`. As in Metro, a missing one only throws when it is loaded. */
 export declare function findTryGuardedRequires(code: string, filename: string, projectRoot?: string): Set<string>;
-/**
- * Hermes dev module registry + React Fast Refresh boundary runtime (zero `metro-runtime`).
- * Supports both React Fast Refresh (`globalThis.__ReactRefresh`) and `import.meta.hot.accept`/`dispose`.
- */
+/** The start of a development bundle: the module registry, Fast Refresh and `import.meta.hot`. */
 export declare function devRuntimePrelude(dev: boolean, entryId: string, useReactFastRefresh: boolean): string;
 /** Whether esbuild renamed a function or class, such as `inspect` to `inspect2` when an outer scope has that name too. */
 export declare function hasRenamedFunction(output: string, source: string): boolean;

@@ -96,7 +96,7 @@ type OxcExperimentalApi = {
         inputMap: object;
     }) => OxcTransformResult;
 };
-export declare function loadOxc(projectRoot?: string): OxcExperimentalApi | null;
+export declare function loadOxc(projectRoot?: string): OxcExperimentalApi;
 export declare function inferOxcLang(filename: string): "js" | "jsx" | "ts" | "tsx";
 export type ParseAstOptions = {
     lang?: "js" | "jsx" | "ts" | "tsx";
@@ -115,21 +115,13 @@ export declare function parseAstSync(code: string, filename: string, opts: Parse
 export declare function parseAstSync(code: string, filename: string, opts?: ParseAstOptions): ParsedAst | null;
 export declare function walkAst(root: AstNode, visit: (node: AstNode) => boolean | void): void;
 export declare function readStringLiteral(node: AstNode | null | undefined): string | null;
-export declare function readNumericLiteral(node: AstNode | null | undefined): number | null;
 export declare function isObjectPropertyNode(node: AstNode | null | undefined): boolean;
 export declare function readKeyName(node: AstNode | null | undefined): string | null;
-export declare function offsetToLineCol(source: string, offset: number): {
-    line: number;
-    column: number;
-};
-export declare function stripTypeScriptFast(id: string, code: string, projectRoot?: string): {
+export declare function stripTypeScript(id: string, code: string, projectRoot?: string): {
     code: string;
     map?: Exclude<SourceMapInput, null>;
 };
-/**
- * Transforms TS/JSX + optional React Fast Refresh (`$RefreshReg$` / `$RefreshSig$`) in one Rust Oxc pass.
- * Returns `null` when Oxc is unavailable or reports parse/transform errors.
- */
+/** Compiles TypeScript and JSX, and registers components for Fast Refresh. Returns `null` for code Oxc cannot parse. */
 export declare function transformReactFastRefreshOxc(id: string, code: string, options: {
     refresh: boolean;
     projectRoot?: string;
@@ -141,6 +133,5 @@ export declare function lowerAsyncGeneratorsOxc(id: string, code: string, projec
     code: string;
     map: SourceMapInput | null;
 } | null;
-export declare const FUNCTION_NODES: ReadonlySet<string>;
 export declare function needsLoopBlockScoping(code: string, filename?: string, projectRoot?: string): boolean;
 export {};

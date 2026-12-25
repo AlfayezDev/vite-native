@@ -19,7 +19,6 @@ export type NativeTransformResult = {
     readonly map: RawSourceMapV3 | null;
     readonly moduleType?: NativeModuleType;
 };
-export declare function toExistingRawSourceMap(map: SourceMapInput | null | undefined): RawSourceMapV3 | null;
 export declare function toTransformResult(code: string, map: SourceMapInput | null | undefined, moduleType?: NativeModuleType): NativeTransformResult;
 export declare function toLoadResult(code: string, moduleType?: NativeModuleType): NativeLoadResult;
 export type RolldownOutputChunk = {

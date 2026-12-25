@@ -8,5 +8,5 @@ export declare const WORKLET_PREFILTER_RE: RegExp;
  * Expo's Babel preset, this leaves a parameter or a local variable of that name alone.
  */
 export declare function foldPlatformSelect(code: string, id: string, platform: NativePlatform, projectRoot?: string, inline?: InlinePlatform): string | null;
-/** Creates selective Babel plugins for Worklets/Reanimated, React Compiler, user Babel plugins, and prod `Platform.select`. */
+/** Everything that needs Babel. Only files that would change go through it, since it is the slowest step. */
 export declare function createReactBabelCompatPlugins(options: ResolvedNativeOptions): Plugin[];
