@@ -13,6 +13,15 @@ export default defineConfig({
 });
 `;
 
+function parseAppJson(text: string): { expo?: { plugins?: unknown[] } } {
+  try {
+    return JSON.parse(text);
+  } catch (error) {
+    console.error(`vite-native init: app.json is not valid JSON. ${(error as Error).message}`);
+    process.exit(1);
+  }
+}
+
 export function runInit(projectRoot: string, args: readonly string[] = []): number {
   const root = resolve(projectRoot);
   const actions: string[] = [];
@@ -34,7 +43,7 @@ export function runInit(projectRoot: string, args: readonly string[] = []): numb
     }
   } else if (existsSync(join(root, "app.json"))) {
     patch("app.json", `Added "${PACKAGE_NAME}" to the plugins in app.json`, (text) => {
-      const json = JSON.parse(text) as { expo?: { plugins?: unknown[] } };
+      const json = parseAppJson(text);
       const plugins = json.expo?.plugins ?? [];
       if (!json.expo || plugins.some((plugin) => [plugin].flat()[0] === PACKAGE_NAME)) return text;
       json.expo.plugins = [...plugins, PACKAGE_NAME];

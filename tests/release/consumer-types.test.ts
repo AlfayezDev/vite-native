@@ -177,6 +177,16 @@ void [
       expect(withConfig.stdout).toContain('Add "@alfayez-dev/vite-native" to `plugins` in app.config.ts yourself');
       rmSync(join(root, "app.config.ts"));
 
+      const appJson = readFileSync(join(root, "app.json"), "utf8");
+      writeFileSync(join(root, "app.json"), '{ "expo": {}, }');
+      const broken = spawnSync(process.execPath, [resolve(repoRoot, "dist/node/cli.js"), "init"], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(broken.status).toBe(1);
+      expect(broken.stderr).toMatch(/^vite-native init: app\.json is not valid JSON\./);
+      writeFileSync(join(root, "app.json"), appJson);
+
       const docRes = spawnSync(process.execPath, [resolve(repoRoot, "dist/node/cli.js"), "doctor"], {
         cwd: root,
         encoding: "utf8",
