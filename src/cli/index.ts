@@ -1,16 +1,14 @@
 #!/usr/bin/env node
-import { spawn } from "node:child_process";
 import { buildNativeBundle } from "../core/hermes.ts";
-import { hasInstalledPackage } from "../core/installed.ts";
 import { validatePort } from "../types/config.ts";
 import { assertNativePlatform } from "../types/protocol.ts";
 import { runBundleCli } from "./bundle.ts";
-import { type DevOptions, detectLanIp, exitAfterFlush, isServing, runDev, startServer } from "./dev.ts";
+import { type DevOptions, exitAfterFlush, isServing, runDev, startServer } from "./dev.ts";
 import { runDoctor } from "./doctor.ts";
 import { runExportCli } from "./export.ts";
 import { readFlag } from "./flags.ts";
 import { runInit } from "./init.ts";
-import { launcherArgs, startsOwnServer } from "./launcher-args.ts";
+import { runNativeLauncher, startsOwnServer } from "./launcher.ts";
 
 const [command = "dev", ...args] = process.argv.slice(2);
 const root = process.cwd();
@@ -24,16 +22,6 @@ function devOptions(rawArgs: readonly string[]): DevOptions {
     entryFile: readFlag(rawArgs, "--entry-file"),
     resetCache: rawArgs.includes("--reset-cache"),
   };
-}
-
-function runNativeLauncher(projectRoot: string, platform: "android" | "ios", extraArgs: readonly string[]) {
-  const isExpo = hasInstalledPackage(projectRoot, "expo");
-  const cliArgs = isExpo ? ["expo", `run:${platform}`] : ["react-native", `run-${platform}`];
-  cliArgs.push(...launcherArgs(extraArgs, isExpo));
-  const env = { ...process.env };
-  const port = readFlag(extraArgs, "--port") ?? readFlag(extraArgs, "-p");
-  if (port && port !== "8081") Object.assign(env, { VITE_NATIVE_PORT: port, VITE_NATIVE_LAN_IP: detectLanIp() ?? "" });
-  return spawn("npx", cliArgs, { cwd: projectRoot, stdio: "inherit", env });
 }
 
 const wantsHelp = args.includes("--help") || args.includes("-h");

@@ -1,6 +1,6 @@
-import { networkInterfaces } from "node:os";
+import { renderUnicodeCompact } from "uqr";
 import { type NativeDevServerHandle, startNativeDevServer } from "../core/dev-server.ts";
-import { hasInstalledPackage } from "../core/installed.ts";
+import { detectLanIp, expoLink, openApp } from "./launcher.ts";
 
 export type DevOptions = {
   readonly root: string;
@@ -15,16 +15,6 @@ export async function exitAfterFlush(status: number): Promise<never> {
     await new Promise<void>((done) => stream.write("", () => done()));
   }
   process.exit(status);
-}
-
-export function detectLanIp(): string | undefined {
-  const nets = networkInterfaces();
-  for (const list of Object.values(nets)) {
-    for (const addr of list ?? []) {
-      if (addr.family === "IPv4" && !addr.internal) return addr.address;
-    }
-  }
-  return undefined;
 }
 
 const isLocalHost = (host: string | undefined): boolean =>
@@ -50,41 +40,60 @@ export async function startServer({ port = 8081, host, ...options }: DevOptions)
   }
 }
 
+async function openDevTools(url: string): Promise<void> {
+  const { status } = await fetch(`${url}/open-debugger`, { method: "POST" });
+  if (status === 404) console.log("  [vite-native] no app is connected");
+}
+
 /** Runs the dev server until it is stopped, with its shortcuts in the terminal. */
 export async function runDev(options: DevOptions): Promise<never> {
+  const { root } = options;
   const srv = await startServer(options);
+  const { port } = srv;
   const lanIp = isLocalHost(options.host) ? undefined : detectLanIp();
-  console.log("\n  vite-native\n");
-  console.log(`  Local:   http://localhost:${srv.port}`);
-  if (lanIp) {
-    console.log(`  Network: http://${lanIp}:${srv.port}`);
-    if (hasInstalledPackage(options.root, "expo")) console.log(`  Expo:    exp://${lanIp}:${srv.port}`);
-  }
-  console.log(`\n  Shortcuts: [r] reload · [d] dev menu · [c] clear · [q] quit\n`);
+  const link = lanIp && expoLink(root, `${lanIp}:${port}`);
+
+  const printIntro = () => {
+    console.log("\n  vite-native\n");
+    // White on black in every theme, because some cameras cannot read the inverse.
+    if (link && process.stdout.isTTY) {
+      const lines = renderUnicodeCompact(link, { border: 2 }).split("\n");
+      console.log(`${lines.map((line) => `  \u001b[97;40m${line}\u001b[0m`).join("\n")}\n`);
+    }
+    console.log(`  Local:   http://localhost:${port}`);
+    if (lanIp) console.log(`  Network: http://${lanIp}:${port}`);
+    if (link) console.log(`  Expo:    ${link}`);
+    console.log("\n  [a] Android · [i] iOS · [j] DevTools · [r] reload · [d] dev menu · [c] clear · [q] quit\n");
+  };
+  printIntro();
 
   const stop = async () => {
     await srv.close();
     process.exit(0);
   };
-  process.once("SIGINT", () => {
-    void stop();
-  });
-  process.once("SIGTERM", () => {
-    void stop();
-  });
+  process.once("SIGINT", () => void stop());
+  process.once("SIGTERM", () => void stop());
   if (process.stdin.isTTY) {
+    const shortcuts: Record<string, [log: string, action: () => unknown]> = {
+      a: ["opening the app on Android...", () => openApp(root, "android", port)],
+      i: ["opening the app on iOS...", () => openApp(root, "ios", port)],
+      j: ["opening React Native DevTools...", () => openDevTools(`http://localhost:${port}`)],
+      r: ["reloading connected devices...", srv.reloadAll],
+      d: ["opening the dev menu...", srv.openDevMenu],
+    };
     process.stdin.setRawMode(true);
     process.stdin.resume();
     process.stdin.setEncoding("utf8");
     process.stdin.on("data", (key: string) => {
+      const [log, action] = shortcuts[key] ?? [];
       if (key === "\u0003" || key === "q") void stop();
-      else if (key === "r") {
-        console.log("  [vite-native] reloading connected devices...");
-        srv.reloadAll();
-      } else if (key === "d") {
-        console.log("  [vite-native] opening the dev menu...");
-        srv.openDevMenu();
-      } else if (key === "c") console.clear();
+      else if (key === "c") {
+        console.clear();
+        printIntro();
+      } else if (action) {
+        console.log(`  [vite-native] ${log}`);
+        void action();
+      }
     });
   }
   return await new Promise<never>(() => {});

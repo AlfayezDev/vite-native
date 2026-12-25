@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
-import { launcherArgs } from "../../src/cli/launcher-args.ts";
+import { launcherArgs } from "../../src/cli/launcher.ts";
 import {
   androidResourceIdentifier,
   assetModuleSource,
