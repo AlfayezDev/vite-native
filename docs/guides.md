@@ -1,6 +1,7 @@
 # Guides
 
 - [Moving from Metro](#moving-from-metro)
+- [Keeping Metro for web](#keeping-metro-for-web)
 - [Differences from Metro](#differences-from-metro)
 - [Expo Router](#expo-router)
 - [Reanimated and Worklets](#reanimated-and-worklets)
@@ -40,6 +41,21 @@
 | Any other plugin | `babel: { plugins: [...], include: [...] }` |
 
 `babel.config.js` itself is not read.
+
+## Keeping Metro for web
+
+`vite-native` only bundles Android and iOS. If your web app runs on Metro, through `expo start --web` or `expo export -p web`, keep `metro.config.js` and `babel.config.js` for it. A setting that both need has to be in both places.
+
+Expo's CLI always bundles with Metro, and has no setting for another bundler. Someone who types `expo start` or `eas update` out of habit would get a bundle that you did not test. `webOnly` stops that with an error that names the command to use:
+
+```js
+const { getDefaultConfig } = require("expo/metro-config");
+const { webOnly } = require("@alfayez-dev/vite-native/metro");
+
+module.exports = webOnly(getDefaultConfig(__dirname));
+```
+
+`vite-native init` adds it. Put it around everything else in the file, and only once your release builds use `vite-native`, because Metro cannot make them afterwards.
 
 ## Differences from Metro
 
@@ -165,7 +181,7 @@ A click on a stack frame opens the file in the editor named by `REACT_EDITOR`, `
 
 ## Publishing updates
 
-`eas update` and `expo export` always bundle with Metro. Export the update first, and tell EAS to publish that:
+`eas update` and `expo export` always bundle with Metro. Export the update first, and tell EAS to publish that. The folder is `dist`, unless you set `--output-dir` for the first command and `--input-dir` for the second:
 
 ```bash
 npx vite-native export

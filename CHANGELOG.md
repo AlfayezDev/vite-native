@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2 (2026-12-25)
+
+- `init` changes `expo start` and `expo run:*` in the scripts of `package.json` to `vite-native`, and lists the scripts that still use Metro. `doctor` lists them too.
+- `webOnly` for `metro.config.js` stops Metro from bundling Android and iOS by accident, for example with `eas update`. `init` adds it to Expo apps.
+- In apps without Expo, `init` makes `react-native start` and `react-native bundle` use `vite-native`.
+- `react-native vite-start` has the shortcuts of `vite-native dev`, and `vite-bundle` no longer ignores `--asset-catalog-dest`.
+
 ## 0.1.1 (2026-12-25)
 
 - An editor that is not installed no longer stops the dev server when you click a stack frame.

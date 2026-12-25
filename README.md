@@ -25,32 +25,23 @@ The package called just `vite-native` is somebody else's. Install this one first
 
 ### Expo
 
-Add the plugin to `app.json`:
-
-```json
-{
-  "expo": {
-    "plugins": ["@alfayez-dev/vite-native"]
-  }
-}
-```
-
-Then run your app:
-
 ```bash
+npx vite-native init
 npx expo prebuild
-npx vite-native android   # or ios
+npm run android           # or ios
 ```
 
-`npx vite-native dev` starts only the dev server, for an app that is already installed.
+`init` adds the plugin to `app.json` and changes your scripts from `expo` to `vite-native`. `npm start` starts only the dev server, for an app that is already installed. Expo's own commands still use Metro, which is [left for web](./docs/guides.md#keeping-metro-for-web).
 
 ### React Native without Expo
 
 ```bash
-npx vite-native init      # edits build.gradle and .xcode.env.local
+npx vite-native init      # edits build.gradle, .xcode.env.local and react-native.config.js
 npx vite-native doctor    # checks versions and setup
 npx vite-native android   # or ios
 ```
+
+`react-native start` and `react-native bundle` then use `vite-native` too.
 
 ### With a web app
 

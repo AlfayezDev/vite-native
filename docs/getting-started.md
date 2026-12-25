@@ -14,26 +14,27 @@ React Native's own files have Flow types, which `@babel/core` removes. Expo and 
 
 ## Expo
 
-Add the plugin to `app.json`:
-
-```json
-{
-  "expo": {
-    "plugins": ["@alfayez-dev/vite-native"]
-  }
-}
+```bash
+npx vite-native init
+npx expo prebuild
 ```
 
-`npx expo prebuild` then makes two edits:
+`init` changes three files:
+
+- `app.json` gets the plugin. If you have an `app.config.ts`, add `"@alfayez-dev/vite-native"` to `plugins` there yourself.
+- In `package.json`, scripts with `expo start` and `expo run:android` or `run:ios` become `vite-native dev`, `android` and `ios`. It leaves a script alone if a flag has no counterpart, such as `--tunnel`, and lists those that still use Metro.
+- `metro.config.js` stops Metro from bundling Android and iOS by accident. [Keeping Metro for web](./guides.md#keeping-metro-for-web) says why.
+
+`prebuild` then runs the plugin, which makes two edits:
 
 - `android/app/build.gradle` gets a `cliFile` and `bundleCommand = "bundle"` in its `react { ... }` block, so Gradle bundles with `vite-native`.
 - `ios/.xcode.env.local` gets `CLI_PATH` and `BUNDLE_COMMAND`, which do the same for Xcode.
 
 Both also load a small hook that lists the assets for `expo-updates`, which would otherwise start Metro for it. Gradle bundles again on every release build, because it cannot tell when the settings of `vite-native` changed. No Kotlin, Swift or Podfile is touched.
 
-EAS Build runs `prebuild` itself, so it should not need more than this. It has not been tested yet.
+EAS Build runs `prebuild` itself, so it should not need more than this. It has not been tested yet. Before every build it also bundles with Metro, which Gradle and Xcode then ignore. Set `EAS_BUILD_DISABLE_BUNDLE_JAVASCRIPT_STEP` to `"1"` under `env` in `eas.json` to save that time.
 
-To go back to Metro, set the plugin's `enabled` option to `false` and run `prebuild` again:
+To go back to Metro, undo the changes to `package.json` and `metro.config.js`, set the plugin's `enabled` option to `false` and run `prebuild` again:
 
 ```json
 ["@alfayez-dev/vite-native", { "enabled": false }]
@@ -42,11 +43,11 @@ To go back to Metro, set the plugin's `enabled` option to `false` and run `prebu
 Now run the app:
 
 ```bash
-npx vite-native android   # or ios: starts the dev server, then builds and opens the app
-npx vite-native dev       # only the dev server
+npm run android           # or ios: starts the dev server, then builds and opens the app
+npm start                 # only the dev server
 ```
 
-`dev` prints an `exp://` address for development builds. Expo Go should open it too, but that has not been tested.
+`npm start` prints an `exp://` address for development builds. Expo Go should open it too, but that has not been tested.
 
 ## React Native without Expo
 
@@ -57,12 +58,15 @@ npx vite-native android   # or ios
 
 `init` makes the same two edits as the Expo plugin. With `--vite-config` it also creates a `vite.config.ts`.
 
-React Native's own CLI gets two more commands:
+It also replaces `start` and `bundle` of React Native's CLI in `react-native.config.js`, so your scripts can stay as they are:
 
-```bash
-npx react-native vite-start --port 8081
-npx react-native vite-bundle --platform ios --dev false --bundle-output ios/main.jsbundle --assets-dest ios
+```js
+const { commands } = require("@alfayez-dev/vite-native/commands");
+
+module.exports = { commands };
 ```
+
+Without that file, the same two commands are there as `react-native vite-start` and `vite-bundle`.
 
 ### Editing the native projects yourself
 
