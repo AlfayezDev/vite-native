@@ -5,6 +5,7 @@ export type ViteNativeExpoPluginOptions = {
     /** Package name used by Gradle & Xcode to locate `dist/node/cli.js` (default `"@alfayez-dev/vite-native"`). */
     packageName?: string;
 };
+export declare const escapeRegExp: (text: string) => string;
 export declare function applyGradleViteBundler(contents: string, enableVite?: boolean, packageName?: string): string;
 export declare function applyXcodeViteEnv(contents: string, enableVite?: boolean, packageName?: string): string;
 export type ExpoConfigLike = Record<string, unknown> & {

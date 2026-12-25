@@ -6,16 +6,6 @@ export type RnCliStartArgs = {
     readonly host?: string;
     readonly resetCache?: boolean;
 };
-export type RnCliBundleArgs = {
-    readonly entryFile?: string;
-    readonly platform?: string;
-    readonly dev?: boolean;
-    readonly minify?: boolean;
-    readonly bundleOutput?: string;
-    readonly sourcemapOutput?: string;
-    readonly assetsDest?: string;
-    readonly bytecode?: boolean;
-    readonly resetCache?: boolean;
-};
-export declare function runRnCliStart(_argv: readonly string[], config: RnCliConfig, args: RnCliStartArgs): Promise<void>;
+export type RnCliBundleArgs = Readonly<Record<string, string | number | boolean | undefined>>;
+export declare function runRnCliStart(_argv: readonly string[], config: RnCliConfig, { port, host, resetCache }: RnCliStartArgs): Promise<void>;
 export declare function runRnCliBundle(_argv: readonly string[], config: RnCliConfig, args: RnCliBundleArgs): Promise<void>;

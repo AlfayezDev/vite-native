@@ -26,6 +26,7 @@ __export(expo_exports, {
   applyGradleViteBundler: () => applyGradleViteBundler,
   applyXcodeViteEnv: () => applyXcodeViteEnv,
   default: () => expo_default,
+  escapeRegExp: () => escapeRegExp,
   withViteNative: () => withViteNative
 });
 module.exports = __toCommonJS(expo_exports);
@@ -192,5 +193,6 @@ var expo_default = withViteNative;
   PACKAGE_NAME,
   applyGradleViteBundler,
   applyXcodeViteEnv,
+  escapeRegExp,
   withViteNative
 });
