@@ -19,7 +19,7 @@
 ## Vite 8 Plugin — `viteNative(options)`
 
 ```ts
-import { viteNative, type ViteNativePluginOptions } from "vite-native/vite";
+import { viteNative, type ViteNativePluginOptions } from "@alfayez-dev/vite-native/vite";
 ```
 
 | Option | Type | Default | Description |
@@ -61,13 +61,13 @@ import { viteNative, type ViteNativePluginOptions } from "vite-native/vite";
 
 ```ts
 // app.config.ts
-plugins: [["vite-native", { enabled: true, packageName: "vite-native" }]]
+plugins: [["@alfayez-dev/vite-native", { enabled: true, packageName: "@alfayez-dev/vite-native" }]]
 ```
 
 | Option | Type | Default | Description |
 |---|---|---|---|
 | `enabled` | `boolean` | `true` | Pass `false` to idempotently strip Vite Gradle/Xcode blocks and revert to Metro |
-| `packageName` | `string` | `"vite-native"` | Package name resolved by Gradle & Xcode to locate `dist/node/cli.js` |
+| `packageName` | `string` | `"@alfayez-dev/vite-native"` | Package name resolved by Gradle & Xcode to locate `dist/node/cli.js` |
 
 ---
 
@@ -121,7 +121,7 @@ plugins: [["vite-native", { enabled: true, packageName: "vite-native" }]]
 Non-React native renderers (such as `expo-svelte`) can reuse the entire Vite 8 / Rolldown + Hermes engine by passing a `NativeFrameworkAdapter`:
 
 ```ts
-import { buildNativeBundle, type NativeFrameworkAdapter } from "vite-native";
+import { buildNativeBundle, type NativeFrameworkAdapter } from "@alfayez-dev/vite-native";
 
 const customAdapter: NativeFrameworkAdapter = {
   name: "my-renderer",

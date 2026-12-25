@@ -2,10 +2,12 @@ import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join } from "node:path";
 
+export const PACKAGE_NAME = "@alfayez-dev/vite-native";
+
 export type ViteNativeExpoPluginOptions = {
   /** Enable Vite 8 / Rolldown bundler for Android Gradle and iOS Xcode builds (default `true`). */
   enabled?: boolean;
-  /** Package name used by Gradle & Xcode to locate `dist/node/cli.js` (default `"vite-native"`). */
+  /** Package name used by Gradle & Xcode to locate `dist/node/cli.js` (default `"@alfayez-dev/vite-native"`). */
   packageName?: string;
 };
 
@@ -48,7 +50,7 @@ function findMatchingBrace(text: string, openIndex: number): number {
   return -1;
 }
 
-export function applyGradleViteBundler(contents: string, enableVite = true, packageName = "vite-native"): string {
+export function applyGradleViteBundler(contents: string, enableVite = true, packageName = PACKAGE_NAME): string {
   let stripped = contents.replace(blockPattern(GRADLE_BEGIN, GRADLE_END), "");
   stripped = stripped.replace(
     new RegExp(
@@ -89,7 +91,7 @@ export function applyGradleViteBundler(contents: string, enableVite = true, pack
   return next;
 }
 
-export function applyXcodeViteEnv(contents: string, enableVite = true, packageName = "vite-native"): string {
+export function applyXcodeViteEnv(contents: string, enableVite = true, packageName = PACKAGE_NAME): string {
   const stripped = contents.replace(
     new RegExp(`${escapeRegExp(XCODE_BEGIN)}[\\s\\S]*?${escapeRegExp(XCODE_END)}\\n?`),
     "",
@@ -162,7 +164,7 @@ export const withViteNative: ExpoConfigPlugin<ViteNativeExpoPluginOptions | unde
     throw new Error(`vite-native/expo: \`packageName\` must be a non-empty string`);
   }
   const enabled = options?.enabled !== false;
-  const packageName = options?.packageName ?? "vite-native";
+  const packageName = options?.packageName ?? PACKAGE_NAME;
   const configPlugins = requireExpoConfigPlugins(config._internal?.projectRoot);
 
   let next = configPlugins.withAppBuildGradle(config, (cfg) => {

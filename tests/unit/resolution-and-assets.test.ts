@@ -292,7 +292,7 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
   test("Expo config plugin Gradle & Xcode patchers are idempotent and cleanly reversible", () => {
     const gradle = `android {\n}\n\nreact {\n    autolinkLibrariesWithApp()\n}\n`;
     const once = applyGradleViteBundler(gradle, true);
-    expect(once).toContain(`require.resolve('vite-native/package.json')`);
+    expect(once).toContain(`require.resolve('@alfayez-dev/vite-native/package.json')`);
     expect(once).toContain(`bundleCommand = "bundle"`);
     expect(once).toContain(`BundleHermesCTask`);
     expect(applyGradleViteBundler(once, true)).toBe(once);

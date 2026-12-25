@@ -21,21 +21,21 @@ Vite 8 / Rolldown dev server, Rust Oxc React Fast Refresh, and Hermes bytecode b
 ## Install
 
 ```bash
-pnpm add -D github:AlfayezDev/vite-native vite
+pnpm add -D @alfayez-dev/vite-native vite
 ```
 
-> Not on npm yet. The npm package called `vite-native` is a different project, so install from GitHub, and run `npx vite-native` only in an app that has it installed.
+> The npm package called `vite-native` is a different project. Install `@alfayez-dev/vite-native` before you run `npx vite-native`, or npx downloads that other package.
 
 ## Pick Your Setup
 
 ### 1. Expo (Expo Go, Dev Client & EAS Build)
 
-Add `"vite-native"` to `app.json` or `app.config.ts`:
+Add `"@alfayez-dev/vite-native"` to `app.json` or `app.config.ts`:
 
 ```json
 {
   "expo": {
-    "plugins": ["vite-native"]
+    "plugins": ["@alfayez-dev/vite-native"]
   }
 }
 ```
@@ -53,7 +53,7 @@ Serve Web (`:5173`) and Native (`:8081`) from **one** `vite dev` process sharing
 
 ```ts
 import { defineConfig } from "vite";
-import { viteNative } from "vite-native/vite";
+import { viteNative } from "@alfayez-dev/vite-native/vite";
 
 export default defineConfig({
   plugins: [viteNative()],

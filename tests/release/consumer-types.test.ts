@@ -15,7 +15,8 @@ describe("Release: Consumer E2E Type Safety (`dist/types/`) & Plain Node Packagi
         JSON.stringify({ name: "consumer-typecheck", private: true, type: "module" }),
       );
       symlinkWorkspacePackages(consumerDir, ["vite", "@jridgewell", "@types"]);
-      symlinkSync(repoRoot, join(consumerDir, "node_modules", "vite-native"));
+      mkdirSync(join(consumerDir, "node_modules/@alfayez-dev"), { recursive: true });
+      symlinkSync(repoRoot, join(consumerDir, "node_modules/@alfayez-dev/vite-native"));
 
       writeFileSync(
         join(consumerDir, "check.ts"),
@@ -31,13 +32,13 @@ describe("Release: Consumer E2E Type Safety (`dist/types/`) & Plain Node Packagi
   type HmrServerMessage,
   type NativeFrameworkAdapter,
   type ViteNativePluginOptions,
-} from "vite-native";
-import { viteNative as viteSub } from "vite-native/vite";
-import withExpo, { applyGradleViteBundler, applyXcodeViteEnv } from "vite-native/expo";
-import { startNativeDevServer as startSrv } from "vite-native/server";
-import { buildNativeBundle as buildSub } from "vite-native/bundler";
-import type { NativePlatform } from "vite-native/adapter";
-import { parseHmrServerMessage, assertNativePlatform } from "vite-native/protocol";
+} from "@alfayez-dev/vite-native";
+import { viteNative as viteSub } from "@alfayez-dev/vite-native/vite";
+import withExpo, { applyGradleViteBundler, applyXcodeViteEnv } from "@alfayez-dev/vite-native/expo";
+import { startNativeDevServer as startSrv } from "@alfayez-dev/vite-native/server";
+import { buildNativeBundle as buildSub } from "@alfayez-dev/vite-native/bundler";
+import type { NativePlatform } from "@alfayez-dev/vite-native/adapter";
+import { parseHmrServerMessage, assertNativePlatform } from "@alfayez-dev/vite-native/protocol";
 
 const platform: NativePlatform = assertNativePlatform("ios", "consumer");
 const opts: ViteNativePluginOptions = { port: 8081, platforms: [platform], worklets: "auto" };
@@ -162,7 +163,7 @@ void [
         encoding: "utf8",
       });
       expect(initRes.status).toBe(0);
-      expect(readFileSync(join(root, "app.json"), "utf8")).toContain(`"vite-native"`);
+      expect(readFileSync(join(root, "app.json"), "utf8")).toContain(`"@alfayez-dev/vite-native"`);
       expect(readFileSync(join(root, "android/app/build.gradle"), "utf8")).toContain(`bundleCommand = "bundle"`);
       expect(readFileSync(join(root, "ios/.xcode.env.local"), "utf8")).toContain(`export BUNDLE_COMMAND="bundle"`);
 

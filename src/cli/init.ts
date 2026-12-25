@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { applyGradleViteBundler, applyXcodeViteEnv } from "../plugins/expo.ts";
+import { applyGradleViteBundler, applyXcodeViteEnv, PACKAGE_NAME } from "../plugins/expo.ts";
 
 export function runInit(projectRoot: string, args: readonly string[] = []): number {
   const absRoot = resolve(projectRoot);
@@ -12,11 +12,11 @@ export function runInit(projectRoot: string, args: readonly string[] = []): numb
       const json = JSON.parse(readFileSync(appJsonPath, "utf8")) as { expo?: { plugins?: unknown[] } };
       if (json.expo) {
         const plugins = Array.isArray(json.expo.plugins) ? json.expo.plugins : [];
-        const hasPlugin = plugins.some((p) => p === "vite-native" || (Array.isArray(p) && p[0] === "vite-native"));
+        const hasPlugin = plugins.some((p) => p === PACKAGE_NAME || (Array.isArray(p) && p[0] === PACKAGE_NAME));
         if (!hasPlugin) {
-          json.expo.plugins = [...plugins, "vite-native"];
+          json.expo.plugins = [...plugins, PACKAGE_NAME];
           writeFileSync(appJsonPath, `${JSON.stringify(json, null, 2)}\n`);
-          actions.push(`Added "vite-native" to app.json expo.plugins`);
+          actions.push(`Added "${PACKAGE_NAME}" to app.json expo.plugins`);
         }
       }
     } catch {
@@ -51,7 +51,7 @@ export function runInit(projectRoot: string, args: readonly string[] = []): numb
   if (!hasViteConfig && args.includes("--vite-config")) {
     writeFileSync(
       join(absRoot, "vite.config.ts"),
-      `import { defineConfig } from "vite";\nimport { viteNative } from "vite-native/vite";\n\nexport default defineConfig({\n  plugins: [viteNative()],\n});\n`,
+      `import { defineConfig } from "vite";\nimport { viteNative } from "${PACKAGE_NAME}/vite";\n\nexport default defineConfig({\n  plugins: [viteNative()],\n});\n`,
     );
     actions.push("Created vite.config.ts");
   }

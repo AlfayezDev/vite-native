@@ -1,5 +1,5 @@
 {
-  "name": "vite-native",
+  "name": "@alfayez-dev/vite-native",
   "version": "0.1.0",
   "description": "Vite 8 / Rolldown dev server, React Fast Refresh, and Hermes bundler for Expo and React Native (zero Metro).",
   "type": "module",
@@ -73,6 +73,9 @@
   },
   "bin": {
     "vite-native": "./dist/node/cli.js"
+  },
+  "publishConfig": {
+    "access": "public"
   },
   "files": [
     "src/react-native/hmr-client.ts",

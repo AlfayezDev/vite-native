@@ -3,10 +3,10 @@
 `vite-native` requires **Node 22+**, **Vite 8+**, and **React Native 0.84+** (Expo SDK 56+). It ships zero native C++/Kotlin/Swift code—it is a pure JavaScript/TypeScript devDependency that plugs into React Native's existing Gradle, Xcode, and `:8081` packager hooks.
 
 ```bash
-pnpm add -D github:AlfayezDev/vite-native vite
+pnpm add -D @alfayez-dev/vite-native vite
 ```
 
-> Not on npm yet. The npm package called `vite-native` is a different project, so install from GitHub, and run `npx vite-native` only in an app that has it installed.
+> The npm package called `vite-native` is a different project. Install `@alfayez-dev/vite-native` before you run `npx vite-native`, or npx downloads that other package.
 
 Older React Native versions are refused with an error: their Hermes cannot run classes or private fields, which `vite-native` leaves in the output. `npx vite-native doctor` checks the versions of an app.
 
@@ -18,12 +18,12 @@ Older React Native versions are refused with an error: their Hermes cannot run c
 
 ### Configure the Expo Config Plugin
 
-Add `"vite-native"` to `plugins` in `app.json` or `app.config.ts`:
+Add `"@alfayez-dev/vite-native"` to `plugins` in `app.json` or `app.config.ts`:
 
 ```json
 {
   "expo": {
-    "plugins": ["vite-native"]
+    "plugins": ["@alfayez-dev/vite-native"]
   }
 }
 ```
@@ -36,7 +36,7 @@ import type { ExpoConfig } from "expo/config";
 export default (): ExpoConfig => ({
   name: "MyApp",
   slug: "my-app",
-  plugins: [["vite-native", { enabled: true }]],
+  plugins: [["@alfayez-dev/vite-native", { enabled: true }]],
 });
 ```
 
@@ -44,7 +44,7 @@ export default (): ExpoConfig => ({
 
 When you run `npx expo prebuild` (locally or during **EAS Build**), `vite-native/expo` applies two surgical, idempotent edits:
 
-1. **`android/app/build.gradle`**: Sets `cliFile` (resolved via `require.resolve('vite-native/package.json')`) and `bundleCommand = "bundle"` at the end of `react { ... }`, preloads a hook into `nodeExecutableAndArgs` so `expo-updates` lists assets without Metro, and disables stale Metro input caching on `BundleHermesCTask`.
+1. **`android/app/build.gradle`**: Sets `cliFile` (resolved via `require.resolve('@alfayez-dev/vite-native/package.json')`) and `bundleCommand = "bundle"` at the end of `react { ... }`, preloads a hook into `nodeExecutableAndArgs` so `expo-updates` lists assets without Metro, and disables stale Metro input caching on `BundleHermesCTask`.
 2. **`ios/.xcode.env.local`**: Exports `CLI_PATH` and `BUNDLE_COMMAND="bundle"` so Xcode's `react-native-xcode.sh` invokes `vite-native bundle`, and adds the same hook to `NODE_OPTIONS`.
 
 It **never** edits `MainApplication.kt`, `MainActivity.kt`, `AppDelegate.swift`, `Podfile`, `settings.gradle`, or autolinking—so every Expo module, New Architecture Fabric view, and `expo-dev-client` works unmodified.
@@ -107,12 +107,12 @@ If you prefer patching Gradle/Xcode by hand instead of running `vite-native init
 
 - **Android (`android/app/build.gradle`, inside `react { ... }`):**
   ```groovy
-  cliFile = new File(new File(["node", "--print", "require.resolve('vite-native/package.json')"].execute(null, rootDir).text.trim()).getParentFile(), "dist/node/cli.js")
+  cliFile = new File(new File(["node", "--print", "require.resolve('@alfayez-dev/vite-native/package.json')"].execute(null, rootDir).text.trim()).getParentFile(), "dist/node/cli.js")
   bundleCommand = "bundle"
   ```
 - **iOS (`ios/.xcode.env.local`):**
   ```bash
-  export CLI_PATH="$("$NODE_BINARY" --print "require('path').join(require('path').dirname(require.resolve('vite-native/package.json')), 'dist/node/cli.js')")"
+  export CLI_PATH="$("$NODE_BINARY" --print "require('path').join(require('path').dirname(require.resolve('@alfayez-dev/vite-native/package.json')), 'dist/node/cli.js')")"
   export BUNDLE_COMMAND="bundle"
   ```
 
@@ -126,7 +126,7 @@ If your repo shares code between Web and React Native, mount `viteNative()` dire
 
 ```ts
 import { defineConfig } from "vite";
-import { viteNative } from "vite-native/vite";
+import { viteNative } from "@alfayez-dev/vite-native/vite";
 
 export default defineConfig({
   resolve: {
