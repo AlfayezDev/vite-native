@@ -19,11 +19,12 @@ npx vite-native init
 npx expo prebuild
 ```
 
-`init` changes three files:
+`init` changes four files:
 
 - `app.json` gets the plugin. If you have an `app.config.ts`, add `"@alfayez-dev/vite-native"` to `plugins` there yourself.
 - In `package.json`, scripts with `expo start` and `expo run:android` or `run:ios` become `vite-native dev`, `android` and `ios`. It leaves a script alone if a flag has no counterpart, such as `--tunnel`, and lists those that still use Metro.
 - `metro.config.js` stops Metro from bundling Android and iOS by accident. [Keeping Metro for web](./guides.md#keeping-metro-for-web) says why.
+- `.gitignore` gets `.vite-native/`, the folder of the caches.
 
 `prebuild` then runs the plugin, which makes two edits:
 
@@ -46,6 +47,8 @@ Now run the app:
 npm run android           # or ios: starts the dev server, then builds and opens the app
 npm start                 # only the dev server
 ```
+
+If the dev server is already running in another terminal, `npm run android` and `ios` use that one.
 
 `npm start` prints an `exp://` address for development builds. Expo Go should open it too, but that has not been tested.
 

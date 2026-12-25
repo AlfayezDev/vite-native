@@ -67,7 +67,7 @@ viteNative({ assetExtensions: [".glsl"] });
 | `vite-native bundle` | What Gradle and Xcode run for a release build | `--platform`, `--dev`, `--entry-file`, `--bundle-output`, `--sourcemap-output`, `--assets-dest`, `--asset-catalog-dest`, `--minify`, `--bytecode`, `--keep-js`, `--max-workers`, `--reset-cache`, `--report` |
 | `vite-native build` | Writes bytecode and assets to `.vite-native/dist` | `--platform`, `--dev`, `--entry-file`, `--out-dir`, `--no-bytecode`, `--keep-js`, `--reset-cache`, `--report` |
 | `vite-native export` | Writes an [update](./guides.md#publishing-updates) for `expo-updates` to `dist` | `--platform`, `--output-dir`, `--entry-file`, `--no-bytecode`, `--embedded-manifest`, `--reset-cache` |
-| `vite-native init` | Sets up `app.json`, `package.json`, `metro.config.js`, `react-native.config.js`, Gradle and Xcode, as far as your app has them | `--vite-config` |
+| `vite-native init` | Sets up `app.json`, `package.json`, `metro.config.js`, `react-native.config.js`, `.gitignore`, Gradle and Xcode, as far as your app has them | `--vite-config` |
 | `vite-native doctor` | Checks versions and setup | |
 
 React Native apps have port 8081 compiled in. `vite-native android --port 8090` builds the other port into the debug app. An app built without it keeps loading from 8081, whatever port the dev server uses.
