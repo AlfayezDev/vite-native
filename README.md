@@ -1,36 +1,31 @@
 # vite-native
 
-Vite 8 / Rolldown dev server, Rust Oxc React Fast Refresh, and Hermes bytecode bundler for **Expo** and **bare React Native** apps—zero Metro required.
+Bundle your Expo or React Native app with Vite instead of Metro. It replaces both the dev server and the release bundler, on Android and iOS. Your native code stays as it is.
 
-## Measured vs. Metro (React Native 0.89 · Expo 59 · 404 User Modules)
+| An app with 404 files | Metro | vite-native |
+|---|---:|---:|
+| Fast Refresh, from saving a file to sending the update | 172 ms | 11 ms |
+| Dev server and first bundle, with a cache | 918 ms | 102 ms |
+| Dev server and first bundle, without | 3.4 s | 1.4 s |
+| Release bundle, without a cache | 4.1 s | 1.1 s |
+| Release bundle, with a cache | 700 ms | 445 ms |
+| Hermes bytecode | 1,237 KB | 1,230 KB |
 
-| Metric | Metro | `vite-native` | Difference |
-|---|---:|---:|---|
-| Fast Refresh, leaf component (p50) | 172 ms | 11 ms | **15.6× faster** |
-| Dev server, warm start + first bundle | 918 ms | 102 ms | **9.0× faster** |
-| Dev server, cold start + first bundle | 3,362 ms | 1,412 ms | **2.4× faster** |
-| Release JS bundle, cold | 4,088 ms | 1,145 ms | **3.6× faster** |
-| Release JS bundle, warm (p50) | 700 ms | 445 ms | **1.6× faster** |
-| Release JS size (minified) | 1,025 KB | 769 KB | -25.0% |
-| Release `.hbc` size | 1,237 KB | 1,230 KB | -0.6% |
-
-**On a 4,600-module production app** with React Compiler on (Expo's default template), a cold release build took 10.9 s against Metro's 22.1 s, and the `.hbc` was 19% smaller. A repeat build is slower than Metro's: 3.2 s against 2.4 s.
-
-*Measured via `pnpm bench` on Linux (Ryzen 7 7800X3D, Node v26.14.0). Both bundlers include identical RN + Expo streams polyfills and invoke the same `hermesc -O` compiler. See [`docs/performance.md`](./docs/performance.md) for the full methodology, starter & medium tiers, and tradeoffs.*
+Bigger apps look different. In a production app with 4,600 modules and React Compiler, a first release bundle took 10.9 s instead of 22.1 s, and the bytecode was 19% smaller. But Metro was faster at bundling it a second time, 2.4 s against 3.2 s. [Performance](./docs/performance.md) has all the numbers and how to measure your own.
 
 ## Install
 
+You need Node 22, Vite 8 and React Native 0.84 (Expo 56), or later versions.
+
 ```bash
-pnpm add -D @alfayez-dev/vite-native vite
+npm install --save-dev @alfayez-dev/vite-native vite
 ```
 
-> The npm package called `vite-native` is a different project. Install `@alfayez-dev/vite-native` before you run `npx vite-native`, or npx downloads that other package.
+The package called just `vite-native` is somebody else's. Install this one first, because `npx vite-native` downloads the other one if it finds nothing in your app.
 
-## Pick Your Setup
+### Expo
 
-### 1. Expo (Expo Go, Dev Client & EAS Build)
-
-Add `"@alfayez-dev/vite-native"` to `app.json` or `app.config.ts`:
+Add the plugin to `app.json`:
 
 ```json
 {
@@ -40,16 +35,26 @@ Add `"@alfayez-dev/vite-native"` to `app.json` or `app.config.ts`:
 }
 ```
 
+Then run your app:
+
 ```bash
 npx expo prebuild
-npx vite-native dev      # :8081 dev server (Expo Go, Dev Client & bare RN)
-npx vite-native android  # starts Vite dev server + expo run:android
-npx vite-native ios      # starts Vite dev server + expo run:ios
+npx vite-native android   # or ios
 ```
 
-### 2. Universal Web + Native (`vite.config.ts`)
+`npx vite-native dev` starts only the dev server, for an app that is already installed.
 
-Serve Web (`:5173`) and Native (`:8081`) from **one** `vite dev` process sharing one file watcher, `resolve.alias`, `define`, and `.env`:
+### React Native without Expo
+
+```bash
+npx vite-native init      # edits build.gradle and .xcode.env.local
+npx vite-native doctor    # checks versions and setup
+npx vite-native android   # or ios
+```
+
+### With a web app
+
+Add the plugin to `vite.config.ts`, and `vite dev` serves the web app on port 5173 and the native one on 8081:
 
 ```ts
 import { defineConfig } from "vite";
@@ -60,19 +65,15 @@ export default defineConfig({
 });
 ```
 
-### 3. Bare React Native
+## What works
 
-```bash
-npx vite-native init     # patches android/app/build.gradle & ios/.xcode.env.local
-npx vite-native doctor   # checks Vite 8, RN, hermesc, entry & Metro migration hints
-npx vite-native dev
-```
+Expo Router, Reanimated and Worklets, React Compiler, React Native DevTools, source maps, Vite plugins and `expo-updates`. If something behaves differently than with Metro, that is a bug, unless it is one of the [known differences](./docs/guides.md#differences-from-metro). The tests bundle the same code with both and compare what it does.
 
-Bare React Native CLI commands are also exported via `react-native.config.js` (`npx react-native vite-start` / `npx react-native vite-bundle`).
+NativeWind, DOM components (`"use dom"`) and `expo-widgets` do not work yet. `eas update` needs [one more command](./docs/guides.md#publishing-updates). EAS, Expo Go and physical iPhones have not been tested. If you try one, please [open an issue](https://github.com/AlfayezDev/vite-native/issues) with what you find.
 
 ## Documentation
 
-- **[Getting Started](./docs/getting-started.md)** — Complete setup for Expo, bare React Native, and universal Web + Native apps.
-- **[Guides & Metro Migration](./docs/guides.md)** — `expo-router`, Reanimated/Worklets, React Compiler, assets, monorepos/pnpm, debugging, and `metro.config.js` → `vite.config.ts` migration table.
-- **[Performance vs. Metro](./docs/performance.md)** — Stage-by-stage architectural breakdown, reproducible benchmark suite (`pnpm bench`), bundle-size analysis, and honest tradeoffs.
-- **[API, CLI & Protocol Reference](./docs/reference.md)** — All plugin options, CLI commands, `vite-native/protocol` wire schemas, and custom `NativeFrameworkAdapter` guide.
+- [Getting started](./docs/getting-started.md): setup, and what it changes in your project
+- [Guides](./docs/guides.md): moving from Metro, Expo Router, Worklets, assets, monorepos, updates
+- [Reference](./docs/reference.md): options, commands, and adapters for other frameworks
+- [Performance](./docs/performance.md): measurements, and where Metro is faster

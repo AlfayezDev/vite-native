@@ -1,136 +1,106 @@
-# API, CLI & Protocol Reference
+# Reference
 
-## Package Exports
+- [Options of the Vite plugin](#options-of-the-vite-plugin)
+- [Options of the Expo plugin](#options-of-the-expo-plugin)
+- [Commands](#commands)
+- [Imports](#imports)
+- [Adapters for other frameworks](#adapters-for-other-frameworks)
+- [What the dev server answers](#what-the-dev-server-answers)
 
-| Subpath | Format | Purpose |
-|---|---|---|
-| `vite-native` | ESM + `.d.ts` | Unified barrel: `viteNative`, `withViteNative`, `startNativeDevServer`, `buildNativeBundle`, `compileToHermesBytecode`, `findHermesc`, `reactNativeAdapter`, and all public types |
-| `vite-native/vite` | ESM + `.d.ts` | `viteNative(options)` Vite 8 plugin |
-| `vite-native/expo` / `vite-native/app.plugin` | CJS + ESM + `.d.ts` | `withViteNative` Expo Config Plugin + `applyGradleViteBundler` / `applyXcodeViteEnv` |
-| `vite-native/server` | ESM + `.d.ts` | `startNativeDevServer(options)` programmatic dev server |
-| `vite-native/bundler` | ESM + `.d.ts` | `buildNativeBundle(options)`, `compileToHermesBytecode()`, `findHermesc()` |
-| `vite-native/adapter` | ESM + `.d.ts` | `NativeFrameworkAdapter` & option types for custom renderers |
-| `vite-native/protocol` | ESM + `.d.ts` | Shared HTTP/WS wire types & runtime parsers (`parseHmrServerMessage`, `parseHmrClientMessage`, `parseSymbolicateRequest`, `assertNativePlatform`, ...) |
-| `vite-native/hmr-client` | TS source + `.d.ts` | Device-side `HMRClient` implementing `HMRClientNativeInterface` |
-| `vite-native/react-native.config` | ESM | Bare React Native Community CLI plugin (`vite-start`, `vite-bundle`) |
-
----
-
-## Vite 8 Plugin — `viteNative(options)`
+## Options of the Vite plugin
 
 ```ts
-import { viteNative, type ViteNativePluginOptions } from "@alfayez-dev/vite-native/vite";
+// vite.config.ts
+import { viteNative } from "@alfayez-dev/vite-native/vite";
+
+viteNative({ assetExtensions: [".glsl"] });
 ```
 
-| Option | Type | Default | Description |
+`vite-native dev`, `bundle`, `build` and `export` read them from `vite.config` too.
+
+| Option | Type | Default | |
 |---|---|---|---|
-| `platforms` | `readonly ("ios" \| "android")[]` | `["android", "ios"]` | Native Vite 8 environments enabled during `vite dev` |
-| `port` | `number \| "shared"` | `8081` | Port for the RN/Expo protocol. Uses a sidecar listener when Vite web runs on another port, or `"shared"` to mount on Vite's own port |
-| `host` | `string` | `"0.0.0.0"` | Bind address for the sidecar listener |
-| `entryFile` | `string` | auto | Explicit entry file relative to project root (defaults to `package.json` `main` / `index.*` / pnpm-safe `expo/AppEntry`) |
-| `fastRefresh` | `boolean` | `true` | Rust Oxc React Fast Refresh instrumentation + boundary runtime in dev |
-| `worklets` | `boolean \| "auto" \| { enabled?, include?, all? }` | `"auto"` | Selective Babel pass for `react-native-worklets/plugin` or `react-native-reanimated/plugin` |
-| `reactCompiler` | `boolean \| "auto" \| Record<string, unknown>` | `"auto"` | Auto-detects `experiments.reactCompiler` in `app.config` and runs `babel-plugin-react-compiler` |
-| `babel` | `{ plugins?, include?, exclude? }` | — | Scoped custom Babel plugin escape hatch |
-| `routerRoot` | `string` | auto | Override `expo-router` app directory (`app/` or `src/app/`) |
-| `routerImportMode` | `"sync" \| "lazy"` | `"sync"` | `process.env.EXPO_ROUTER_IMPORT_MODE` value for `expo-router` |
-| `assetExtensions` | `readonly string[]` | `[]` | Extensions to add to the built-in asset types. `"!.svg"` removes one, so a plugin can handle it |
-| `treeShakeReactNativeImports` | `boolean` | `!dev` | Rewrite `import { View, ... } from "react-native"` to deep subpaths |
-| `maxWorkers` | `number` | up to `4` | Most threads that may run Babel at once, when many files need it |
-| `css` | `"ignore" \| "error"` | `"ignore"` | Fallback for unhandled `.css` imports on native |
-| `singletons` | `readonly string[]` | RN/React/Expo core | Additional package names pinned to resolve from `<root>/package.json` |
-| `resolve.conditions` | `readonly string[]` | `[]` | Extra conditions for `exports` in `package.json`, like Metro's `unstable_conditionNames`. `react-native` and `import` or `require` always apply |
-| `resolve.mainFields` | `readonly string[]` | `["react-native", "browser", "main"]` | Fields of `package.json` that name the main file. Adding `"module"` can make bundles smaller, but uses files that Metro does not |
-| `resolve.exportsFromPackageRoot` | `boolean` | as Expo or React Native | Metro's `unstable_resolveExportsFromPackageRoot` and `unstable_applyBrowserSpecAfterExports`: on since Expo 59 and React Native 0.89 |
-| `resolve.extraNodeModules` | `Record<string, string>` | `{}` | Paths or package names to use for packages that are not installed, like Metro's `extraNodeModules` |
-| `stubbedPackages` / `stubbedFiles` / `stubbedDirectories` | `readonly string[]` | `[]` | Modules replaced with runtime-throwing stubs in native bundles |
-| `env` | `Record<string, string>` | `{}` | Extra public env variables inlined onto `process.env` & `import.meta.env` |
-| `cacheDir` | `string` | `.vite-native/cache` | Persistent SHA-256 disk transform cache directory |
-| `resetCache` | `boolean` | `false` | Bypass reading persistent transform caches |
-| `devMiddleware` | `boolean` | `NODE_ENV !== "test"` | Mount `@react-native/dev-middleware` for Hermes Chrome DevTools |
-| `onDeviceLog` | `(platform, level, args) => void` | console logger | Custom handler for device `console.*` log relay |
-| `target` | `"web" \| "native"` | `"web"` | When `"native"`, `vite build` builds a native Hermes bundle for `buildPlatform` |
-| `buildPlatform` | `"ios" \| "android"` | `"android"` | Target platform when `target: "native"` |
-| `alias` | `Record<string, string>` | `{}` | Native-only module aliases (merged over shared Vite `resolve.alias`, automatically stripping web-only `react-native-web` remaps) |
-| `bytecode` | `boolean` | `true` | Emit `.hbc` bytecode via `hermesc` when `target: "native"` |
-| `adapter` | `NativeFrameworkAdapter` | `reactNativeAdapter()` | Custom framework adapter |
+| `entryFile` | `string` | `main` in `package.json`, or `index` | Relative to the app |
+| `platforms` | `("ios" \| "android")[]` | both | What `vite dev` serves |
+| `port` | `number \| "shared"` | `8081` | Where apps connect. `"shared"` uses the port of the web app |
+| `host` | `string` | `"0.0.0.0"` | The address to listen on |
+| `fastRefresh` | `boolean` | `true` | |
+| `devMiddleware` | `boolean` | `true` | React Native DevTools. Off with `NODE_ENV=test` |
+| `onDeviceLog` | `(platform, level, args) => void` | prints them | Receives the `console` calls of the app |
+| `worklets` | `boolean \| "auto" \| { enabled?, include?, all? }` | `"auto"` | The [Worklets plugin](./guides.md#reanimated-and-worklets). `all` runs it on every file of yours |
+| `reactCompiler` | `boolean \| "auto" \| object` | `"auto"` | [React Compiler](./guides.md#react-compiler-and-other-babel-plugins), or its options |
+| `babel` | `{ plugins?, include?, exclude? }` | | Other Babel plugins, and the files they run on |
+| `maxWorkers` | `number` | up to `4` | Most threads that may run Babel at once |
+| `routerRoot` | `string` | from the app config, `app` or `src/app` | The folder of the Expo Router routes |
+| `routerImportMode` | `"sync" \| "lazy"` | `"sync"` | `"lazy"` loads each route when it is opened |
+| `assetExtensions` | `string[]` | `[]` | More types of assets. `"!.svg"` removes one |
+| `css` | `"ignore" \| "error"` | `"ignore"` | What to do with `.css` imports that no plugin handles |
+| `alias` | `Record<string, string>` | `{}` | Aliases for native code only, on top of `resolve.alias` |
+| `singletons` | `string[]` | React, React Native, Expo | More packages that must only exist once |
+| `resolve.conditions` | `string[]` | `[]` | More conditions for `exports` in `package.json`, like Metro's `unstable_conditionNames` |
+| `resolve.mainFields` | `string[]` | `["react-native", "browser", "main"]` | Adding `"module"` can make bundles smaller, but uses other files than Metro |
+| `resolve.extraNodeModules` | `Record<string, string>` | `{}` | Paths or packages to use for packages that are not installed |
+| `resolve.exportsFromPackageRoot` | `boolean` | as Expo or React Native | Metro's `unstable_resolveExportsFromPackageRoot` and `unstable_applyBrowserSpecAfterExports`, which are on since Expo 59 and React Native 0.89 |
+| `treeShakeReactNativeImports` | `boolean` | in release builds | Imports only what you use from `react-native` |
+| `stubbedPackages`, `stubbedFiles`, `stubbedDirectories` | `string[]` | `[]` | What to leave out. Using it throws an error in the app |
+| `env` | `Record<string, string>` | `{}` | More variables for `process.env` and `import.meta.env` |
+| `cacheDir` | `string` | `.vite-native/cache` | |
+| `resetCache` | `boolean` | `false` | Ignores what earlier builds cached |
+| `target` | `"web" \| "native"` | `"web"` | With `"native"`, `vite build` makes a native bundle |
+| `buildPlatform` | `"ios" \| "android"` | `"android"` | The platform of that bundle |
+| `bytecode` | `boolean` | `true` | Whether that bundle is Hermes bytecode |
+| `adapter` | `NativeFrameworkAdapter` | React | See [below](#adapters-for-other-frameworks) |
 
----
+## Options of the Expo plugin
 
-## Expo Config Plugin — `withViteNative`
-
-```ts
-// app.config.ts
-plugins: [["@alfayez-dev/vite-native", { enabled: true, packageName: "@alfayez-dev/vite-native" }]]
-```
-
-| Option | Type | Default | Description |
+| Option | Type | Default | |
 |---|---|---|---|
-| `enabled` | `boolean` | `true` | Pass `false` to idempotently strip Vite Gradle/Xcode blocks and revert to Metro |
-| `packageName` | `string` | `"@alfayez-dev/vite-native"` | Package name resolved by Gradle & Xcode to locate `dist/node/cli.js` |
+| `enabled` | `boolean` | `true` | `false` goes back to Metro at the next `prebuild` |
+| `packageName` | `string` | `"@alfayez-dev/vite-native"` | The package that Gradle and Xcode look for |
 
----
+## Commands
 
-## CLI Reference (`vite-native`)
-
-| Command | Description | Key Flags |
+| Command | | Flags |
 |---|---|---|
-| `vite-native dev` (alias `start`) | Start `:8081` Vite 8 dev server for iOS, Android, Expo Go & Dev Client | `--port`, `-p`, `--host` (default: all interfaces), `--entry-file`, `--reset-cache` |
-| `vite-native bundle` | Drop-in React Native Gradle (`BundleHermesCTask`) & Xcode (`react-native-xcode.sh`) bundle hook | `--platform`, `--dev`, `--entry-file`, `--bundle-output`, `--sourcemap-output`, `--assets-dest`, `--asset-catalog-dest`, `--minify`, `--bytecode`, `--keep-js`, `--max-workers`, `--reset-cache`, `--report` |
-| `vite-native build` | Standalone Hermes `.hbc` release build + `manifest.json` | `--platform android\|ios`, `--dev`, `--no-bytecode`, `--entry-file`, `--out-dir`, `--report`, `--keep-js`, `--reset-cache` |
-| `vite-native export` | Export Expo Updates / OTA-compatible bundles (`metadata.json`, `.hbc`, hashed `assets/`, optional `app.manifest`) | `--platform android\|ios\|all`, `--output-dir`, `--entry-file`, `--no-bytecode`, `--embedded-manifest`, `--reset-cache` |
-| `vite-native android` / `vite-native ios` | Start Vite dev server and launch `expo run:*` or `react-native run-*` | `--port`, `--host`, `--entry-file`, `--reset-cache`, plus passthrough flags |
-| `vite-native init` | Wire `app.json`, `android/app/build.gradle`, and `ios/.xcode.env.local` | `--vite-config` |
-| `vite-native doctor` | Verify Vite 8, React Native, `hermesc`, entry resolution, native wiring & `metro.config.*` hints | — |
+| `vite-native dev` | Starts the dev server. Also `start` | `--port`, `-p`, `--host`, `--entry-file`, `--reset-cache` |
+| `vite-native android`, `vite-native ios` | Starts the dev server, then builds and opens the app | The same, and those of `expo run` or `react-native run` |
+| `vite-native bundle` | What Gradle and Xcode run for a release build | `--platform`, `--dev`, `--entry-file`, `--bundle-output`, `--sourcemap-output`, `--assets-dest`, `--asset-catalog-dest`, `--minify`, `--bytecode`, `--keep-js`, `--max-workers`, `--reset-cache`, `--report` |
+| `vite-native build` | Writes bytecode and assets to `.vite-native/dist` | `--platform`, `--dev`, `--entry-file`, `--out-dir`, `--no-bytecode`, `--keep-js`, `--reset-cache`, `--report` |
+| `vite-native export` | Writes an [update](./guides.md#publishing-updates) for `expo-updates` to `dist` | `--platform`, `--output-dir`, `--entry-file`, `--no-bytecode`, `--embedded-manifest`, `--reset-cache` |
+| `vite-native init` | Sets up `app.json`, Gradle and Xcode | `--vite-config` |
+| `vite-native doctor` | Checks versions and setup | |
 
-**Using a port other than 8081:** React Native apps have port 8081 compiled in. `vite-native ios --port <port>` and `vite-native android --port <port>` build the port into the debug app. An app built without it keeps loading from 8081, even when `vite-native dev` runs on another port.
+React Native apps have port 8081 compiled in. `vite-native android --port 8090` builds the other port into the debug app. An app built without it keeps loading from 8081, whatever port the dev server uses.
 
----
+## Imports
 
-## Wire Protocol (`vite-native/protocol`)
+| Import | |
+|---|---|
+| `@alfayez-dev/vite-native` | Both plugins, the dev server, the bundler, `exportNativeUpdate` and the types |
+| `@alfayez-dev/vite-native/vite` | `viteNative` |
+| `@alfayez-dev/vite-native/expo` | `withViteNative`, and the functions that edit Gradle and Xcode |
+| `@alfayez-dev/vite-native/server` | `startNativeDevServer` |
+| `@alfayez-dev/vite-native/bundler` | `buildNativeBundle`, `compileToHermesBytecode`, `findHermesc` |
+| `@alfayez-dev/vite-native/adapter` | The types of adapters and options |
+| `@alfayez-dev/vite-native/protocol` | The messages between dev server and app, with functions that check them |
+| `@alfayez-dev/vite-native/hmr-client` | The part of Fast Refresh that runs in the app |
+| `@alfayez-dev/vite-native/react-native.config` | The commands for React Native's own CLI |
 
-### HTTP Endpoints
+## Adapters for other frameworks
 
-- `GET /status` → `200 text/plain` `"packager-status:running"`
-- `GET /`, `/manifest`, `/index.exp` → Expo Updates v0 manifest (`expo-protocol-version: 0`, `expo-sfv-version: 0`, content-negotiating `multipart/mixed`, `application/expo+json`, `application/json`; browser `Accept: text/html` falls through to web Vite)
-- `GET /*.bundle?platform=android|ios&dev=true` → Hermes-ready dev JS bundle
-- `GET /*.map?platform=android|ios` → ECMA-426 v3 `sections` index source map
-- `POST /symbolicate?platform=android|ios` → `SymbolicateRequest` → `SymbolicateResponse` (`400` on invalid JSON)
-- `POST /open-stack-frame` → `OpenStackFrameRequest` → opens file:line in `$REACT_EDITOR` / `$EDITOR`
-- `GET /assets/<path>?platform=...` & `GET /assets?unstable_path=<path>&platform=...` → scale/platform-resolved asset bytes
-- `GET/POST /reload` → broadcasts HMR reload + `/message` JSON-RPC reload
-- `/open-debugger`, `/debugger-frontend`, `/json`, `/json/list`, `/json/version` → `@react-native/dev-middleware`
-
-### WebSocket Endpoints
-
-- **`WS /__vite_native_hmr?platform=android|ios`**
-  - Server → Device (`HmrServerMessage`):
-    - `{ type: "connected" }`
-    - `{ type: "update", modules, changedIds, inverseDeps, changeId, elapsedMs? }`
-    - `{ type: "error", message, filename?, line?, column?, frame? }`
-    - `{ type: "reload" }`
-  - Device → Server (`HmrClientMessage`):
-    - `{ type: "log", level, data: string[] }`
-- **`WS /message`** — React Native PackagerConnection JSON-RPC v2 (`{ version: 2, method: "reload" | "devMenu" }`)
-- **`WS /inspector/*`** — Hermes Chrome DevTools CDP proxy via `@react-native/dev-middleware`
-
----
-
-## Custom Framework Adapters (`NativeFrameworkAdapter`)
-
-Non-React native renderers (such as `expo-svelte`) can reuse the entire Vite 8 / Rolldown + Hermes engine by passing a `NativeFrameworkAdapter`:
+An adapter lets a framework other than React use the bundler and the dev server. `expo-svelte` is built on one.
 
 ```ts
 import { buildNativeBundle, type NativeFrameworkAdapter } from "@alfayez-dev/vite-native";
 
-const customAdapter: NativeFrameworkAdapter = {
-  name: "my-renderer",
+const adapter: NativeFrameworkAdapter = {
+  name: "my-framework",
   extensions: () => [".custom"],
   virtualEntry: () => `import App from "./App.custom"; globalThis.__mount(App);\n`,
   useReactFastRefresh: () => false,
   transformPlugins: () => [
     {
-      name: "my-renderer:compile",
+      name: "my-framework:compile",
       transform(code, id) {
         if (!id.endsWith(".custom")) return null;
         return { code: compileCustom(code), map: null };
@@ -139,15 +109,35 @@ const customAdapter: NativeFrameworkAdapter = {
   ],
 };
 
-await buildNativeBundle({ root: process.cwd(), platform: "android", adapter: customAdapter });
+await buildNativeBundle({ root: process.cwd(), platform: "android", adapter });
 ```
 
-More hooks that most frameworks need:
+You will probably need some of these too:
 
-- `resolveFile(file, importer)` returns another file to use instead of the one an import was resolved to, such as your own renderer for React Native's. Throw an error to refuse a file.
 - `cacheKey` is a string that changes with everything that affects how the adapter compiles, such as its settings and the compiler's version. Without it, the dev server reuses files that were compiled with the old settings.
-- `onFileEvent(event, file, options, { hasModule, invalidate })` recompiles virtual modules after an edit, such as a table of routes. The app only gets the ones that changed.
-- `trustsSideEffects: true` also leaves unused modules out of packages that list their files with side effects in `package.json`. By default they run, like in Metro.
-- `stubMessage(name)` is the error of a package or file that `stubbedPackages`, `stubbedFiles` or `stubbedDirectories` left out.
+- `resolveFile(file, importer)` returns another file to use instead of the one an import was resolved to, such as your own renderer for React Native's. Throw an error to refuse a file.
+- `onFileEvent(event, file, options, { hasModule, invalidate })` compiles virtual modules again after an edit, such as a table of routes. The app only gets the ones that changed.
+- `trustsSideEffects: true` also leaves out unused modules of packages that list their files with side effects in `package.json`. By default they run, like in Metro.
+- `stubMessage(name)` is the error for something that `stubbedPackages`, `stubbedFiles` or `stubbedDirectories` left out.
 
-Without `useReactFastRefresh`, an edit runs the modules above the changed file again, up to the ones that call `import.meta.hot.accept(callback)`. The virtual entry is the usual place for it, with a callback that shows the app again.
+Without `useReactFastRefresh`, an edit runs the modules above the changed file again, up to the ones that call `import.meta.hot.accept(callback)`. The virtual entry is the usual place for that call, with a callback that shows the app again.
+
+## What the dev server answers
+
+These are the addresses that React Native and Expo expect, plus one for updates.
+
+| Request | |
+|---|---|
+| `GET /status` | `packager-status:running` |
+| `GET /`, `/manifest`, `/index.exp` | The Expo manifest. A browser that opens `/` gets the web app |
+| `GET /*.bundle?platform=android` | The development bundle |
+| `GET /*.map?platform=android` | Its source map |
+| `GET /assets/...`, `/assets?unstable_path=...` | An image or font, in the size and for the platform asked for |
+| `POST /symbolicate` | Turns the stack of an error into places in your files |
+| `POST /open-stack-frame` | Opens a file in your editor |
+| `GET /reload` | Reloads all connected apps |
+| `/open-debugger`, `/debugger-frontend`, `/json`, `/inspector/*` | React Native DevTools |
+| WebSocket `/message` | Reloads, and opens the dev menu |
+| WebSocket `/__vite_native_hmr?platform=android` | Edits, compile errors and logs |
+
+The last one sends `connected`, `update`, `error` and `reload` to the app, and gets `log` back. `@alfayez-dev/vite-native/protocol` has their types.

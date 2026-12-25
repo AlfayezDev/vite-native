@@ -1,26 +1,21 @@
-# Agent Guide — vite-native
+# Working on vite-native
 
-Standalone Vite 8 / Rolldown dev server, Rust Oxc React Fast Refresh engine, and Hermes bytecode bundler for Expo and bare React Native apps (zero Metro).
+A dev server and release bundler for Expo and React Native, built on Vite 8. Metro's behaviour is the reference: a difference is a bug, unless it is listed under "Differences from Metro" in `docs/guides.md` and in `knownDifferences` of `tests/parity/language-parity.test.ts`.
 
-## Architecture
+## Where things are
 
-- `src/index.ts` — Root package barrel exporting plugins, server, bundler, adapter, and protocol types.
-- `src/types/` — End-to-end strict types and runtime validators shared across server, CLI, plugins, and device HMR client:
-  - `protocol.ts` — Wire contracts (`HmrServerMessage`, `HmrClientMessage`, `MessageSocketRpc`, `SymbolicateRequest/Response`, `ExpoUpdatesManifest`, `NativeBundleManifest`, `HMRClientNativeInterface`) + runtime parsers.
-  - `config.ts` — Runtime option and port validators (`validateViteNativeOptions`, `validatePort`).
-  - `rolldown.ts` — Typed Rolldown & Vite load/transform result builders (zero `as any` / `as never`).
-- `src/core/` — Framework-agnostic Vite 8 / Rolldown + Hermes core (`adapter.ts`, `oxc.ts`, `assets.ts`, `babel.ts`, `options.ts`, `resolve.ts`, `rn-imports.ts`, `transform.ts`, `dev-bundle.ts`, `dev-server.ts`, `hermes.ts`).
-- `src/react-native/` — Default React Native + Expo adapter (`adapter.ts`, `entry.ts`, `fast-refresh.ts`, `hmr-client.ts`, `expo-router.ts`, `expo-manifest.ts`, `babel-compat.ts`).
-- `src/plugins/` — Integration plugins (`vite.ts` Vite 8 plugin, `expo.ts` Expo Config Plugin, `rn-cli.ts` bare RN Community CLI commands).
-- `src/cli/` — Standalone CLI (`index.ts`, `bundle.ts`, `init.ts`, `doctor.ts`).
-- `tests/` — Layered conformance suite (`support/`, `unit/`, `runtime/`, `server/`, `release/`).
+- `src/core/`: everything that does not depend on React. `dev-server.ts` answers requests, `dev-bundle.ts` makes development bundles, `hermes.ts` release bundles, `resolve.ts` finds files and `transform.ts` compiles them.
+- `src/react-native/`: the default adapter, with Fast Refresh, Expo Router, the Expo manifest and the Babel plugins. `hmr-client.ts` runs in the app.
+- `src/plugins/`: the plugins for Vite, Expo and React Native's CLI.
+- `src/cli/`: the commands.
+- `src/types/`: messages between server and app, and checks of options.
+- `tests/parity/`: bundles the same code with Metro and compares.
 
-## Checks & Workflow
+## Before you commit
 
-- Use Trail (`trail ask "<question>" --source`, `trail grep`, `trail skeleton`, `trail callers`, `trail map`) before exploring or editing code, and run `trail check` before committing.
-- Full verification gate: `pnpm check` (runs `pnpm lint && pnpm typecheck && pnpm build && pnpm test`).
-- Keep `src/` 100% strict: zero `any`, zero `as any`, zero `as never`, zero `noUncheckedIndexedAccess` violations.
-- Any change to `src/` must rebuild `dist/node/` and `dist/types/` via `pnpm build` so `tests/release/consumer-types.test.ts` (consumer `tsc` under both `Bundler` and `Node16` + plain Node export loading) stays green.
+- `pnpm check` runs the linter, the type checker, the build and all tests.
+- `dist/` is committed, and CI fails when it does not match `src/`. Run `pnpm build` after every change.
+- `expo-svelte` builds on `NativeFrameworkAdapter` and the exports in `package.json`. Changing them breaks it.
 
 <!-- trail:start -->
 ## Trail — repo context graph

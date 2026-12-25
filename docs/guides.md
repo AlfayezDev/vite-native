@@ -1,155 +1,49 @@
-# Guides & Metro Migration
+# Guides
 
-## `expo-router` & `require.context`
+- [Moving from Metro](#moving-from-metro)
+- [Differences from Metro](#differences-from-metro)
+- [Expo Router](#expo-router)
+- [Reanimated and Worklets](#reanimated-and-worklets)
+- [React Compiler and other Babel plugins](#react-compiler-and-other-babel-plugins)
+- [Vite plugins](#vite-plugins)
+- [Images, fonts and SVG](#images-fonts-and-svg)
+- [CSS](#css)
+- [Monorepos and pnpm](#monorepos-and-pnpm)
+- [Environment variables](#environment-variables)
+- [Debugging](#debugging)
+- [Publishing updates](#publishing-updates)
 
-`vite-native` supports `expo-router` out of the box with zero Babel plugins:
+## Moving from Metro
 
-- Automatically detects your routes root (`routerRoot` option → `expo-router` plugin `root` in `app.config` → `app/` → `src/app/`).
-- Rewrites `process.env.EXPO_ROUTER_APP_ROOT` to the exact relative path from each importing file (safe under strict pnpm and monorepos) and `process.env.EXPO_ROUTER_IMPORT_MODE` to `"sync"` (or `"lazy"` via `routerImportMode: "lazy"`).
-- Virtualizes static `require.context(...)` calls via Oxc AST, excluding other-platform files (`.web.*`, `.ios.*` on Android, `.android.*` on iOS).
-- Watches registered context directories in dev—**adding or deleting a route file under `app/` hot-updates routes immediately** without restarting the server.
+`npx vite-native doctor` reads your `metro.config.js` and says what to move. The options below go into `viteNative({ ... })` in `vite.config.ts`.
 
-```ts
-viteNative({
-  routerRoot: "src/app",
-  routerImportMode: "sync", // or "lazy"
-});
-```
-
----
-
-## Reanimated & Worklets
-
-When `react-native-worklets` or `react-native-reanimated` is installed, `vite-native` auto-detects its Babel plugin (`worklets: "auto"` by default) and runs it **selectively** (disk-cached) only on files containing `"worklet"` or Reanimated/Gesture worklet hooks (`useAnimatedStyle`, `useDerivedValue`, `useFrameCallback`, `runOnUI`, `Gesture.Pan`, `withSpring`, etc.).
-
-If a third-party or local helper defines worklets without those keywords, widen matching explicitly:
-
-```ts
-viteNative({
-  worklets: {
-    enabled: true,
-    include: [/src\/animations\//, /\bmyCustomWorkletHelper\b/],
-    // Or `all: true` to run the worklets plugin on every non-node_modules JS/TS file
-  },
-});
-```
-
-Disable completely with `worklets: false`.
-
----
-
-## React Compiler
-
-`reactCompiler: "auto"` (the default) checks `experiments.reactCompiler` in `app.json` / `app.config.ts` and runs `babel-plugin-react-compiler` on non-`node_modules` files when enabled and installed. You can also configure it directly:
-
-```ts
-viteNative({
-  reactCompiler: {
-    target: "19",
-  },
-});
-```
-
----
-
-## Custom Babel Escape Hatch
-
-For libraries that require a Babel transform not built into Oxc (for example `@expo/ui/babel-plugin`, custom macros, or decorators in an app without Expo), pass `babel` options scoped tightly to the files that need it so the rest of your codebase stays on the Rust Oxc fast path:
-
-```ts
-viteNative({
-  babel: {
-    plugins: ["@expo/ui/babel-plugin"],
-    include: [/src\/native-ui\//],
-    exclude: [/node_modules/],
-  },
-});
-```
-
----
-
-## Assets, Fonts, `?raw` & SVGs
-
-- **Scale & platform resolution:** `import logo from "./logo.png"` and `require("./logo.png")` automatically discover `@1x`, `@1.5x`, `@2x`, `@3x`, `@4x` and `.android`/`.ios`/`.native` variants, parse PNG/JPEG/GIF/WebP dimensions from binary headers, register with React Native's `AssetRegistry`, and emit Android `drawable-*`/`raw/` or iOS `assets/` trees on release builds.
-- **Asset types:** the built-in list includes every type in Expo's Metro config. Add more with `assetExtensions`, or remove one with `!` when a plugin should handle it:
-  ```ts
-  viteNative({ assetExtensions: [".glsl", ".tflite", "!.yaml"] });
-  ```
-- **Raw text imports:** Standard Vite `?raw` works on native (`import shader from "./blur.glsl?raw"`).
-- **SVG components:** install `react-native-svg`, `vite-plugin-svgr` and `@svgr/plugin-jsx`, then import `./logo.svg?react`:
-  ```ts
-  // vite.config.ts
-  export default defineConfig({
-    plugins: [viteNative(), svgr({ svgrOptions: { native: true, plugins: ["@svgr/plugin-jsx"] } })],
-  });
-  ```
-  A plain `./logo.svg` import stays an asset. To make those components too, as `react-native-svg-transformer` does, pass `assetExtensions: ["!.svg"]` and `include: "**/*.svg"`.
-
----
-
-## Vite Plugins
-
-The plugins in `vite.config` run on native code in `vite-native dev`, release builds and `vite-native export`. Their `buildStart`, `resolveId`, `load` and `transform` hooks run; hooks that write output, such as `generateBundle`, do not, because they are meant for a web build.
-
-`vite:*`, `@vitejs/plugin-react` and `@tailwindcss/vite` are skipped. To keep another web plugin away from native code, give it `applyToEnvironment: (env) => env.name === "client"`.
-
-A `resolveId` hook can replace a file inside React Native, as Metro's `resolveRequest` does. Release builds import React Native's files directly, so `import { Modal } from "react-native"` in a package reaches the hook as `react-native/Libraries/Modal/Modal`, imported by that package.
-
----
-
-## Styling & CSS Imports
-
-If you share components between Web and Native and import `.css` files:
-- By default (`css: "ignore"`), unhandled `.css` imports on native resolve to an empty module so universal imports don't crash.
-- Set `css: "error"` to fail loudly on unhandled `.css` imports.
-- A Vite plugin with `enforce: "pre"` that turns `.css` into JavaScript runs ahead of the fallback.
-- NativeWind is not supported yet: its compiler ships only as a Metro transformer.
-
----
-
-## Monorepos & Strict pnpm
-
-1. **Duplicate React prevention:** `vite-native` pins `react`, `react-native`, `react/jsx-runtime`, `react/jsx-dev-runtime`, `expo`, `expo-router`, and `expo-modules-core` to resolve from `<projectRoot>/package.json` so workspace symlinks never load two copies of React. Add extra singletons with `singletons: ["react-native-reanimated", "@tanstack/react-query"]`.
-2. **pnpm-safe `expo/AppEntry.js`:** `expo/AppEntry.js` hardcodes `import App from '../../App'`, which breaks when `expo` lives inside `.pnpm/`. `vite-native` detects `expo/AppEntry` and emits a clean virtual entry pointing directly at `<projectRoot>/App`.
-3. **Environment variables:** Loads `.env` and `.env.local` from workspace ancestors (up to 2 levels) and project root, inlining `EXPO_PUBLIC_*`, `PUBLIC_*`, and `VITE_*` onto both `process.env.*` and `import.meta.env.*`.
-
----
-
-## Debugging, DevTools & Terminal Controls
-
-- **Hermes / React Native DevTools:** `@react-native/dev-middleware` is mounted automatically (`/open-debugger`, `/debugger-frontend`, `/json`, `WS /inspector/*`).
-- **Source maps & stack traces:** `GET /*.map` serves an ECMA-426 v3 index source map; `POST /symbolicate` maps Hermes frames back to original `.tsx`/`.ts` lines. Release builds compose `.hbc.map` back to original source via `@jridgewell/remapping`.
-- **Open stack frame in editor:** Click any frame in RedBox/LogBox with `REACT_EDITOR=code` (or `cursor`, `VISUAL`, `EDITOR`) set.
-- **Terminal shortcuts (`vite-native dev`):** `r` reloads all connected devices (also after a crash). On iOS, React Native only starts listening for this once a bundle has loaded, so after a syntax error on the first load, use the **Reload** button or ⌘R on the error screen, `d` opens the native DevMenu, `c` clears the terminal, `q` quits.
-
----
-
-## Migrating From Metro
-
-Run `npx vite-native doctor` first—it scans your `metro.config.*` and flags Metro-specific wiring automatically.
-
-| Metro (`metro.config.js` / `babel.config.js`) | `vite-native` (`vite.config.ts`) |
+| `metro.config.js` | With `vite-native` |
 |---|---|
-| `resolver.extraNodeModules` | `viteNative({ resolve: { extraNodeModules: { ... } } })`. An alias would also replace the copy that a package brings itself |
-| `babel-plugin-module-resolver` | Standard Vite `resolve.alias` |
-| `resolver.assetExts.push("db")` | `viteNative({ assetExtensions: [".db"] })` |
-| `resolver.sourceExts` | Handled automatically (`.ios`/`.android`/`.native` + `.ts`/`.tsx`/`.js`/`.jsx`), in the order of Expo's or React Native's default config |
-| `resolver.unstable_conditionNames` | `viteNative({ resolve: { conditions: ["browser", "require"] } })` |
-| `resolver.resolverMainFields` | `viteNative({ resolve: { mainFields: ["react-native", "main"] } })` |
-| `maxWorkers` / `--max-workers` | `viteNative({ maxWorkers: 2 })` / `--max-workers` |
-| `transformer.babelTransformerPath` (`react-native-svg-transformer`) | Standard Vite plugin in `plugins: [...]` |
-| `withNativeWind(config, ...)` | Not supported yet |
+| `resolver.assetExts.push("db")` | `assetExtensions: [".db"]` |
+| `resolver.sourceExts` | Not needed. The order is that of Expo or React Native |
+| `resolver.unstable_conditionNames` | `resolve: { conditions: ["browser"] }` |
+| `resolver.resolverMainFields` | `resolve: { mainFields: ["react-native", "main"] }` |
+| `resolver.extraNodeModules` | `resolve: { extraNodeModules: { ... } }`. An alias would also replace the copy that a package brings itself |
 | `resolver.resolveRequest` | A Vite plugin with `resolveId` |
+| `transformer.babelTransformerPath` | A Vite plugin with `transform`. For SVG, see [below](#images-fonts-and-svg) |
 | `server.enhanceMiddleware` | A Vite plugin with `configureServer` |
-| `babel-preset-expo` (Flow, TS, JSX, Fast Refresh, `expo-router`, `Platform.select`, Hermes) | Built into `vite-native` (Rust Oxc + selective cached Babel) |
-| `react-native-worklets/plugin` or `react-native-reanimated/plugin` | Auto-detected (`worklets: "auto"`) |
-| `babel-plugin-react-compiler` | Auto-detected from `app.config` (`reactCompiler: "auto"`) |
-| Custom Babel plugin in `babel.config.js` | `viteNative({ babel: { plugins: [...], include: [...] } })` |
-| `metro.config.js` `watchFolders` (monorepos) | Native Vite / pnpm workspace resolution + `singletons` |
+| `watchFolders` | Not needed |
+| `maxWorkers` | `maxWorkers: 2`, or `--max-workers 2` |
+| `withNativeWind(config)` | Not supported yet |
 
-### Differences From Metro
+| `babel.config.js` | With `vite-native` |
+|---|---|
+| `babel-preset-expo` | Not needed |
+| `react-native-worklets/plugin`, `react-native-reanimated/plugin` | Not needed. They run when the package is installed |
+| `babel-plugin-react-compiler` | Not needed with `experiments.reactCompiler` in the app config |
+| `babel-plugin-module-resolver` | `resolve.alias` of Vite |
+| Any other plugin | `babel: { plugins: [...], include: [...] }` |
 
-`tests/parity` bundles the same code with Metro and `vite-native`, runs both and compares the results: which file each import gets, strict mode, class fields, `Platform`, module interop and more. It does so for Expo and for bare React Native, in development and release. These differences are known:
+`babel.config.js` itself is not read.
+
+## Differences from Metro
+
+The tests bundle the same code with Metro and `vite-native`, run both and compare the results. They do so for Expo and for React Native without it, in development and in release builds. These differences are left:
 
 - Release builds leave out code that nothing uses, which Metro keeps and runs. A module that only does something when it loads is kept, unless its package sets `"sideEffects": false`.
 - Class and function names are shortened in release builds, as Metro does, but to other names. Do not rely on `constructor.name`.
@@ -160,20 +54,122 @@ Run `npx vite-native doctor` first—it scans your `metro.config.*` and flags Me
 - In development, a file that both imports and requires the same package gets one file of it for both.
 - In release builds, code that replaces an exported function (`require("./a").b = other`) also changes the calls that `./a` makes to it. In Metro, only other modules see the new one.
 - When two `export * from` of a file share a name, Metro uses the first. Release builds leave the name out and print a warning.
-- Bare React Native: ES modules with their own `"use strict"` do not run in strict mode in release builds.
-- Bare React Native: in release builds, code can replace exported functions from outside, but not other exports.
-- Bare React Native: importing a default and names from the same CommonJS module also finds names that `module.exports` inherits, hides from `Object.keys` or gets later. In Metro those are `undefined`.
-- Bare React Native before 0.89: Metro assigns class fields (`this.a = 1`) in release builds, where `vite-native` defines them.
 
-### Known Boundaries
+Without Expo, there are four more:
 
-- **DOM components (`"use dom"`) and `expo-widgets`:** not supported yet. A file with `"use dom"` stops the build with an error.
-- **`eas update` / `expo export`:** these run Metro when they bundle. To publish an update built by `vite-native`, export it first and tell EAS to skip its own bundler:
+- ES modules with their own `"use strict"` do not run in strict mode in release builds.
+- In release builds, code can replace exported functions from outside, but not other exports.
+- Importing a default and names from the same CommonJS module also finds names that `module.exports` inherits, hides from `Object.keys` or gets later. In Metro those are `undefined`.
+- Before React Native 0.89, Metro assigns class fields (`this.a = 1`) in release builds, where `vite-native` defines them.
 
-  ```bash
-  npx vite-native export --platform all   # writes dist/
-  eas update --skip-bundler               # publishes dist/
-  ```
+DOM components (`"use dom"`) and `expo-widgets` do not work yet. A file with `"use dom"` stops the build with an error.
 
-  Updates exported this way are tested on an iOS simulator and an Android emulator with `expo-updates` and a local update server. Publishing through EAS itself has not been tested yet.
-- **`expo-updates` in native builds:** release builds list their assets through `vite-native`, so Metro does not start.
+## Expo Router
+
+Works without setup. The routes are read from the folder in the `expo-router` plugin's options, or else from `app` or `src/app`. You can add and delete routes while the dev server runs.
+
+To load each route only when it is opened:
+
+```ts
+viteNative({ routerImportMode: "lazy" });
+```
+
+## Reanimated and Worklets
+
+If one of the two packages is installed, its Babel plugin runs on every file that contains `"worklet"` or one of their functions, such as `useAnimatedStyle`, `runOnUI` or `Gesture.Pan`.
+
+A helper of your own that turns a function into a worklet needs to be named, by path or by a pattern in the code:
+
+```ts
+viteNative({
+  worklets: { include: [/src\/animations\//, /\bmyWorkletHelper\b/] },
+});
+```
+
+`worklets: false` turns the plugin off.
+
+## React Compiler and other Babel plugins
+
+React Compiler follows `experiments.reactCompiler` in your app config. Its options go here, which also turns it on:
+
+```ts
+viteNative({ reactCompiler: { target: "19" } });
+```
+
+Other Babel plugins need to be listed. Oxc compiles your code much faster than Babel does, so limit each plugin to the files that need it:
+
+```ts
+viteNative({
+  babel: {
+    plugins: ["@expo/ui/babel-plugin"],
+    include: [/src\/native-ui\//],
+  },
+});
+```
+
+## Vite plugins
+
+The plugins in `vite.config` run on native code too, in development, in release builds and in `vite-native export`. Of their hooks, `buildStart`, `resolveId`, `load` and `transform` run. Hooks that write files, such as `generateBundle`, are meant for a web build and do not.
+
+`vite:*`, `@vitejs/plugin-react` and `@tailwindcss/vite` are skipped. To keep another plugin away from native code, give it `applyToEnvironment: (env) => env.name === "client"`.
+
+A `resolveId` hook can replace a file inside React Native, as Metro's `resolveRequest` does. Release builds import React Native's files directly, so `import { Modal } from "react-native"` in a package reaches the hook as `react-native/Libraries/Modal/Modal`, imported by that package.
+
+## Images, fonts and SVG
+
+`require("./logo.png")` and `import logo from "./logo.png"` find `@2x` and `@3x` files and those for one platform, such as `logo.android.png`. The file types are those of Expo's Metro config. Add your own, or remove one with `!` if a plugin should handle it:
+
+```ts
+viteNative({ assetExtensions: [".glsl", "!.yaml"] });
+```
+
+`import shader from "./blur.glsl?raw"` gives you the text of a file.
+
+For SVG components, install `react-native-svg`, `vite-plugin-svgr` and `@svgr/plugin-jsx`:
+
+```ts
+import svgr from "vite-plugin-svgr";
+
+export default defineConfig({
+  plugins: [viteNative(), svgr({ svgrOptions: { native: true, plugins: ["@svgr/plugin-jsx"] } })],
+});
+```
+
+`./logo.svg?react` is then a component, and `./logo.svg` stays an image. To make both a component, as `react-native-svg-transformer` does, pass `assetExtensions: ["!.svg"]` to `viteNative` and `include: "**/*.svg"` to `svgr`.
+
+## CSS
+
+Native code ignores `.css` imports, so components can be shared with a web app. With `css: "error"` they stop the build instead. A Vite plugin with `enforce: "pre"` can turn CSS into JavaScript before either happens.
+
+NativeWind does not work yet, because its compiler only exists as a Metro transformer.
+
+## Monorepos and pnpm
+
+Both work without setup. React, React Native and Expo always come from the app, so that a package next to it cannot bring a second copy. If another package must only exist once, add it:
+
+```ts
+viteNative({ singletons: ["@tanstack/react-query"] });
+```
+
+## Environment variables
+
+`.env` and `.env.local` are read from the app and from up to two folders above it. Variables that start with `EXPO_PUBLIC_`, `PUBLIC_` or `VITE_` become part of the bundle, as `process.env.NAME` and `import.meta.env.NAME`.
+
+## Debugging
+
+In the terminal of `vite-native dev`, `r` reloads the app, `d` opens the dev menu, `c` clears the screen and `q` quits. React Native DevTools open from the dev menu.
+
+If the very first load on iOS fails with a syntax error, `r` does nothing, because React Native only listens for it once a bundle has loaded. Press Reload on the error screen or ⌘R.
+
+A click on a stack frame opens the file in the editor named by `REACT_EDITOR`, `VISUAL` or `EDITOR`.
+
+## Publishing updates
+
+`eas update` and `expo export` always bundle with Metro. Export the update first, and tell EAS to publish that:
+
+```bash
+npx vite-native export
+eas update --skip-bundler
+```
+
+Exported updates were tested with `expo-updates` and a local update server, on an iOS simulator and an Android emulator. Publishing them through EAS was not.
