@@ -20,8 +20,8 @@ function createUniversalFixture(): string {
   return dir;
 }
 
-describe("Server: viteNative() Vite 8 Plugin (dual-port sidecar & shared-port modes)", () => {
-  test("serves Web HTML on Vite port AND React Native iOS/Android bundles on sidecar native port", async () => {
+describe("Server: the Vite plugin", () => {
+  test("serves the web app and native bundles on two ports", async () => {
     const root = createUniversalFixture();
     const webPort = await freePort();
     const nativePort = await freePort();
@@ -62,7 +62,7 @@ describe("Server: viteNative() Vite 8 Plugin (dual-port sidecar & shared-port mo
     }
   }, 120_000);
 
-  test("serves Web HTML AND React Native / Expo protocol on a single shared port (`port: 'shared'`)", async () => {
+  test("serves both on one port with `port: 'shared'`", async () => {
     const root = createUniversalFixture();
     const sharedPort = await freePort();
 

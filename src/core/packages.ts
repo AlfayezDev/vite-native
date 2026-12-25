@@ -116,8 +116,7 @@ export class PackageResolver {
   constructor(options: ResolvedNativeOptions) {
     this.options = options;
     this.extensions = platformExtensions(options);
-    const Resolver = loadOxc(options.root)?.ResolverFactory;
-    if (!Resolver) throw new Error("vite-native: could not load Rolldown, which comes with Vite 8");
+    const { ResolverFactory: Resolver } = loadOxc(options.root);
     const create = (kind: Kind, fields: string[][]) =>
       new Resolver({
         extensions: [...this.extensions],

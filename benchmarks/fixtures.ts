@@ -37,17 +37,11 @@ function linkBenchmarkNodeModules(targetDir: string): void {
   mkdirSync(nm, { recursive: true });
   const repoNm = join(repoRoot, "node_modules");
 
-  // Link every top-level entry from repo node_modules (including `.pnpm`, scopes, and packages)
   for (const entry of readdirSync(repoNm)) {
-    if (entry === ".bin") continue;
-    try {
-      symlinkSync(join(repoNm, entry), join(nm, entry));
-    } catch {
-      /* ignore existing */
-    }
+    if (entry !== ".bin") symlinkSync(join(repoNm, entry), join(nm, entry));
   }
 
-  // Expose Expo's transitive Metro/Babel packages directly at top-level so Metro & Babel resolve them cleanly under pnpm.
+  // The Metro config below loads these, which pnpm only lets Expo itself find.
   const expoPkg = createRequire(join(repoRoot, "package.json")).resolve("expo/package.json");
   const extras = ["babel-preset-expo", "@expo/metro-config", "@expo/metro", "@expo/cli", "metro-cache"];
   for (const pkg of extras) {
@@ -56,18 +50,11 @@ function linkBenchmarkNodeModules(targetDir: string): void {
     const dest = join(nm, pkg);
     if (existsSync(dest)) continue;
     mkdirSync(dirname(dest), { recursive: true });
-    try {
-      symlinkSync(target, dest);
-    } catch {
-      /* ignore */
-    }
+    symlinkSync(target, dest);
   }
 }
 
-/**
- * Generates an apples-to-apples Expo + React Native 0.89 fixture runnable by BOTH
- * Metro (`expo export:embed` / `@expo/metro`) and `vite-native`.
- */
+/** An Expo app that both Metro and `vite-native` can bundle. */
 export function createBenchmarkFixture(tier: BenchmarkTier): BenchmarkFixture {
   const root = mkdtempSync(join(tmpdir(), `vn-bench-${tier}-`));
   const metroCacheDir = join(root, ".metro-cache");
@@ -109,7 +96,7 @@ export function createBenchmarkFixture(tier: BenchmarkTier): BenchmarkFixture {
   const expoPkg = createRequire(join(repoRoot, "package.json")).resolve("expo/package.json");
   const metroCachePath = createRequire(expoPkg).resolve("@expo/metro/metro-cache");
 
-  // Use an isolated per-fixture FileStore cache so cold/warm measurements are deterministic and never leak to /tmp.
+  // A cache of its own, which the cold runs can delete.
   writeFileSync(
     join(root, "metro.config.js"),
     `const { getDefaultConfig } = require("expo/metro-config");
@@ -127,7 +114,7 @@ module.exports = config;
     join(root, "tsconfig.json"),
     JSON.stringify({ compilerOptions: { strict: true, jsx: "react-jsx" } }, null, 2),
   );
-  // Satisfy Expo CLI's startup TypeScript check without requiring extra devDeps.
+  // Expo's CLI does not start a TypeScript project without these.
   if (!existsSync(join(root, "node_modules", "@types", "react"))) {
     mkdirSync(join(root, "node_modules", "@types", "react"), { recursive: true });
     writeFileSync(
@@ -149,7 +136,6 @@ module.exports = config;
 
   let userModuleCount = 0;
 
-  // Shared utility module (also used as HMR propagation target)
   const sharedUtilPath = join(root, "src", "utils", "shared.ts");
   writeFileSync(
     sharedUtilPath,
@@ -161,7 +147,6 @@ export function formatBadge(index: number, label: string): string {
   );
   userModuleCount++;
 
-  // Leaf component (also used as HMR leaf component target)
   const leafComponentPath = join(root, "src", "components", "LeafBanner.tsx");
   writeFileSync(
     leafComponentPath,

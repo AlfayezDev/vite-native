@@ -1,7 +1,7 @@
 {
   "name": "@alfayez-dev/vite-native",
   "version": "0.1.0",
-  "description": "Vite 8 / Rolldown dev server, React Fast Refresh, and Hermes bundler for Expo and React Native (zero Metro).",
+  "description": "Bundle Expo and React Native apps with Vite instead of Metro",
   "type": "module",
   "license": "MIT",
   "author": "AlfayezDev (https://github.com/AlfayezDev)",
@@ -138,6 +138,7 @@
     "@react-native/metro-config": "0.89.0",
     "@types/babel__code-frame": "^7.27.0",
     "@types/node": "^25.0.0",
+    "@types/ws": "^8.18.2",
     "babel-plugin-syntax-hermes-parser": "^0.36.0",
     "babel-plugin-transform-flow-enums": "^0.0.2",
     "expo": "~59.0.1",

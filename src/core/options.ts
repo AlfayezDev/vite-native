@@ -1,12 +1,13 @@
 import { existsSync, readFileSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { Plugin } from "vite";
+import type { AliasOptions, Plugin } from "vite";
 import { reactNativeAdapter } from "../react-native/adapter.ts";
 import { validateViteNativeOptions } from "../types/config.ts";
 import type { ResolvedNativeOptions, ViteNativeOptions } from "./adapter.ts";
 import { defaultMaxWorkers } from "./babel-pool.ts";
+import { isFile } from "./files.ts";
+import { resolveFromApp } from "./installed.ts";
 import { isUserNativePlugin } from "./user-plugins.ts";
 
 export type UserViteNativeConfig = Partial<
@@ -70,7 +71,7 @@ const SHARED_OPTION_KEYS = [
 type SharedKey = (typeof SHARED_OPTION_KEYS)[number];
 type SharedOptions = Pick<UserViteNativeConfig, SharedKey>;
 
-export const DEFAULT_SINGLETONS: readonly string[] = [
+const DEFAULT_SINGLETONS: readonly string[] = [
   "react",
   "react-native",
   "react/jsx-runtime",
@@ -92,10 +93,7 @@ async function flattenPlugins(input: unknown, depth = 0): Promise<Array<Record<s
   return [];
 }
 
-/**
- * Guards `Error.captureStackTrace` / `Error.prepareStackTrace` around Vite operations in Bun/JSC
- * after `@babel/core` installs `Error.prepareStackTrace`.
- */
+/** In Bun, Vite cannot capture stack traces once `@babel/core` has set `Error.prepareStackTrace`. */
 export async function withViteSafeErrorCapture<T>(fn: () => Promise<T>): Promise<T> {
   const errCtor = Error as ErrorConstructor & {
     prepareStackTrace?: unknown;
@@ -124,12 +122,8 @@ export async function withViteSafeErrorCapture<T>(fn: () => Promise<T>): Promise
 }
 
 export async function loadVite(root: string): Promise<typeof import("vite")> {
-  try {
-    const viteEntry = createRequire(join(resolve(root), "package.json")).resolve("vite");
-    return (await import(pathToFileURL(viteEntry).href)) as typeof import("vite");
-  } catch {
-    return await import("vite");
-  }
+  const vite = resolveFromApp(root, "vite");
+  return vite ? await import(pathToFileURL(vite).href) : await import("vite");
 }
 
 export function mergeUserViteConfig<T extends Partial<SharedOptions>>(
@@ -173,7 +167,7 @@ export function buildNativeDefines(
   return define;
 }
 
-export function isWebOnlyNativeAlias(key: string, replacement: string): boolean {
+function isWebOnlyNativeAlias(key: string, replacement: string): boolean {
   const normTarget = replacement.replaceAll("\\", "/");
   return (
     (key === "react-native" || key.startsWith("react-native/")) &&
@@ -183,7 +177,27 @@ export function isWebOnlyNativeAlias(key: string, replacement: string): boolean 
   );
 }
 
-/** What `loadViteConfig` asks for. */
+/** The aliases of a Vite config that native code can use too. */
+export function readAlias(alias: AliasOptions | undefined): Record<string, string> {
+  const entries = Array.isArray(alias)
+    ? alias.map(({ find, replacement }) => [find, replacement] as const)
+    : Object.entries((alias ?? {}) as Record<string, string>);
+  return Object.fromEntries(
+    entries.filter(
+      (entry): entry is readonly [string, string] =>
+        typeof entry[0] === "string" && typeof entry[1] === "string" && !isWebOnlyNativeAlias(entry[0], entry[1]),
+    ),
+  );
+}
+
+export function readDefine(define: Record<string, unknown> | undefined): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(define ?? {})
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value]) => [key, typeof value === "string" ? value : JSON.stringify(value)]),
+  );
+}
+
 export async function readUserConfig(
   loadViteConfig: ViteNativeOptions["loadViteConfig"],
   root: string,
@@ -193,10 +207,7 @@ export async function readUserConfig(
   return { alias: {}, define: {}, ...(loadViteConfig || undefined) };
 }
 
-export async function loadUserViteNativeConfig(
-  root: string,
-  command: "serve" | "build",
-): Promise<UserViteNativeConfig> {
+async function loadUserViteNativeConfig(root: string, command: "serve" | "build"): Promise<UserViteNativeConfig> {
   const empty: UserViteNativeConfig = { alias: {}, define: {} };
   const absRoot = resolve(root);
   if (!USER_VITE_CONFIG_FILES.some((file) => existsSync(join(absRoot, file)))) return empty;
@@ -214,32 +225,7 @@ export async function loadUserViteNativeConfig(
       const config = result?.config;
       if (!config) return empty;
 
-      const alias: Record<string, string> = {};
-      const rawAlias = config.resolve?.alias;
-      if (Array.isArray(rawAlias)) {
-        for (const entry of rawAlias) {
-          if (
-            entry &&
-            typeof entry.find === "string" &&
-            typeof entry.replacement === "string" &&
-            !isWebOnlyNativeAlias(entry.find, entry.replacement)
-          ) {
-            alias[entry.find] = entry.replacement;
-          }
-        }
-      } else if (rawAlias && typeof rawAlias === "object") {
-        for (const [k, v] of Object.entries(rawAlias)) {
-          if (typeof v === "string" && !isWebOnlyNativeAlias(k, v)) alias[k] = v;
-        }
-      }
-
-      const define: Record<string, string> = {};
-      if (config.define && typeof config.define === "object") {
-        for (const [k, v] of Object.entries(config.define)) {
-          if (v !== undefined) define[k] = typeof v === "string" ? v : JSON.stringify(v);
-        }
-      }
-
+      const alias = readAlias(config.resolve?.alias);
       const extracted: Partial<SharedOptions> = {};
       const plugins = await flattenPlugins(config.plugins);
       for (const plugin of plugins) {
@@ -259,7 +245,7 @@ export async function loadUserViteNativeConfig(
       return {
         ...extracted,
         alias,
-        define,
+        define: readDefine(config.define),
         plugins: (plugins as unknown as Plugin[]).filter(isUserNativePlugin),
         configFiles: [result.path, ...result.dependencies],
       };
@@ -271,23 +257,19 @@ export async function loadUserViteNativeConfig(
 }
 
 function parseDotEnvFile(file: string): Record<string, string> {
-  if (!existsSync(file)) return {};
+  if (!isFile(file)) return {};
   const out: Record<string, string> = {};
-  try {
-    for (const rawLine of readFileSync(file, "utf8").split(/\r?\n/)) {
-      const line = rawLine.trim();
-      if (!line || line.startsWith("#")) continue;
-      const eq = line.indexOf("=");
-      if (eq <= 0) continue;
-      const key = line.slice(0, eq).trim();
-      let val = line.slice(eq + 1).trim();
-      if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
-        val = val.slice(1, -1);
-      }
-      if (/^[A-Za-z_$][\w$]*$/.test(key)) out[key] = val;
+  for (const rawLine of readFileSync(file, "utf8").split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+    const eq = line.indexOf("=");
+    if (eq <= 0) continue;
+    const key = line.slice(0, eq).trim();
+    let val = line.slice(eq + 1).trim();
+    if ((val.startsWith('"') && val.endsWith('"')) || (val.startsWith("'") && val.endsWith("'"))) {
+      val = val.slice(1, -1);
     }
-  } catch {
-    /* ignore */
+    if (/^[A-Za-z_$][\w$]*$/.test(key)) out[key] = val;
   }
   return out;
 }
@@ -322,14 +304,15 @@ function collectPublicEnv(root: string, extra: Record<string, string> | undefine
 
 const MIN_REACT_NATIVE_MINOR = 84;
 
+function readVersion(root: string, name: string): string | undefined {
+  const manifest = resolveFromApp(root, `${name}/package.json`);
+  return manifest && (JSON.parse(readFileSync(manifest, "utf8")) as { version: string }).version;
+}
+
 /** Before 0.84, React Native's Hermes had no classes or private fields, and could not run this output. */
 export function readReactNativeVersion(root: string): string | undefined {
-  let version: string;
-  try {
-    ({ version } = createRequire(join(root, "package.json"))("react-native/package.json") as { version: string });
-  } catch {
-    return undefined;
-  }
+  const version = readVersion(root, "react-native");
+  if (!version) return undefined;
   const minor = Number(/^0\.(\d+)\./.exec(version)?.[1]);
   // Nightly versions are 0.0.0.
   if (minor > 0 && minor < MIN_REACT_NATIVE_MINOR) {
@@ -343,25 +326,24 @@ export function readReactNativeVersion(root: string): string | undefined {
  * Metro 0.88 reads `exports` from the package's root, which Expo 59 and React Native 0.89 are the first to do.
  */
 function metroDefaults(root: string, dev: boolean, reactNative: string | undefined) {
-  try {
-    const expo = createRequire(join(root, "package.json"))("expo/package.json") as { version: string };
+  const expo = readVersion(root, "expo");
+  if (expo) {
     return {
       sourceExtensions: [".ts", ".tsx", ".mjs", ".js", ".jsx", ".json", ".cjs"],
-      exportsFromPackageRoot: Number.parseInt(expo.version, 10) >= 59,
+      exportsFromPackageRoot: Number.parseInt(expo, 10) >= 59,
       inlinePlatform: dev ? (false as const) : ("all" as const),
       babelPreset: "expo" as const,
     };
-  } catch {
-    // Nightly versions are 0.0.0.
-    const minor = Number(reactNative?.split(".")[1]);
-    return {
-      sourceExtensions: [".js", ".jsx", ".json", ".ts", ".tsx"],
-      exportsFromPackageRoot: minor === 0 || minor >= 89,
-      // The preset of 0.89 is the first that also replaces those of `react-native` in development.
-      inlinePlatform: dev && minor !== 0 && minor < 89 ? ("not-imported" as const) : ("react-native" as const),
-      babelPreset: "react-native" as const,
-    };
   }
+  // Nightly versions are 0.0.0.
+  const minor = Number(reactNative?.split(".")[1]);
+  return {
+    sourceExtensions: [".js", ".jsx", ".json", ".ts", ".tsx"],
+    exportsFromPackageRoot: minor === 0 || minor >= 89,
+    // The preset of 0.89 is the first that also replaces those of `react-native` in development.
+    inlinePlatform: dev && minor !== 0 && minor < 89 ? ("not-imported" as const) : ("react-native" as const),
+    babelPreset: "react-native" as const,
+  };
 }
 
 export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNativeOptions {

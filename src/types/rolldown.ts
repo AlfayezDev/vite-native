@@ -24,7 +24,7 @@ export type NativeTransformResult = {
   readonly moduleType?: NativeModuleType;
 };
 
-export function toExistingRawSourceMap(map: SourceMapInput | null | undefined): RawSourceMapV3 | null {
+function toExistingRawSourceMap(map: SourceMapInput | null | undefined): RawSourceMapV3 | null {
   if (!map) return null;
   if (typeof map === "string") {
     try {

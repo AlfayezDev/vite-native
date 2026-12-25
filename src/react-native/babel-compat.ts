@@ -19,11 +19,11 @@ import {
   parseAstSync,
   readKeyName,
   readStringLiteral,
-  stripTypeScriptFast,
+  stripTypeScript,
 } from "../core/oxc.ts";
 import { applyReplacements, type Replacement } from "../core/replacements.ts";
 import { toTransformResult } from "../types/rolldown.ts";
-import { readExpoAppConfigSafe } from "./expo-router.ts";
+import { readExpoConfig } from "./expo-router.ts";
 
 /** Everything that makes the Worklets plugin change a file. */
 export const WORKLET_PREFILTER_RE =
@@ -61,7 +61,7 @@ function resolveReactCompilerConfig(
   if (setting === false) return null;
   let enabled = setting !== "auto";
   if (setting === "auto") {
-    const exp = readExpoAppConfigSafe(options.root);
+    const exp = readExpoConfig(options.root);
     const experiments = exp?.experiments as { reactCompiler?: unknown } | undefined;
     enabled = Boolean(experiments?.reactCompiler);
   }
@@ -250,7 +250,7 @@ function findPlatformConstants(
   return replacements;
 }
 
-/** Creates selective Babel plugins for Worklets/Reanimated, React Compiler, user Babel plugins, and prod `Platform.select`. */
+/** Everything that needs Babel. Only files that would change go through it, since it is the slowest step. */
 export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): Plugin[] {
   const tryResolve = createBabelPluginResolver(options.root);
   const plugins: Plugin[] = [];
@@ -358,7 +358,7 @@ export function createReactBabelCompatPlugins(options: ResolvedNativeOptions): P
         }
         // The Worklets plugin leaves dangling overloads (`export function f(): T;` + `export const f = ...`) behind and
         // trips on `.ts` angle-bracket casts (`<Type>{}`).
-        const stripped = stripTypeScriptFast(id, code, options.root);
+        const stripped = stripTypeScript(id, code, options.root);
         code = stripped.code;
         if (stripped.map) maps.push(stripped.map);
         plugins = activePlugins;

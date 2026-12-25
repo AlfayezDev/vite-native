@@ -4,6 +4,8 @@ import { join, resolve } from "node:path";
 import type { NativePlatform } from "../core/adapter.ts";
 import { createExpoUpdatesEmbeddedManifest, type DiscoveredAsset } from "../core/assets.ts";
 import { buildNativeBundle } from "../core/hermes.ts";
+import { assertNativePlatform } from "../types/protocol.ts";
+import { readFlag } from "./flags.ts";
 
 export type ExpoExportMetadata = {
   version: 0;
@@ -36,15 +38,6 @@ export type ExportNativeResult = {
   metadata: ExpoExportMetadata;
   embeddedManifestPaths: Partial<Record<NativePlatform, string>>;
 };
-
-function readFlag(args: readonly string[], name: string): string | undefined {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === name) return args[i + 1];
-    if (arg?.startsWith(`${name}=`)) return arg.slice(name.length + 1);
-  }
-  return undefined;
-}
 
 export async function exportNativeUpdate(options: ExportNativeOptions): Promise<ExportNativeResult> {
   const root = resolve(options.root);
@@ -94,11 +87,7 @@ export async function exportNativeUpdate(options: ExportNativeOptions): Promise<
     mkdirSync(join(outputDir, `_expo/static/js/${platform}`), { recursive: true });
     writeFileSync(destBundlePath, bundleBytes);
     if (built.sourcemapPath) {
-      try {
-        copyFileSync(built.sourcemapPath, `${destBundlePath}.map`);
-      } catch {
-        /* sourcemap optional */
-      }
+      copyFileSync(built.sourcemapPath, `${destBundlePath}.map`);
     }
 
     const seenPaths = new Set<string>();
@@ -162,26 +151,20 @@ export async function runExportCli(root: string, args: readonly string[]): Promi
   if (args.includes("--help") || args.includes("-h")) {
     console.log(`Usage: vite-native export [options]
 
-  Export Expo Updates / OTA-compatible bundles (metadata.json, .hbc, hashed assets).
+  Writes an update for expo-updates. Publish it with "eas update --skip-bundler".
 
-  --platform <android|ios|all>   Target platform(s) (default: all)
-  --output-dir <dir>             Output directory (default: dist)
-  --entry-file <path>            Explicit entry file path
-  --no-bytecode                  Emit minified JS instead of Hermes .hbc
-  --embedded-manifest <dir>      Also emit expo-updates embedded app.manifest
-  --reset-cache                  Ignore persistent disk transform caches`);
+  --platform <android|ios|all>   Default: all
+  --output-dir <dir>             Default: dist
+  --entry-file <path>            Default: main in package.json, or index
+  --no-bytecode                  Write JavaScript instead of Hermes bytecode
+  --embedded-manifest <dir>      Also write the app.manifest that a native build contains
+  --reset-cache                  Ignore what earlier builds cached`);
     return 0;
   }
 
   const rawPlat = readFlag(args, "--platform") ?? "all";
-  const platforms: readonly NativePlatform[] =
-    rawPlat === "all"
-      ? ["android", "ios"]
-      : rawPlat === "android" || rawPlat === "ios"
-        ? [rawPlat]
-        : (() => {
-            throw new Error(`vite-native export: invalid --platform ${JSON.stringify(rawPlat)}`);
-          })();
+  const platforms =
+    rawPlat === "all" ? (["android", "ios"] as const) : [assertNativePlatform(rawPlat, "vite-native export")];
 
   const result = await exportNativeUpdate({
     root,

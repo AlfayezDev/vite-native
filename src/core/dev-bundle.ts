@@ -7,6 +7,7 @@ import type { DevEnvironment } from "vite";
 import type { HmrPatchModule, SymbolicateInputFrame, SymbolicateOutputFrame } from "../types/protocol.ts";
 import type { ResolvedNativeOptions } from "./adapter.ts";
 import { type DiscoveredAsset, discoverAsset } from "./assets.ts";
+import { composeMaps } from "./babel.ts";
 import { type CachedDevModuleEntry, DevModuleDiskCache, hashContent } from "./dev-cache.ts";
 import { matchesHookFilter } from "./hook-filter.ts";
 import { applyMetroExports, METRO_EXPORTS_RUNTIME, readModuleSyntax } from "./module-interop.ts";
@@ -189,7 +190,7 @@ export function extractStaticRequires(code: string): string[] {
                       `"${rawSpec.replace(/\\0(?![0-7])/g, "\\u0000").replace(/"/g, '\\"')}"`,
                     ) as string;
                   } catch {
-                    /* keep raw */
+                    // An escape that JSON does not have, such as `\x41`.
                   }
                 }
                 found.add(spec);
@@ -214,11 +215,7 @@ export function extractStaticRequires(code: string): string[] {
   return [...found];
 }
 
-/**
- * Rewrites static ES dynamic `import("...")` expressions into Hermes-compatible `Promise.resolve().then(...)`
- * backed by `require("...")` so Hermes never throws `SyntaxError: Invalid expression encountered` in dev
- * and `extractStaticRequires` automatically pulls dynamically imported modules into the dev graph.
- */
+/** Hermes has no `import()`. A `require` also gets the module into the bundle, through `extractStaticRequires`. */
 export function rewriteDynamicImportsForHermes(code: string, filename: string, projectRoot?: string): string {
   if (!code.includes("import(") && !/\bimport\s*\(/.test(code)) return code;
   const parsed = parseAstSync(code, filename, {
@@ -253,11 +250,7 @@ export function rewriteDynamicImportsForHermes(code: string, filename: string, p
   return out;
 }
 
-/**
- * Collects string-literal `require("...")` specifiers that appear inside a `try { ... }` block
- * so dev bundling emits a runtime-throwing optional module stub (matching Metro & Rolldown)
- * instead of failing the whole bundle when an optional peer is absent.
- */
+/** Packages load optional dependencies in a `try`. As in Metro, a missing one only throws when it is loaded. */
 export function findTryGuardedRequires(code: string, filename: string, projectRoot?: string): Set<string> {
   const guarded = new Set<string>();
   if (!code.includes("try")) return guarded;
@@ -286,10 +279,7 @@ export function findTryGuardedRequires(code: string, filename: string, projectRo
   return guarded;
 }
 
-/**
- * Hermes dev module registry + React Fast Refresh boundary runtime (zero `metro-runtime`).
- * Supports both React Fast Refresh (`globalThis.__ReactRefresh`) and `import.meta.hot.accept`/`dispose`.
- */
+/** The start of a development bundle: the module registry, Fast Refresh and `import.meta.hot`. */
 export function devRuntimePrelude(dev: boolean, entryId: string, useReactFastRefresh: boolean): string {
   const nodeEnv = dev ? "development" : "production";
   return `var __BUNDLE_START_TIME__ = globalThis.nativePerformanceNow ? globalThis.nativePerformanceNow() : Date.now();
@@ -631,7 +621,6 @@ function countLines(text: string): number {
 
 const BUILTIN_VIRTUAL_LOAD_PLUGINS = new Set(["vite-native:resolve", "vite-native:react-native-adapter"]);
 const TRY_BLOCK_RE = /\btry\s*\{/;
-const VIRTUAL_CONTEXT_SPEC_PREFIX = "virtual:vite-native/context/";
 
 function isNodeModulePath(id: string): boolean {
   return id.includes("/node_modules/") || id.includes("\\node_modules\\");
@@ -643,13 +632,7 @@ function isPluginActiveForNativeEnv(
 ): boolean {
   if (isWebOnlyPlugin(plugin.name)) return false;
   if (typeof plugin.applyToEnvironment === "function") {
-    try {
-      const applied = (plugin.applyToEnvironment as (e: unknown) => unknown)(env);
-      if (applied === false) return false;
-    } catch {
-      /* treat throwing applyToEnvironment as inactive for this env */
-      return false;
-    }
+    return (plugin.applyToEnvironment as (e: unknown) => unknown)(env) !== false;
   }
   return true;
 }
@@ -714,8 +697,7 @@ export class NativeDevBundler {
     { optional = false, required = false }: { optional?: boolean; required?: boolean },
   ): Promise<string> {
     const request = { kind: required ? ("require-call" as const) : ("import-statement" as const) };
-    // Resolve `react-native` & `react-native/*` through `vite-native`'s own resolver first so a shared
-    // web `resolve.alias: { "react-native": "react-native-web" }` in `vite.config.ts` never hijacks native.
+    // Ahead of `resolve.alias`, which may point `react-native` to `react-native-web` for the web app.
     if (spec === "react-native" || spec.startsWith("react-native/")) {
       if (this.hasUserResolvers) {
         const viaPlugins = await this.env.pluginContainer.resolveId(spec, importer, request);
@@ -854,13 +836,7 @@ export class NativeDevBundler {
         }
       }
     }
-    const composed =
-      maps.length === 0
-        ? null
-        : maps.length === 1
-          ? (maps[0] ?? null)
-          : (remapping(maps.slice().reverse(), () => null) as SourceMapInput);
-    return { code, map: composed };
+    return { code, map: composeMaps(maps) };
   }
 
   private readonly verifiedTargets = new Set<string>();
@@ -1088,7 +1064,7 @@ export class NativeDevBundler {
       this.diskCache.enabled &&
       st &&
       !this.watchers.has(id) &&
-      !specs.some((spec) => spec.startsWith(VIRTUAL_CONTEXT_SPEC_PREFIX))
+      !specs.some((spec) => spec.startsWith("virtual:vite-native/context/"))
     ) {
       let resolvedDeps: Record<string, string> | undefined;
       if (specs.length > 0) {
@@ -1377,7 +1353,6 @@ export class NativeDevBundler {
     }
     this.diskCache.scheduleFlush();
 
-    // Collect inverse dependency closure for the changed modules so the client Fast Refresh engine has exact parents.
     const inverseDeps: Record<string, string[]> = {};
     const visited = new Set<string>();
     const changedIds = patches.map((m) => m.id);

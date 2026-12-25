@@ -171,7 +171,6 @@ async function benchViteNativeRelease(
   const hbcOut = join(outDir, "index.android.hbc");
   const assetsOut = join(outDir, "assets");
 
-  // 1. Cold cache isolated child process
   rmSync(fixture.viteCacheDir, { recursive: true, force: true });
   const coldRun = runCommand(
     process.execPath,
@@ -197,7 +196,7 @@ async function benchViteNativeRelease(
   const jsBytes = statSync(jsOut).size;
   const hbcCold = runHermescOnJs(fixture.root, jsOut, hbcOut);
 
-  // 2. Capture exact TransformStats + moduleCount in-process (fresh cold run for accurate Babel counts)
+  // Only the API reports how many files went through Babel, and only without a cache. It also warms up the runs below.
   rmSync(fixture.viteCacheDir, { recursive: true, force: true });
   const inProc = await buildNativeBundle({
     root: fixture.root,
@@ -214,7 +213,6 @@ async function benchViteNativeRelease(
     ((Math.min(totalBabelHits, inProc.moduleCount) / Math.max(1, inProc.moduleCount)) * 100).toFixed(1),
   );
 
-  // 3. Warm cache runs (1 warm-up already done by inProc above, then N timed isolated runs)
   const warmRunsMs: number[] = [];
   for (let i = 0; i < warmRuns; i++) {
     const r = runCommand(
@@ -281,7 +279,6 @@ function benchMetroRelease(fixture: BenchmarkFixture, warmRuns: number): Release
   const hbcOut = join(outDir, "index.android.hbc");
   const assetsOut = join(outDir, "assets");
 
-  // 1. Cold cache
   rmSync(fixture.metroCacheDir, { recursive: true, force: true });
   const coldRun = runCommand(
     process.execPath,
@@ -309,7 +306,7 @@ function benchMetroRelease(fixture: BenchmarkFixture, warmRuns: number): Release
   const jsBytes = statSync(jsOut).size;
   const hbcCold = runHermescOnJs(fixture.root, jsOut, hbcOut);
 
-  // 2. Warm cache (cache now populated by coldRun; 1 warmup + N timed)
+  // Not timed: it only warms up the runs below.
   runCommand(
     process.execPath,
     [
@@ -381,7 +378,6 @@ function benchMetroRelease(fixture: BenchmarkFixture, warmRuns: number): Release
 }
 
 async function benchViteNativeDev(fixture: BenchmarkFixture, hmrRuns: number): Promise<DevBenchResult> {
-  // 1. Cold cache boot + first bundle
   rmSync(fixture.viteCacheDir, { recursive: true, force: true });
   const tCold0 = performance.now();
   const coldSrv = await startNativeDevServer({
@@ -396,15 +392,12 @@ async function benchViteNativeDev(fixture: BenchmarkFixture, hmrRuns: number): P
     const res = await fetch(`${coldSrv.url}/index.bundle?platform=android&dev=true`);
     if (!res.ok) throw new Error(`vite-native cold dev bundle failed: ${res.status}`);
     await res.text();
-    devBundleModules = coldSrv.bundlerFor("android").options
-      ? (await coldSrv.bundlerFor("android").buildBundle()).moduleCount
-      : 0;
+    devBundleModules = (await coldSrv.bundlerFor("android").buildBundle()).moduleCount;
   } finally {
     await coldSrv.close();
   }
   const coldBundleMs = Math.round(performance.now() - tCold0);
 
-  // 2. Warm cache boot + first bundle + incremental HMR edits
   const tWarm0 = performance.now();
   const srv = await startNativeDevServer({
     root: fixture.root,
@@ -529,14 +522,13 @@ async function benchMetroDev(fixture: BenchmarkFixture, hmrRuns: number): Promis
     };
 
     try {
-      // Wait for `/status`
       const deadline = Date.now() + 60_000;
       while (Date.now() < deadline) {
         try {
           const res = await fetch(`http://127.0.0.1:${port}/status`);
           if (res.ok && (await res.text()).includes("packager-status:running")) break;
         } catch {
-          /* retry */
+          // Not listening yet.
         }
         await new Promise((r) => setTimeout(r, 150));
       }
@@ -560,7 +552,6 @@ async function benchMetroDev(fixture: BenchmarkFixture, hmrRuns: number): Promis
         return { bundleMs };
       }
 
-      // Measure Metro incremental HMR via `/hot` WebSocket
       const ws = new WebSocket(`ws://127.0.0.1:${port}/hot`);
       await new Promise<void>((resolveOpen, rejectOpen) => {
         const timer = setTimeout(() => rejectOpen(new Error("Metro WS open timeout")), 10_000);
@@ -573,16 +564,11 @@ async function benchMetroDev(fixture: BenchmarkFixture, hmrRuns: number): Promis
       const queuedMetro: string[] = [];
       const waiters: Array<(type: string) => void> = [];
       ws.addEventListener("message", (ev) => {
-        try {
-          const parsed = JSON.parse(String(ev.data)) as { type?: string };
-          if (parsed.type === "update-done" || parsed.type === "error") {
-            const waiter = waiters.shift();
-            if (waiter) waiter(parsed.type);
-            else queuedMetro.push(parsed.type);
-          }
-        } catch {
-          /* ignore */
-        }
+        const { type } = JSON.parse(String(ev.data)) as { type?: string };
+        if (type !== "update-done" && type !== "error") return;
+        const waiter = waiters.shift();
+        if (waiter) waiter(type);
+        else queuedMetro.push(type);
       });
       const waitUpdateDone = () => {
         if (queuedMetro.length > 0) return Promise.resolve(queuedMetro.shift()!);
@@ -596,7 +582,7 @@ async function benchMetroDev(fixture: BenchmarkFixture, hmrRuns: number): Promis
       };
 
       ws.send(JSON.stringify({ type: "register-entrypoints", entryPoints: [bundleUrl] }));
-      await waitUpdateDone(); // initial sync
+      await waitUpdateDone();
 
       const origLeaf = readFileSync(fixture.leafComponentPath, "utf8");
       const leafRuns: number[] = [];

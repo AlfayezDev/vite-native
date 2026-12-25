@@ -76,11 +76,10 @@ function writeTrickyAssets(root: string): string {
   return `\nexport const tricky = [${names.map((name) => `require("./assets/${name}")`).join(", ")}];\n`;
 }
 
-describe("Metro Parity: differential assets, iOS xcassets, scope-safe Platform folding, Debug IDs, OTA export & Web+Native isolation", () => {
-  test("Android release assets + raw/keep.xml match real Metro (expo export:embed) 1:1", async () => {
+describe("Parity with Metro", () => {
+  test("Android assets and `keep.xml` are the same as Metro's", async () => {
     const fx = createBenchmarkFixture("starter");
     try {
-      // Add a non-drawable raw font asset and multi-density PNGs to exercise drawable-* & raw buckets.
       writeFileSync(join(fx.root, "assets/custom.ttf"), Buffer.from("FAKE_TTF_DATA"));
       writeFileSync(join(fx.root, "assets/badge.png"), PNG_2X2);
       writeFileSync(join(fx.root, "assets/badge@2x.png"), PNG_2X2);
@@ -153,7 +152,7 @@ ${writeTrickyAssets(fx.root)}`,
     }
   }, 120_000);
 
-  test("iOS --asset-catalog-dest (.xcassets imagesets + Contents.json) and non-catalog raw assets match real Metro 1:1", async () => {
+  test("iOS assets and the asset catalog are the same as Metro's", async () => {
     const fx = createBenchmarkFixture("starter");
     try {
       writeFileSync(join(fx.root, "assets/custom.ttf"), Buffer.from("FAKE_TTF_DATA"));
@@ -225,7 +224,7 @@ ${writeTrickyAssets(fx.root)}`,
     }
   }, 120_000);
 
-  test("foldPlatformSelect leaves renamed imports and local variables named Platform alone", () => {
+  test("`Platform.select` is only replaced where it is React Native's", () => {
     const src = `import { Platform, Platform as RNPlatform } from "react-native";
 export const realOs = Platform.OS;
 export const realSelect = Platform.select({ ios: "IOS_VAL", android: "ANDROID_VAL", default: "DEF" });
@@ -245,7 +244,6 @@ export function shadowedBlock() {
     expect(out).not.toContain(`"IOS_VAL"`);
     expect(out).toContain(`RNPlatform.select({ ios: "ALIAS_IOS", android: "ALIAS_ANDROID" })`);
 
-    // Execute transformed logic (stripping import) to prove shadowed bindings preserve runtime behavior.
     const runnable = `const RNPlatform = { select: (arms) => arms.android };
 ${out!
   .replace(/^import .*$/m, "")
@@ -270,7 +268,7 @@ globalThis.__OUT = {
     });
   });
 
-  test("release Sentry Debug IDs match across JS bundle and composed .hbc.map, and vite-native export emits Expo Updates OTA layout", async () => {
+  test("debug IDs match in the bundle and its source map, and `export` writes the files of an update", async () => {
     const fx = createBenchmarkFixture("starter");
     try {
       const built = await buildNativeBundle({
@@ -297,7 +295,6 @@ globalThis.__OUT = {
       expect(hbcMap.sources?.some((s) => s.includes("App.tsx"))).toBe(true);
       expect(new AnyMap(hbcMap as Parameters<typeof AnyMap>[0])).toBeDefined();
 
-      // Verify `vite-native export` OTA output + embedded app.manifest
       writeFileSync(join(fx.root, "assets/unique.ttf"), Buffer.from("UNIQUE_OTA_FONT"));
       writeFileSync(
         join(fx.root, "App.tsx"),
@@ -399,7 +396,7 @@ ${writeTrickyAssets(fx.root)}`,
     }
   }, 120_000);
 
-  test("shared Web + Native vite.config isolates react-native-web alias & web plugins, supplies PluginContext, and prunes stale HMR edges", async () => {
+  test("web aliases and plugins in `vite.config` stay away from native code, and unused files stop updating the app", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vn-web-iso-"));
     try {
       writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "web-iso-app", private: true }));

@@ -8,8 +8,8 @@ import {
   parseSymbolicateRequest,
 } from "../../src/types/protocol.ts";
 
-describe("Unit: E2E protocol & config runtime validators", () => {
-  test("parseHmrServerMessage validates discriminated variants and rejects malformed payloads", () => {
+describe("Unit: messages and options are checked", () => {
+  test("messages from the server", () => {
     expect(parseHmrServerMessage(`{"type":"connected"}`)).toEqual({ type: "connected" });
     expect(parseHmrServerMessage(`{"type":"reload"}`)).toEqual({ type: "reload" });
     expect(parseHmrServerMessage(`{"type":"error","message":"boom","line":12}`)).toEqual({
@@ -43,7 +43,7 @@ describe("Unit: E2E protocol & config runtime validators", () => {
     expect(parseHmrServerMessage(`{"type":"unknown"}`)).toBeNull();
   });
 
-  test("parseHmrClientMessage, parseSymbolicateRequest, and parseOpenStackFrameRequest validate wire JSON", () => {
+  test("messages from the app", () => {
     expect(parseHmrClientMessage(`{"type":"log","level":"warn","data":["hi"]}`)).toEqual({
       type: "log",
       level: "warn",
@@ -68,7 +68,7 @@ describe("Unit: E2E protocol & config runtime validators", () => {
     expect(parseOpenStackFrameRequest(`{"file":""}`)).toBeNull();
   });
 
-  test("config and port validators reject invalid options with clear errors", () => {
+  test("wrong options are named in the error", () => {
     expect(assertNativePlatform("ios", "test")).toBe("ios");
     expect(assertNativePlatform("android", "test")).toBe("android");
     expect(validatePort(8081)).toBe(8081);

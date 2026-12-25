@@ -1,8 +1,8 @@
 import { createRequire } from "node:module";
-import { join } from "node:path";
 import { parse as babelParse, type ParserPlugin } from "@babel/parser";
 import type { SourceMapInput } from "@jridgewell/remapping";
 import { transformSync as esbuildTransformSync } from "esbuild";
+import { resolveRolldown } from "./installed.ts";
 
 export type AstNode = {
   type: string;
@@ -81,57 +81,14 @@ type OxcExperimentalApi = {
   ) => OxcTransformResult;
 };
 
-let cachedOxc: OxcExperimentalApi | null | undefined;
+let cachedOxc: OxcExperimentalApi | undefined;
 
-function tryLoadOxcFrom(anchor: string): OxcExperimentalApi | null {
-  try {
-    const mod = createRequire(anchor)("rolldown/experimental") as Partial<OxcExperimentalApi>;
-    if (typeof mod.parseSync === "function" && typeof mod.transformSync === "function") {
-      return mod as OxcExperimentalApi;
-    }
-  } catch {
-    /* try next anchor */
+export function loadOxc(projectRoot?: string): OxcExperimentalApi {
+  if (!cachedOxc) {
+    const file = resolveRolldown("rolldown/experimental", projectRoot);
+    cachedOxc = createRequire(file)(file) as OxcExperimentalApi;
   }
-  return null;
-}
-
-export function loadOxc(projectRoot?: string): OxcExperimentalApi | null {
-  if (cachedOxc !== undefined) return cachedOxc;
-  if (projectRoot) {
-    const pkgAnchor = join(projectRoot, "package.json");
-    const direct = tryLoadOxcFrom(pkgAnchor);
-    if (direct) {
-      cachedOxc = direct;
-      return direct;
-    }
-    try {
-      const vitePkg = createRequire(pkgAnchor).resolve("vite/package.json");
-      const fromVite = tryLoadOxcFrom(vitePkg);
-      if (fromVite) {
-        cachedOxc = fromVite;
-        return fromVite;
-      }
-    } catch {
-      /* try self */
-    }
-  }
-  const fromSelf = tryLoadOxcFrom(import.meta.url);
-  if (fromSelf) {
-    cachedOxc = fromSelf;
-    return fromSelf;
-  }
-  try {
-    const vitePkg = createRequire(import.meta.url).resolve("vite/package.json");
-    const fromSelfVite = tryLoadOxcFrom(vitePkg);
-    if (fromSelfVite) {
-      cachedOxc = fromSelfVite;
-      return fromSelfVite;
-    }
-  } catch {
-    /* no rolldown */
-  }
-  cachedOxc = null;
-  return null;
+  return cachedOxc;
 }
 
 export function inferOxcLang(filename: string): "js" | "jsx" | "ts" | "tsx" {
@@ -156,15 +113,8 @@ export function parseAstSync(code: string, filename: string, opts?: ParseAstOpti
 export function parseAstSync(code: string, filename: string, opts: ParseAstOptions = {}): ParsedAst | null {
   const lang = opts.lang ?? inferOxcLang(filename);
   const sourceType = opts.sourceType ?? "module";
-  const oxc = loadOxc(opts.projectRoot);
-  if (oxc) {
-    try {
-      const res = oxc.parseSync(filename, code, { lang, sourceType });
-      if (res.errors.length === 0) return { program: res.program, engine: "oxc" };
-    } catch {
-      /* fall back to Babel parser */
-    }
-  }
+  const res = loadOxc(opts.projectRoot).parseSync(filename, code, { lang, sourceType });
+  if (res.errors.length === 0) return { program: res.program, engine: "oxc" };
 
   const isTs = lang === "ts" || lang === "tsx";
   const plugins: ParserPlugin[] = [
@@ -249,14 +199,6 @@ export function readStringLiteral(node: AstNode | null | undefined): string | nu
   return null;
 }
 
-export function readNumericLiteral(node: AstNode | null | undefined): number | null {
-  if (!node) return null;
-  if ((node.type === "NumericLiteral" || node.type === "Literal") && typeof node.value === "number") {
-    return node.value;
-  }
-  return null;
-}
-
 export function isObjectPropertyNode(node: AstNode | null | undefined): boolean {
   if (!node) return false;
   return node.type === "ObjectProperty" || (node.type === "Property" && node.kind === "init");
@@ -268,40 +210,20 @@ export function readKeyName(node: AstNode | null | undefined): string | null {
   return readStringLiteral(node);
 }
 
-export function offsetToLineCol(source: string, offset: number): { line: number; column: number } {
-  const clamped = Math.max(0, Math.min(offset, source.length));
-  let line = 1;
-  let lastNl = -1;
-  for (let i = 0; i < clamped; i++) {
-    if (source.charCodeAt(i) === 10) {
-      line++;
-      lastNl = i;
-    }
-  }
-  return { line, column: clamped - lastNl - 1 };
-}
-
-export function stripTypeScriptFast(
+export function stripTypeScript(
   id: string,
   code: string,
   projectRoot?: string,
 ): { code: string; map?: Exclude<SourceMapInput, null> } {
   const isTsx = id.endsWith(".tsx");
-  const oxc = loadOxc(projectRoot);
-  if (oxc) {
-    try {
-      const res = oxc.transformSync(id, code, {
-        lang: isTsx ? "tsx" : "ts",
-        jsx: "preserve",
-        target: "es2022",
-        sourcemap: true,
-        tsconfig: false,
-      });
-      if (res.errors.length === 0) return { code: res.code, map: res.map ?? undefined };
-    } catch {
-      /* fall back to esbuild */
-    }
-  }
+  const res = loadOxc(projectRoot).transformSync(id, code, {
+    lang: isTsx ? "tsx" : "ts",
+    jsx: "preserve",
+    target: "es2022",
+    sourcemap: true,
+    tsconfig: false,
+  });
+  if (res.errors.length === 0) return { code: res.code, map: res.map ?? undefined };
   const stripped = esbuildTransformSync(code, {
     loader: isTsx ? "tsx" : "ts",
     jsx: "preserve",
@@ -312,36 +234,24 @@ export function stripTypeScriptFast(
   return { code: stripped.code, map: stripped.map };
 }
 
-/**
- * Transforms TS/JSX + optional React Fast Refresh (`$RefreshReg$` / `$RefreshSig$`) in one Rust Oxc pass.
- * Returns `null` when Oxc is unavailable or reports parse/transform errors.
- */
+/** Compiles TypeScript and JSX, and registers components for Fast Refresh. Returns `null` for code Oxc cannot parse. */
 export function transformReactFastRefreshOxc(
   id: string,
   code: string,
   options: { refresh: boolean; projectRoot?: string },
 ): { code: string; map: SourceMapInput | null } | null {
-  const oxc = loadOxc(options.projectRoot);
-  if (!oxc) return null;
-  try {
-    const res = oxc.transformSync(id, code, {
-      lang: inferOxcLang(id),
-      target: "es2022",
-      sourcemap: true,
-      tsconfig: false,
-      jsx: {
-        runtime: "automatic",
-        development: false,
-        refresh: options.refresh,
-      },
-    });
-    if (res.errors.length === 0) {
-      return { code: res.code, map: res.map ?? null };
-    }
-  } catch {
-    /* caller falls back */
-  }
-  return null;
+  const res = loadOxc(options.projectRoot).transformSync(id, code, {
+    lang: inferOxcLang(id),
+    target: "es2022",
+    sourcemap: true,
+    tsconfig: false,
+    jsx: {
+      runtime: "automatic",
+      development: false,
+      refresh: options.refresh,
+    },
+  });
+  return res.errors.length === 0 ? { code: res.code, map: res.map ?? null } : null;
 }
 
 export function lowerAsyncGeneratorsOxc(
@@ -349,26 +259,19 @@ export function lowerAsyncGeneratorsOxc(
   code: string,
   projectRoot?: string,
 ): { code: string; map: SourceMapInput | null } | null {
-  const oxc = loadOxc(projectRoot);
-  if (!oxc) return null;
-  try {
-    const res = oxc.transformSync(id, code, {
-      lang: inferOxcLang(id),
-      jsx: "preserve",
-      target: "es2017",
-      sourcemap: true,
-      tsconfig: false,
-    });
-    if (res.errors.length === 0) return { code: res.code, map: res.map ?? null };
-  } catch {
-    /* fall back to Babel */
-  }
-  return null;
+  const res = loadOxc(projectRoot).transformSync(id, code, {
+    lang: inferOxcLang(id),
+    jsx: "preserve",
+    target: "es2017",
+    sourcemap: true,
+    tsconfig: false,
+  });
+  return res.errors.length === 0 ? { code: res.code, map: res.map ?? null } : null;
 }
 
 const LOOP_NODES = new Set(["ForStatement", "ForInStatement", "ForOfStatement", "WhileStatement", "DoWhileStatement"]);
 
-export const FUNCTION_NODES: ReadonlySet<string> = new Set([
+const FUNCTION_NODES: ReadonlySet<string> = new Set([
   "FunctionDeclaration",
   "FunctionExpression",
   "ArrowFunctionExpression",

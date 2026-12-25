@@ -4,6 +4,7 @@ import { createRequire } from "node:module";
 import { join } from "node:path";
 import type { SourceMapInput } from "@jridgewell/remapping";
 import remapping from "@jridgewell/remapping";
+import { requiresAlong, resolveFromAny } from "./installed.ts";
 
 export type BabelTransformOptions = {
   envName?: string;
@@ -20,8 +21,6 @@ export type BabelFileResult = {
   code?: string | null;
   map?: unknown;
 };
-
-const selfRequire = createRequire(import.meta.url);
 
 /** As Metro does. Plugins leave debugging data in the output, such as local file paths, unless this is a release name. */
 export const babelEnvName = (dev: boolean): string => (dev ? "development" : process.env.BABEL_ENV || "production");
@@ -61,7 +60,7 @@ export function writeDiskCache(dir: string, key: string, entry: CachedTransform)
     mkdirSync(dir, { recursive: true });
     writeFileSync(join(dir, `${key}.json`), JSON.stringify(entry));
   } catch {
-    /* ignore read-only or full cache dirs */
+    // The cache only saves time, so a full or read-only disk is no reason to stop.
   }
 }
 
@@ -73,57 +72,23 @@ export function composeMaps(maps: readonly (SourceMapInput | null | undefined)[]
 }
 
 export function createBabelPluginResolver(projectRoot: string): (name: string) => string | undefined {
-  const anchors: NodeRequire[] = [];
-  const seen = new Set<string>();
-  const addAnchor = (from: NodeRequire, pkg: string): NodeRequire | undefined => {
-    try {
-      const target = from.resolve(pkg);
-      if (seen.has(target)) return undefined;
-      seen.add(target);
-      const r = createRequire(target);
-      anchors.push(r);
-      return r;
-    } catch {
-      return undefined;
-    }
-  };
-  const appReq = createRequire(join(projectRoot, "package.json"));
-  anchors.push(appReq);
-  addAnchor(appReq, "babel-preset-expo/package.json");
-  const expoReq = addAnchor(appReq, "expo/package.json");
-  if (expoReq) addAnchor(expoReq, "babel-preset-expo/package.json");
-  const rnReq = addAnchor(appReq, "react-native/package.json");
-  if (rnReq) addAnchor(rnReq, "@react-native/babel-preset/package.json");
-  anchors.push(selfRequire);
-
-  return (name: string): string | undefined => {
-    for (const req of anchors) {
-      try {
-        return req.resolve(name);
-      } catch {
-        /* try next anchor */
-      }
-    }
-    return undefined;
-  };
+  const requires = requiresAlong(projectRoot, [
+    ["babel-preset-expo"],
+    ["expo", "babel-preset-expo"],
+    ["react-native", "@react-native/babel-preset"],
+  ]);
+  return (name) => resolveFromAny(requires, name);
 }
 
 type BabelTransformSyncFn = (code: string, opts?: BabelTransformOptions) => BabelFileResult | null;
 const babelCache = new Map<string, BabelTransformSyncFn>();
 
-export function loadBabelTransformSync(projectRoot: string): BabelTransformSyncFn {
+function loadBabelTransformSync(projectRoot: string): BabelTransformSyncFn {
   const cached = babelCache.get(projectRoot);
   if (cached) return cached;
-  const tryLoad = (anchor: string): BabelTransformSyncFn | undefined => {
-    try {
-      const mod = createRequire(anchor)("@babel/core") as { transformSync?: BabelTransformSyncFn };
-      return mod.transformSync;
-    } catch {
-      return undefined;
-    }
-  };
-  const fn = tryLoad(join(projectRoot, "package.json")) ?? tryLoad(import.meta.url);
-  if (!fn) throw new Error("vite-native: `@babel/core` is required for Flow/Codegen/Worklets/Hermes native transforms");
+  const file = resolveFromAny(requiresAlong(projectRoot, []), "@babel/core");
+  if (!file) throw new Error("vite-native: `@babel/core` is not installed. Expo and React Native's template have it.");
+  const { transformSync: fn } = createRequire(file)(file) as { transformSync: BabelTransformSyncFn };
   babelCache.set(projectRoot, fn);
   return fn;
 }

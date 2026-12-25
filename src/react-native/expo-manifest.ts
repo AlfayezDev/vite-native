@@ -1,11 +1,10 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { createRequire } from "node:module";
-import { join, resolve } from "node:path";
 import type { DevMiddlewareContext, NativePlatform } from "../core/adapter.ts";
+import { resolveFromApp } from "../core/installed.ts";
 import type { ExpoUpdatesManifest } from "../types/protocol.ts";
-import { resolveMainModuleName } from "./entry.ts";
-import { readExpoAppConfigSafe } from "./expo-router.ts";
+import { readExpoConfig } from "./expo-router.ts";
 
 function isExpoManifestRequest(req: IncomingMessage, pathname: string): boolean {
   if (pathname === "/manifest" || pathname === "/index.exp") return true;
@@ -43,17 +42,10 @@ export function resolveRuntimeVersion(root: string, exp: Record<string, unknown>
     return `${version}(${platform === "ios" ? (native.buildNumber ?? "1") : (native.versionCode ?? 1)})`;
   }
   if (typeof exp.sdkVersion === "string" && exp.sdkVersion.length > 0) return `exposdk:${exp.sdkVersion}`;
-  try {
-    const req = createRequire(join(resolve(root), "package.json"));
-    const expoPkg = req("expo/package.json") as { version?: string };
-    if (expoPkg.version) {
-      const major = expoPkg.version.split(".")[0];
-      return `exposdk:${major}.0.0`;
-    }
-  } catch {
-    /* fallback */
-  }
-  return "1.0.0";
+  const expoPackage = resolveFromApp(root, "expo/package.json");
+  if (!expoPackage) return "1.0.0";
+  const { version } = JSON.parse(readFileSync(expoPackage, "utf8")) as { version: string };
+  return `exposdk:${version.split(".")[0]}.0.0`;
 }
 
 function encodeMultipartManifest(manifestJson: string): { contentType: string; body: string } {
@@ -67,10 +59,7 @@ function encodeMultipartManifest(manifestJson: string): { contentType: string; b
   return { contentType: `multipart/mixed; boundary=${boundary}`, body };
 }
 
-/**
- * Serves Expo Updates / Expo Go / Expo Dev Client manifests on `/`, `/manifest`, and `/index.exp`
- * while letting browser HTML requests to `/` fall straight through to Vite's web dev server.
- */
+/** The manifest that Expo Go and development builds ask for. A browser that opens `/` gets the web app instead. */
 export function createExpoManifestMiddleware(
   ctx: DevMiddlewareContext,
 ): (req: IncomingMessage, res: ServerResponse, next: () => void) => void {
@@ -86,11 +75,11 @@ export function createExpoManifestMiddleware(
     }
 
     const platform = parsePlatform(req, parsed);
-    const exp = readExpoAppConfigSafe(ctx.root) ?? { name: "app", slug: "app" };
+    const exp = readExpoConfig(ctx.root) ?? { name: "app", slug: "app" };
     const slug = typeof exp.slug === "string" && exp.slug ? exp.slug : "app";
     const hostHeader = String(req.headers.host ?? `localhost:${ctx.port}`);
     const proto = (String(req.headers["x-forwarded-proto"] ?? "http").split(",")[0] ?? "http").trim();
-    const mainModuleName = resolveMainModuleName(ctx.root, platform);
+    const mainModuleName = ctx.entryFor(platform);
     const cleanEntry = mainModuleName.replace(/^\/+/, "");
     const bundleUrl = `${proto}://${hostHeader}/${cleanEntry}.bundle?platform=${platform}&dev=true&minify=false`;
     const runtimeVersion = resolveRuntimeVersion(ctx.root, exp, platform);

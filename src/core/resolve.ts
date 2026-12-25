@@ -19,6 +19,7 @@ import {
   realOr,
   resolveWithPlatformExtensions,
 } from "./files.ts";
+import { resolveFromAny, resolveFromApp } from "./installed.ts";
 import { packageRoot } from "./package-root.ts";
 import { lookupPackageAliasField, type PackageAliasEntry, PackageResolver } from "./packages.ts";
 import { SharedResolutions } from "./shared-resolutions.ts";
@@ -29,10 +30,10 @@ const VIRTUAL_STUB_PREFIX = "\0vite-native:stub:";
 export const VIRTUAL_ASSET_PREFIX = "\0vite-native:asset:";
 const VIRTUAL_RAW_PREFIX = "\0vite-native:raw:";
 
-export const isInPackage = (moduleName: string, name: string): boolean =>
+const isInPackage = (moduleName: string, name: string): boolean =>
   moduleName === name || moduleName.startsWith(`${name}/`);
 
-export function esmStubSource(name: string, message?: string): string {
+function esmStubSource(name: string, message?: string): string {
   const errorText = message || `${name} is stubbed in this native bundle`;
   return `const fail = () => { throw new Error(${JSON.stringify(errorText)}); };
 const stub = new Proxy(function () {}.bind(null), {
@@ -92,14 +93,9 @@ export function createNativeResolvePlugin(
 } {
   const appPkgAnchor = join(options.root, "package.json");
   const requireFromApp = createRequire(appPkgAnchor);
-  let reactNativeRoot: string | undefined;
-  let requireFromRn: NodeRequire | undefined;
-  try {
-    reactNativeRoot = dirname(requireFromApp.resolve("react-native/package.json"));
-    requireFromRn = createRequire(join(reactNativeRoot, "package.json"));
-  } catch {
-    /* resolved lazily if absent */
-  }
+  const reactNativeManifest = resolveFromApp(options.root, "react-native/package.json");
+  const reactNativeRoot = reactNativeManifest && dirname(reactNativeManifest);
+  const requireFromRn = reactNativeManifest ? createRequire(reactNativeManifest) : undefined;
 
   const assetExts = createAssetExtensionSet(options.assetExtensions);
   const extensions = platformExtensions(options);
@@ -231,11 +227,9 @@ export function createNativeResolvePlugin(
     if (source.startsWith("\0vite-native:")) return source;
     if (source === "virtual:vite-native/entry") return VIRTUAL_ENTRY;
 
-    // Adapter-specific resolution hook (e.g. `require.context` virtual IDs or custom framework modules).
     const adapterHit = await options.adapter.resolveId?.(source, importer, options);
     if (adapterHit) return adapterHit;
 
-    // Vite `?raw` query idiom (`import text from "./foo.txt?raw"`).
     const qIdx = source.indexOf("?");
     if (qIdx >= 0) {
       const params = new URLSearchParams(source.slice(qIdx + 1));
@@ -270,7 +264,6 @@ export function createNativeResolvePlugin(
     if (pkgAlias?.kind === "specifier") moduleName = pkgAlias.specifier;
     request.isRenamed = moduleName !== source;
 
-    // Stubbed packages & relative stubbed files.
     const stubbedPkg = options.stubbedPackages.find((name) => isInPackage(moduleName, name));
     if (stubbedPkg !== undefined) return registerStub(stubbedPkg);
     if (stubbedFiles.size > 0 && importer && (moduleName.startsWith("./") || moduleName.startsWith("../"))) {
@@ -279,8 +272,7 @@ export function createNativeResolvePlugin(
       if (label !== undefined) return registerStub(label);
     }
 
-    // Under dev mode, replace Metro HMRClient with vite-native's device HMR client.
-    // Under production mode, stub Metro HMRClient to an empty module (matching Metro's `empty-module.js`).
+    // Metro replaces its own client with an empty module in release builds.
     if (
       moduleName === "react-native/Libraries/Utilities/HMRClient" ||
       moduleName === "react-native/Libraries/Utilities/HMRClient.js" ||
@@ -297,19 +289,11 @@ export function createNativeResolvePlugin(
       }
     }
 
-    // `@react-native/js-polyfills/*` resolves from `react-native/package.json` so strict pnpm finds it.
+    // Strict pnpm only lets React Native itself find this package.
     if (moduleName.startsWith("@react-native/js-polyfills/")) {
-      if (requireFromRn) {
-        try {
-          return requireFromRn.resolve(moduleName);
-        } catch {
-          /* fall through */
-        }
-      }
-      return requireFromApp.resolve(moduleName);
+      return resolveFromAny(requireFromRn ? [requireFromRn] : [], moduleName) ?? requireFromApp.resolve(moduleName);
     }
 
-    // Direct React Native root & deep paths (`react-native`, `react-native/Libraries/*`, `react-native/src/*`, `react-native/asset-registry`).
     if (reactNativeRoot) {
       if (moduleName === "react-native" && !("react-native" in alias)) {
         const hit = resolveWithPlatformExtensions(
@@ -348,7 +332,7 @@ export function createNativeResolvePlugin(
       }
     }
 
-    // Static assets (including `@2x`/`@3x`-only assets reached directly or via `resolve.alias`).
+    // Ahead of Vite, which does not find an image that only exists as `@2x` or `@3x`.
     if (isAssetPath(moduleName, assetExts)) {
       const candidatePath = isAbsolute(moduleName)
         ? moduleName
@@ -364,7 +348,6 @@ export function createNativeResolvePlugin(
       }
     }
 
-    // Standard Vite / Rolldown resolution with singleton pinning for React / RN / Expo in monorepos.
     const isBare =
       !moduleName.startsWith(".") &&
       !isAbsolute(moduleName) &&

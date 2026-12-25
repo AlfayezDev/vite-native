@@ -5,7 +5,7 @@ import { createBenchmarkFixture } from "../../benchmarks/fixtures.ts";
 import { repoRoot } from "../support/fixtures.ts";
 import { bundleInBoth, removeExpo, runInBoth } from "../support/metro.ts";
 
-/** Listed in "Differences From Metro" of docs/guides.md. */
+/** Listed in "Differences from Metro" of docs/guides.md. */
 function knownDifferences(app: string, dev: boolean): string[] {
   const names: string[] = [];
   if (!dev) names.push("own calls to a replaced export");

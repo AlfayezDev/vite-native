@@ -13,6 +13,7 @@ import { saveAnalysisCache } from "./analysis-cache.ts";
 import { type DiscoveredAsset, writeReleaseAssets } from "./assets.ts";
 import { setDefaultNodeEnv } from "./babel.ts";
 import { platformExtensions } from "./files.ts";
+import { hasInstalledPackage, resolveFromAny, resolveFromApp, resolveRolldown } from "./installed.ts";
 import {
   applyMetroExportsToBundle,
   createMixedModulesPlugin,
@@ -39,8 +40,8 @@ export type NativeBuildOptions = ViteNativeOptions & {
   keepJs?: boolean;
   report?: boolean;
   /**
-   * Inject TC39 / Sentry `_sentryDebugIds` + source-map `debugId` UUID into release bundles.
-   * `"auto"` (default) enables it automatically in release builds when `@sentry/react-native` is installed.
+   * Whether the bundle and its source map get a debug ID, which Sentry matches them by. `"auto"` (default) adds it to
+   * release builds of apps with `@sentry/react-native`.
    */
   debugId?: boolean | "auto" | string;
   plugins?: readonly Plugin[];
@@ -69,33 +70,17 @@ export type NativeBuildResult = {
   modules: readonly { id: string; renderedLength: number }[];
 };
 
-/**
- * Locates the version-matched `hermesc` binary by resolving `hermes-compiler` through `react-native` first
- * (matching `react-native-xcode.sh` so bytecode version always matches the app's Hermes VM).
- */
+/** Looks from React Native first, because bytecode only runs in the Hermes version it was compiled for. */
 export function findHermesc(projectRoot: string): string {
-  const appReq = createRequire(join(resolve(projectRoot), "package.json"));
-  let compilerRoot: string | undefined;
-  try {
-    const rnPkg = appReq.resolve("react-native/package.json");
-    compilerRoot = dirname(createRequire(rnPkg).resolve("hermes-compiler/package.json"));
-  } catch {
-    /* try direct app dep */
-  }
-  if (!compilerRoot) {
-    try {
-      compilerRoot = dirname(appReq.resolve("hermes-compiler/package.json"));
-    } catch {
-      /* try self fallback */
-    }
-  }
-  if (!compilerRoot) {
-    compilerRoot = dirname(createRequire(import.meta.url).resolve("hermes-compiler/package.json"));
-  }
+  const reactNative = resolveFromApp(projectRoot, "react-native/package.json");
+  const manifest =
+    (reactNative && resolveFromAny([createRequire(reactNative)], "hermes-compiler/package.json")) ??
+    resolveFromApp(projectRoot, "hermes-compiler/package.json");
+  if (!manifest) throw new Error("vite-native: could not find `hermes-compiler`, which comes with React Native");
   const hostDir =
     process.platform === "darwin" ? "osx-bin" : process.platform === "win32" ? "win64-bin" : "linux64-bin";
   const binName = process.platform === "win32" ? "hermesc.exe" : "hermesc";
-  const candidate = join(compilerRoot, "hermesc", hostDir, binName);
+  const candidate = join(dirname(manifest), "hermesc", hostDir, binName);
   if (!existsSync(candidate)) {
     throw new Error(`vite-native: hermesc binary not found at ${candidate}`);
   }
@@ -103,15 +88,6 @@ export function findHermesc(projectRoot: string): string {
 }
 
 const DEBUG_ID_PLACEHOLDER = "00000000-0000-4000-8000-000000000000";
-
-function hasSentryInstalled(projectRoot: string): boolean {
-  try {
-    createRequire(join(resolve(projectRoot), "package.json")).resolve("@sentry/react-native/package.json");
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 function deterministicDebugId(code: string): string {
   const hex = createHash("sha256").update(code).digest("hex");
@@ -171,42 +147,12 @@ export function compileToHermesBytecode(params: {
 }
 
 async function loadRolldown(projectRoot: string): Promise<RolldownFn> {
-  const tryLoadFrom = async (anchor: string): Promise<RolldownFn | undefined> => {
-    try {
-      const req = createRequire(anchor);
-      const entry = req.resolve("rolldown");
-      const mod = (await import(pathToFileURL(entry).href)) as { rolldown?: RolldownFn };
-      return mod.rolldown;
-    } catch {
-      return undefined;
-    }
-  };
-  const projectPkg = join(projectRoot, "package.json");
-  const fromProject = await tryLoadFrom(projectPkg);
-  if (fromProject) return fromProject;
-  try {
-    const vitePkg = createRequire(projectPkg).resolve("vite/package.json");
-    const fromVite = await tryLoadFrom(vitePkg);
-    if (fromVite) return fromVite;
-  } catch {
-    /* try self */
-  }
-  try {
-    const selfVitePkg = createRequire(import.meta.url).resolve("vite/package.json");
-    const fromSelfVite = await tryLoadFrom(selfVitePkg);
-    if (fromSelfVite) return fromSelfVite;
-  } catch {
-    /* try direct */
-  }
-  const fromSelf = await tryLoadFrom(import.meta.url);
-  if (fromSelf) return fromSelf;
-  throw new Error("vite-native: could not resolve `rolldown` (expected via Vite 8)");
+  const { rolldown } = await import(pathToFileURL(resolveRolldown("rolldown", projectRoot)).href);
+  return rolldown;
 }
 
 function minifyBundle(code: string, map: object, projectRoot: string): { code: string; map: object } {
-  const oxc = loadOxc(projectRoot);
-  if (!oxc) throw new Error("vite-native: could not load Rolldown's minifier");
-  const result = oxc.minifySync("index.js", code, {
+  const result = loadOxc(projectRoot).minifySync("index.js", code, {
     compress: { target: "es2022" },
     mangle: true,
     sourcemap: true,
@@ -362,7 +308,8 @@ export async function buildNativeBundle(input: NativeBuildOptions): Promise<Nati
   const wantDebugId =
     typeof debugIdSetting === "string" && debugIdSetting !== "auto"
       ? true
-      : debugIdSetting === true || (debugIdSetting === "auto" && !options.dev && hasSentryInstalled(options.root));
+      : debugIdSetting === true ||
+        (debugIdSetting === "auto" && !options.dev && hasInstalledPackage(options.root, "@sentry/react-native"));
 
   const bannerParts = [
     `var __BUNDLE_START_TIME__ = globalThis.nativePerformanceNow ? globalThis.nativePerformanceNow() : Date.now();`,

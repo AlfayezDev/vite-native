@@ -1,8 +1,9 @@
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { resolve } from "node:path";
-import remapping, { type SourceMapInput } from "@jridgewell/remapping";
+import type { SourceMapInput } from "@jridgewell/remapping";
 import type { Plugin, PluginOption, ResolvedConfig, UserConfig } from "vite";
 import type { NativePlatform, ViteNativeOptions } from "../core/adapter.ts";
+import { composeMaps } from "../core/babel.ts";
 import {
   type AttachedNativeProtocol,
   assertPortFree,
@@ -12,12 +13,12 @@ import {
 } from "../core/dev-server.ts";
 import { buildNativeBundle } from "../core/hermes.ts";
 import { matchesHookFilter } from "../core/hook-filter.ts";
-import { isWebOnlyNativeAlias } from "../core/options.ts";
+import { readAlias, readDefine } from "../core/options.ts";
 import { validatePort } from "../types/config.ts";
 import { toTransformResult } from "../types/rolldown.ts";
 
 export type {
-  BabelEscapeHatch,
+  BabelOptions,
   BabelPluginSpec,
   DevMiddlewareContext,
   NativeFrameworkAdapter,
@@ -29,59 +30,25 @@ export type {
 } from "../core/adapter.ts";
 
 export type ViteNativePluginOptions = Omit<ViteNativeOptions, "platform" | "dev" | "root"> & {
-  /** Native platforms to enable in dev (default `["android", "ios"]`). */
+  /** The platforms that `vite dev` serves (default `["android", "ios"]`). */
   platforms?: readonly NativePlatform[];
-  /**
-   * Port for the React Native / Expo `:8081` packager protocol in `vite dev`.
-   * - `"shared"`: mount directly onto Vite's own HTTP server.
-   * - `number` (default `8081`): mounts directly if Vite is on that port, or starts a sidecar listener
-   *   sharing the same `ViteDevServer` (so Web stays on `:5173` while iOS/Android connect to `:8081`).
-   */
+  /** The port that apps connect to (default `8081`). `"shared"` uses the port of Vite's own server. */
   port?: number | "shared";
-  /** Host for the sidecar native listener when running alongside web Vite (default `"0.0.0.0"`). */
+  /** The address to listen on, when `port` is not that of Vite (default `"0.0.0.0"`). */
   host?: string;
-  /** Mount `@react-native/dev-middleware` for Hermes DevTools (default `true` outside `NODE_ENV=test`). */
+  /** React Native DevTools (default `true`, except with `NODE_ENV=test`). */
   devMiddleware?: boolean;
-  /** Custom callback for forwarded device `console.*` logs. */
+  /** Receives the `console` calls of devices, instead of the terminal. */
   onDeviceLog?: (platform: NativePlatform, level: string, args: readonly string[]) => void;
-  /** When `"native"`, `vite build` emits a native Hermes bundle for `buildPlatform` instead of a web build. */
+  /** What `vite build` builds: the web app (default), or a native bundle for `buildPlatform`. */
   target?: "web" | "native";
-  /** Target platform for `vite build` when `target === "native"` (default `"android"`). */
+  /** The platform of the native bundle (default `"android"`). */
   buildPlatform?: NativePlatform;
-  /** Additional native-only module aliases (merged over shared Vite `resolve.alias`, excluding web-only `react-native-web` remaps). */
+  /** Aliases for native code only, on top of `resolve.alias`. */
   alias?: Record<string, string>;
-  /** Compile `vite build` native output to `.hbc` bytecode (default `true`). */
+  /** Whether the native bundle is Hermes bytecode (default `true`). */
   bytecode?: boolean;
 };
-
-function extractAlias(rawAlias: unknown, nativeOverrides?: Readonly<Record<string, string>>): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (Array.isArray(rawAlias)) {
-    for (const entry of rawAlias) {
-      if (entry && typeof entry.find === "string" && typeof entry.replacement === "string") {
-        if (!isWebOnlyNativeAlias(entry.find, entry.replacement)) out[entry.find] = entry.replacement;
-      }
-    }
-  } else if (rawAlias && typeof rawAlias === "object") {
-    for (const [k, v] of Object.entries(rawAlias as Record<string, unknown>)) {
-      if (typeof v === "string" && !isWebOnlyNativeAlias(k, v)) out[k] = v;
-    }
-  }
-  if (nativeOverrides) {
-    Object.assign(out, nativeOverrides);
-  }
-  return out;
-}
-
-function extractDefine(rawDefine: unknown): Record<string, string> {
-  const out: Record<string, string> = {};
-  if (rawDefine && typeof rawDefine === "object") {
-    for (const [k, v] of Object.entries(rawDefine as Record<string, unknown>)) {
-      if (v !== undefined) out[k] = typeof v === "string" ? v : JSON.stringify(v);
-    }
-  }
-  return out;
-}
 
 export function viteNative(options: ViteNativePluginOptions = {}): PluginOption {
   if (options.port !== undefined && options.port !== "shared") {
@@ -110,8 +77,8 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
       configResolved(config: ResolvedConfig) {
         root = config.root;
         viteConfig = config;
-        userAlias = extractAlias(config.resolve?.alias, options.alias);
-        userDefine = extractDefine(config.define);
+        userAlias = { ...readAlias(config.resolve.alias), ...options.alias };
+        userDefine = readDefine(config.define);
       },
       resolveId(id) {
         if (id === "virtual:vite-native-build") return "\0vite-native-build";
@@ -154,8 +121,8 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
     config(userConfig: UserConfig, env) {
       root = resolve(userConfig.root ?? process.cwd());
       configuredVitePort = userConfig.server?.port ?? 5173;
-      userAlias = extractAlias(userConfig.resolve?.alias, options.alias);
-      userDefine = extractDefine(userConfig.define);
+      userAlias = { ...readAlias(userConfig.resolve?.alias), ...options.alias };
+      userDefine = readDefine(userConfig.define);
 
       if (env.command !== "serve") return undefined;
 
@@ -277,13 +244,7 @@ export function viteNative(options: ViteNativePluginOptions = {}): PluginOption 
           }
         }
         if (!changed) return null;
-        const map =
-          maps.length === 0
-            ? null
-            : maps.length === 1
-              ? maps[0]
-              : (remapping(maps.slice().reverse(), () => null) as SourceMapInput);
-        return toTransformResult(code, map);
+        return toTransformResult(code, composeMaps(maps));
       },
     },
   ]);

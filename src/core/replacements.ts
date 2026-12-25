@@ -1,6 +1,6 @@
 export type Replacement = { start: number; end: number; text: string };
 
-export const countLines = (text: string): number => text.split("\n").length - 1;
+const countLines = (text: string): number => text.split("\n").length - 1;
 
 /** Applies edits that don't overlap. Later lines keep their number, because the result is used without a source map. */
 export function applyReplacements(code: string, replacements: readonly Replacement[]): string {

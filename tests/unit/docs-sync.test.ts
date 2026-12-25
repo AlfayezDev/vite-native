@@ -3,20 +3,22 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { repoRoot } from "../support/fixtures.ts";
 
-describe("Unit: Documentation & Benchmark Sync Checks", () => {
-  test("every documented subpath export in docs/reference.md exists in package.json exports", () => {
+describe("Unit: the docs match the code", () => {
+  test("every import in docs/reference.md exists", () => {
     const pkg = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8")) as {
       exports: Record<string, unknown>;
     };
     const referenceDoc = readFileSync(join(repoRoot, "docs/reference.md"), "utf8");
-    const mentioned = [...referenceDoc.matchAll(/`vite-native\/([a-z0-9./-]+)`/g)].map((m) => `./${m[1]}`);
+    const mentioned = [...referenceDoc.matchAll(/`@alfayez-dev\/vite-native\/([a-z0-9./-]+)`/g)].map(
+      (m) => `./${m[1]}`,
+    );
     expect(mentioned.length).toBeGreaterThanOrEqual(7);
     for (const subpath of new Set(mentioned)) {
       expect(subpath in pkg.exports).toBe(true);
     }
   });
 
-  test("every CLI subcommand documented in docs/reference.md is handled by src/cli/index.ts", () => {
+  test("docs/reference.md has every command", () => {
     const cliSource = readFileSync(join(repoRoot, "src/cli/index.ts"), "utf8");
     const referenceDoc = readFileSync(join(repoRoot, "docs/reference.md"), "utf8");
     for (const cmd of ["dev", "bundle", "build", "export", "android", "ios", "init", "doctor"]) {
@@ -25,7 +27,7 @@ describe("Unit: Documentation & Benchmark Sync Checks", () => {
     }
   });
 
-  test("README.md links resolve to real docs/ files and docs/performance.md aligns with benchmarks/results.json", () => {
+  test("the README links to every doc, and docs/performance.md has the measured numbers", () => {
     const readme = readFileSync(join(repoRoot, "README.md"), "utf8");
     for (const docRel of ["docs/getting-started.md", "docs/guides.md", "docs/performance.md", "docs/reference.md"]) {
       expect(readme).toContain(`./${docRel}`);

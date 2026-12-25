@@ -28,7 +28,6 @@ const NONE: ReadonlySet<never> = new Set();
 
 function parseModule(code: string, id: string, projectRoot: string) {
   const oxc = loadOxc(projectRoot);
-  if (!oxc) return undefined;
   const lang = /\.[cm]?ts$/.test(id) ? "ts" : "tsx";
   const result = oxc.parseSync(id, code, { lang, sourceType: "unambiguous" });
   if (result.errors.length === 0) return result.module;

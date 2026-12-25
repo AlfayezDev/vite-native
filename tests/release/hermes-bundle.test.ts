@@ -47,8 +47,8 @@ export default function App() {
   return dir;
 }
 
-describe("Release: Rolldown + real hermesc bytecode, bundle CLI & custom adapter seam", () => {
-  test("compiles RN + Expo app to valid Hermes .hbc with composed .hbc.map, typed manifest, assets & Platform.select folding", async () => {
+describe("Release: bundles and Hermes bytecode", () => {
+  test("an Expo app becomes bytecode with a source map, assets and a manifest", async () => {
     const root = createReleaseFixture();
     try {
       const res = await buildNativeBundle({
@@ -91,7 +91,7 @@ describe("Release: Rolldown + real hermesc bytecode, bundle CLI & custom adapter
     }
   }, 120_000);
 
-  test("runBundleCli handles exact Android Gradle & iOS react-native-xcode.sh flag sets", async () => {
+  test("`bundle` takes the flags that Gradle and Xcode pass", async () => {
     const root = createReleaseFixture();
     try {
       const outBundle = join(root, "out/main.jsbundle");
@@ -273,7 +273,7 @@ export const output = { name: "output", generateBundle() { throw new Error("web 
     }
   }, 120_000);
 
-  test("custom NativeFrameworkAdapter seam allows non-React frameworks to plug into the bundler core", async () => {
+  test("an adapter bundles another framework than React", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vn-custom-adapter-"));
     try {
       writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "custom-adapter-app", private: true }));
@@ -309,7 +309,7 @@ export const output = { name: "output", generateBundle() { throw new Error("web 
     }
   });
 
-  test("release IIFE binds module-scoped require for UMD wrappers (e.g. moment/locale/*) and Metro process globals", async () => {
+  test("packages that look for `require` find it, as `moment/locale` does", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vn-release-umd-"));
     try {
       writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "umd-test", private: true }));

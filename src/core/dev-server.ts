@@ -3,10 +3,10 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import type { Server as HttpServer, IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
-import { extname, join, relative, resolve } from "node:path";
+import { extname, relative, resolve } from "node:path";
 import type { Duplex } from "node:stream";
 import type { EnvironmentOptions, Plugin, ViteDevServer } from "vite";
-import { hasInstalledPackage } from "../cli/doctor.ts";
+import { type WebSocket, WebSocketServer } from "ws";
 import { resolveMainModuleName } from "../react-native/entry.ts";
 import { validatePort } from "../types/config.ts";
 import {
@@ -25,6 +25,7 @@ import { HMR_PATH, NativeDevBundler } from "./dev-bundle.ts";
 import { codeFrameOf, describeCompileError } from "./dev-errors.ts";
 import { createDeviceLogger } from "./device-log.ts";
 import { platformExtensions } from "./files.ts";
+import { hasInstalledPackage, requiresAlong, resolveFromAny, resolveFromApp } from "./installed.ts";
 import {
   loadVite,
   mergeUserViteConfig,
@@ -58,83 +59,28 @@ const MIME_BY_EXT: Readonly<Record<string, string>> = {
   ".wasm": "application/wasm",
 };
 
-type MinimalWs = {
-  readyState: number;
-  send(data: string): void;
-  on(event: string, listener: (...args: unknown[]) => void): void;
+type DevMiddleware = {
+  middleware: (req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) => void;
+  websocketEndpoints: Record<string, WebSocketServer>;
 };
 
-type MinimalWss = {
-  handleUpgrade(req: IncomingMessage, socket: Duplex, head: Buffer, cb: (ws: MinimalWs) => void): void;
-  emit(event: string, ws: MinimalWs, req: IncomingMessage): void;
-  on(event: string, listener: (...args: unknown[]) => void): void;
-  close(): void;
-};
-
-function requireChain(root: string): NodeRequire[] {
-  const roots: NodeRequire[] = [];
-  const seen = new Set<string>();
-  const addAnchor = (from: NodeRequire, pkg: string): NodeRequire | undefined => {
-    try {
-      const target = from.resolve(pkg);
-      if (seen.has(target)) return undefined;
-      seen.add(target);
-      const r = createRequire(target);
-      roots.push(r);
-      return r;
-    } catch {
-      return undefined;
-    }
+function createReactNativeDevTools(root: string, port: number): DevMiddleware {
+  const requires = requiresAlong(root, [
+    ["expo", "@expo/cli", "@react-native/dev-middleware"],
+    ["react-native", "@react-native/community-cli-plugin", "@react-native/dev-middleware"],
+  ]);
+  const file = resolveFromAny(requires, "@react-native/dev-middleware");
+  if (!file) throw new Error("`@react-native/dev-middleware` is not installed");
+  const { createDevMiddleware } = createRequire(file)(file) as {
+    createDevMiddleware: (options: { serverBaseUrl: string }) => DevMiddleware;
   };
-  const appReq = createRequire(join(root, "package.json"));
-  roots.push(appReq);
-  const expoReq = addAnchor(appReq, "expo/package.json");
-  if (expoReq) {
-    const expoCliReq = addAnchor(expoReq, "@expo/cli/package.json");
-    if (expoCliReq) addAnchor(expoCliReq, "@react-native/dev-middleware/package.json");
-  }
-  const rnReq = addAnchor(appReq, "react-native/package.json");
-  if (rnReq) {
-    const cliPluginReq = addAnchor(rnReq, "@react-native/community-cli-plugin/package.json");
-    if (cliPluginReq) addAnchor(cliPluginReq, "@react-native/dev-middleware/package.json");
-  }
-  addAnchor(appReq, "@react-native/dev-middleware/package.json");
-  roots.push(createRequire(import.meta.url));
-  return roots;
+  return createDevMiddleware({ serverBaseUrl: `http://localhost:${port}` });
 }
 
-function loadWebSocketServer(root: string): new (opts: { noServer: boolean }) => MinimalWss {
-  for (const req of requireChain(root)) {
-    try {
-      const mod = req("ws") as { WebSocketServer?: new (opts: { noServer: boolean }) => MinimalWss };
-      if (mod.WebSocketServer) return mod.WebSocketServer;
-    } catch {
-      /* try next */
-    }
+function sendToAll(clients: Iterable<WebSocket>, text: string): void {
+  for (const client of clients) {
+    if (client.readyState === client.OPEN) client.send(text);
   }
-  throw new Error("vite-native: `ws` package is required for the HMR WebSocket server");
-}
-
-function loadDevMiddleware(root: string):
-  | ((opts: { serverBaseUrl: string }) => {
-      middleware: (req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) => void;
-      websocketEndpoints: Record<string, MinimalWss>;
-    })
-  | undefined {
-  for (const req of requireChain(root)) {
-    try {
-      const mod = req("@react-native/dev-middleware") as { createDevMiddleware?: unknown };
-      if (typeof mod.createDevMiddleware === "function") {
-        return mod.createDevMiddleware as (opts: { serverBaseUrl: string }) => {
-          middleware: (req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) => void;
-          websocketEndpoints: Record<string, MinimalWss>;
-        };
-      }
-    } catch {
-      /* try next */
-    }
-  }
-  return undefined;
 }
 
 async function readBody(req: IncomingMessage): Promise<string> {
@@ -146,14 +92,12 @@ async function readBody(req: IncomingMessage): Promise<string> {
 function openFileInEditor(file: string, lineNumber?: number): void {
   const editor = process.env.REACT_EDITOR || process.env.VISUAL || process.env.EDITOR;
   if (!editor || !existsSync(file)) return;
+  const [command, ...options] = editor.split(" ") as [string, ...string[]];
   const target = lineNumber ? `${file}:${lineNumber}` : file;
-  const args = /code|cursor|windsurf/i.test(editor) ? ["-g", target] : [target];
-  try {
-    const child = spawn(editor, args, { stdio: "ignore", detached: true });
-    child.unref();
-  } catch {
-    /* ignore editor launch failures */
-  }
+  const args = /code|cursor|windsurf/i.test(command) ? [...options, "-g", target] : [...options, target];
+  const child = spawn(command, args, { stdio: "ignore", detached: true });
+  child.once("error", (error) => console.warn(`  [vite-native] could not open ${editor}: ${error.message}`));
+  child.unref();
 }
 
 export type NativeDevServerOptions = Omit<ViteNativeOptions, "platform" | "dev"> & {
@@ -198,12 +142,7 @@ export function createNativeEnvironmentSetup(
   const plugins: Plugin[] = [];
   const environments: Record<string, EnvironmentOptions> = {};
 
-  let rnPackageEntry: string | undefined;
-  try {
-    rnPackageEntry = createRequire(join(root, "package.json")).resolve("react-native");
-  } catch {
-    /* react-native not installed directly */
-  }
+  const rnPackageEntry = resolveFromApp(root, "react-native");
 
   for (const platform of platforms) {
     const resolved = resolveNativeOptions({ ...input, root, platform, dev: true });
@@ -261,10 +200,7 @@ export type AttachedNativeProtocol = {
   close(): void;
 };
 
-/**
- * Attaches the React Native + Expo HTTP & WebSocket dev protocol to a `ViteDevServer` (reusable in both
- * standalone `:8081` mode and dual-port / shared-port `viteNative()` Vite plugin mode).
- */
+/** Answers what React Native and Expo ask of a dev server, for `vite-native dev` as well as for the Vite plugin. */
 export function attachNativeDevProtocol(
   viteServer: ViteDevServer,
   setup: PlatformBundleSetup,
@@ -280,29 +216,22 @@ export function attachNativeDevProtocol(
 ): AttachedNativeProtocol {
   const { root, port, platforms } = options;
   const bundlers = new Map<NativePlatform, NativeDevBundler>();
-  const hmrClients = new Map<NativePlatform, Set<MinimalWs>>([
+  const hmrClients = new Map<NativePlatform, Set<WebSocket>>([
     ["android", new Set()],
     ["ios", new Set()],
   ]);
   const deviceLoggers = { android: createDeviceLogger("android"), ios: createDeviceLogger("ios") };
-  const messageClients = new Set<MinimalWs>();
+  const messageClients = new Set<WebSocket>();
 
-  const WsServer = loadWebSocketServer(root);
-  const hmrWss = new WsServer({ noServer: true });
-  const messageWss = new WsServer({ noServer: true });
+  const hmrWss = new WebSocketServer({ noServer: true });
+  const messageWss = new WebSocketServer({ noServer: true });
 
-  let devMiddlewareFn: ((req: IncomingMessage, res: ServerResponse, next: (err?: unknown) => void) => void) | undefined;
-  let devMiddlewareEndpoints: Record<string, MinimalWss> = {};
-
-  const enableDevMiddleware = options.devMiddleware ?? process.env.NODE_ENV !== "test";
-  const createDevMiddleware = enableDevMiddleware ? loadDevMiddleware(root) : undefined;
-  if (createDevMiddleware) {
+  let devTools: DevMiddleware | undefined;
+  if (options.devMiddleware ?? process.env.NODE_ENV !== "test") {
     try {
-      const dm = createDevMiddleware({ serverBaseUrl: `http://localhost:${port}` });
-      devMiddlewareEndpoints = dm.websocketEndpoints ?? {};
-      devMiddlewareFn = dm.middleware;
-    } catch {
-      /* core bundling & HMR still work */
+      devTools = createReactNativeDevTools(root, port);
+    } catch (error) {
+      console.warn(`  [vite-native] no React Native DevTools: ${(error as Error).message}`);
     }
   }
 
@@ -329,31 +258,17 @@ export function attachNativeDevProtocol(
     return bundler;
   };
 
-  const broadcastHmr = (platform: NativePlatform, payload: HmrServerMessage): void => {
-    const json = JSON.stringify(payload);
-    for (const ws of hmrClients.get(platform) ?? []) {
-      if (ws.readyState === 1) {
-        try {
-          ws.send(json);
-        } catch {
-          /* ignore */
-        }
-      }
-    }
+  const broadcastHmr = (platform: NativePlatform, payload: HmrServerMessage): void =>
+    sendToAll(hmrClients.get(platform) ?? [], JSON.stringify(payload));
+
+  const broadcastMessage = (method: MessageSocketMethod): void => {
+    const payload: MessageSocketRpc = { version: 2, method };
+    sendToAll(messageClients, JSON.stringify(payload));
   };
 
-  const broadcastMessage = (method: MessageSocketMethod, params?: Record<string, unknown>): void => {
-    const payload: MessageSocketRpc = { version: 2, method, ...(params ? { params } : {}) };
-    const json = JSON.stringify(payload);
-    for (const ws of messageClients) {
-      if (ws.readyState === 1) {
-        try {
-          ws.send(json);
-        } catch {
-          /* ignore */
-        }
-      }
-    }
+  const reloadAll = (): void => {
+    for (const platform of platforms) broadcastHmr(platform, { type: "reload" });
+    broadcastMessage("reload");
   };
 
   let hmrChain = Promise.resolve();
@@ -437,9 +352,8 @@ export function attachNativeDevProtocol(
         deviceLoggers[platform].reset();
         const hello: HmrServerMessage = { type: "connected" };
         ws.send(JSON.stringify(hello));
-        ws.on("message", (raw: unknown) => {
-          const text = typeof raw === "string" ? raw : Buffer.isBuffer(raw) ? raw.toString("utf8") : "";
-          const msg = parseHmrClientMessage(text);
+        ws.on("message", (raw) => {
+          const msg = parseHmrClientMessage(String(raw));
           if (!msg) return;
           // React Native logs an error and its stack as two arguments with the same text.
           const data = msg.data
@@ -461,18 +375,10 @@ export function attachNativeDevProtocol(
     if (parsed.pathname === "/message") {
       messageWss.handleUpgrade(req, socket, head, (ws) => {
         messageClients.add(ws);
-        ws.on("message", (raw: unknown) => {
-          const text = typeof raw === "string" ? raw : Buffer.isBuffer(raw) ? raw.toString("utf8") : "";
-          // Relay JSON-RPC messages between connected RN clients (e.g. DevMenu reload).
-          for (const peer of messageClients) {
-            if (peer !== ws && peer.readyState === 1) {
-              try {
-                peer.send(text);
-              } catch {
-                /* ignore */
-              }
-            }
-          }
+        // A reload from the menu of one device reloads the others too, as in Metro.
+        ws.on("message", (raw) => {
+          const others = [...messageClients].filter((client) => client !== ws);
+          sendToAll(others, String(raw));
         });
         ws.on("close", () => {
           messageClients.delete(ws);
@@ -481,7 +387,7 @@ export function attachNativeDevProtocol(
       return true;
     }
 
-    const endpoint = devMiddlewareEndpoints[parsed.pathname];
+    const endpoint = devTools?.websocketEndpoints[parsed.pathname];
     if (endpoint) {
       endpoint.handleUpgrade(req, socket, head, (ws) => {
         endpoint.emit("connection", ws, req);
@@ -501,11 +407,11 @@ export function attachNativeDevProtocol(
     const parsed = new URL(req.url ?? "/", `http://localhost:${port}`);
     const pathname = parsed.pathname;
 
-    // 1. Dev middleware (`/open-debugger`, `/debugger-frontend`, `/json`, `/json/list`, `/json/version`).
-    if (devMiddlewareFn) {
+    if (devTools) {
+      const { middleware } = devTools;
       let passed = false;
       await new Promise<void>((resolveStep) => {
-        devMiddlewareFn!(req, res, () => {
+        middleware(req, res, () => {
           passed = true;
           resolveStep();
         });
@@ -514,7 +420,6 @@ export function attachNativeDevProtocol(
       if (!passed || res.writableEnded) return;
     }
 
-    // 2. Adapter middleware (e.g. Expo Go / Dev Client manifest on `/`, `/manifest`, `/index.exp`).
     if (adapterMiddleware) {
       let passed = false;
       await adapterMiddleware(req, res, () => {
@@ -523,7 +428,6 @@ export function attachNativeDevProtocol(
       if (!passed || res.writableEnded) return;
     }
 
-    // 3. Health check (`GET /status`).
     if (pathname === "/status") {
       res.statusCode = 200;
       res.setHeader("Content-Type", "text/plain; charset=utf-8");
@@ -531,16 +435,13 @@ export function attachNativeDevProtocol(
       return;
     }
 
-    // 4. Reload trigger (`GET/POST /reload`).
     if (pathname === "/reload") {
-      for (const p of platforms) broadcastHmr(p, { type: "reload" });
-      broadcastMessage("reload");
+      reloadAll();
       res.statusCode = 200;
       res.end("OK");
       return;
     }
 
-    // 5. Open stack frame in editor (`POST /open-stack-frame`).
     if (pathname === "/open-stack-frame" && req.method === "POST") {
       const frame = parseOpenStackFrameRequest(await readBody(req));
       if (frame) openFileInEditor(resolve(root, frame.file), frame.lineNumber);
@@ -549,7 +450,6 @@ export function attachNativeDevProtocol(
       return;
     }
 
-    // 6. Stack symbolication (`POST /symbolicate`).
     if (pathname === "/symbolicate" && req.method === "POST") {
       const body = parseSymbolicateRequest(await readBody(req));
       if (!body) {
@@ -581,7 +481,6 @@ export function attachNativeDevProtocol(
       return;
     }
 
-    // 7. Static assets: RN `/assets/<relPath>` AND Expo `/assets?unstable_path=<encodedPath>`.
     if (pathname.startsWith("/assets/") || (pathname === "/assets" && parsed.searchParams.has("unstable_path"))) {
       const platform: NativePlatform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
       const rawRel =
@@ -616,7 +515,6 @@ export function attachNativeDevProtocol(
       return;
     }
 
-    // 8. Dev JS bundle (`GET /*.bundle?platform=android|ios`) and source map (`GET /*.map`).
     if (pathname.endsWith(".bundle") || pathname.endsWith(".map")) {
       const platform: NativePlatform = parsed.searchParams.get("platform") === "ios" ? "ios" : "android";
       try {
@@ -658,10 +556,7 @@ export function attachNativeDevProtocol(
   };
 
   return {
-    reloadAll() {
-      for (const p of platforms) broadcastHmr(p, { type: "reload" });
-      broadcastMessage("reload");
-    },
+    reloadAll,
     openDevMenu() {
       broadcastMessage("devMenu");
     },
@@ -676,7 +571,7 @@ export function attachNativeDevProtocol(
       bundlers.clear();
       hmrWss.close();
       messageWss.close();
-      for (const endpoint of Object.values(devMiddlewareEndpoints)) endpoint.close();
+      for (const endpoint of Object.values(devTools?.websocketEndpoints ?? {})) endpoint.close();
     },
   };
 }
@@ -701,10 +596,6 @@ export async function assertPortFree(port: number): Promise<void> {
   }
 }
 
-/**
- * Starts a standalone Vite 8 dev server speaking React Native & Expo's `:8081` HTTP + WebSocket protocol
- * for both `android` and `ios` concurrently.
- */
 export async function startNativeDevServer(input: NativeDevServerOptions = {}): Promise<NativeDevServerHandle> {
   const root = resolve(input.root ?? process.cwd());
   const port = validatePort(input.port ?? 8081, "startNativeDevServer({ port })");

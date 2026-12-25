@@ -5,7 +5,7 @@ export {
   exportNativeUpdate,
 } from "./cli/export.ts";
 export type {
-  BabelEscapeHatch,
+  BabelOptions,
   BabelPluginSpec,
   DevMiddlewareContext,
   NativeFrameworkAdapter,

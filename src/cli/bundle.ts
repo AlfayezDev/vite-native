@@ -1,74 +1,48 @@
 import { resolve } from "node:path";
 import { buildNativeBundle } from "../core/hermes.ts";
 import { assertNativePlatform } from "../types/protocol.ts";
-
-function readFlagValue(args: readonly string[], name: string): string | undefined {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined) continue;
-    if (arg === name) return args[i + 1];
-    if (arg.startsWith(`${name}=`)) return arg.slice(name.length + 1);
-  }
-  return undefined;
-}
-
-function readBoolFlag(args: readonly string[], name: string, defaultValue: boolean): boolean {
-  for (let i = 0; i < args.length; i++) {
-    const arg = args[i];
-    if (arg === undefined) continue;
-    if (arg === name) {
-      const next = args[i + 1];
-      if (next === "true") return true;
-      if (next === "false") return false;
-      return true;
-    }
-    if (arg === `${name}=true`) return true;
-    if (arg === `${name}=false`) return false;
-    if (arg === `--no-${name.replace(/^--/, "")}`) return false;
-  }
-  return defaultValue;
-}
+import { readBoolFlag, readFlag } from "./flags.ts";
 
 export async function runBundleCli(root: string, args: readonly string[]): Promise<number> {
   if (args.includes("--help") || args.includes("-h")) {
     console.log(`Usage: vite-native bundle [options]
 
-  Drop-in React Native / Expo bundle command powered by Vite 8 / Rolldown + hermesc.
+  Takes the flags of React Native's own bundle command, so Gradle and Xcode can run it.
 
-  --platform <android|ios>     Target platform (default: android)
-  --dev <true|false>           Development mode (default: false)
-  --entry-file <path>          Entry file (auto-detected when omitted or .virtual-metro-entry)
-  --bundle-output <path>       Output path for JS or .hbc bundle
-  --sourcemap-output <path>    Output path for source map
-  --assets-dest <dir>          Output directory for Android drawables or iOS assets
-  --asset-catalog-dest <dir>   Accepted for Xcode react-native-xcode.sh compatibility
-  --minify <true|false>        Minify JS output (default: !dev)
-  --bytecode                   Compile directly to Hermes .hbc bytecode with hermesc
-  --keep-js                    Keep intermediate .js beside .hbc when --bytecode is used
+  --platform <android|ios>     Default: android
+  --dev <true|false>           Default: false
+  --entry-file <path>          Default: main in package.json, or index
+  --bundle-output <path>       Where to write the bundle
+  --sourcemap-output <path>    Where to write the source map
+  --assets-dest <dir>          Where to write images and fonts
+  --asset-catalog-dest <dir>   Where to write images for an iOS asset catalog
+  --minify <true|false>        Default: true, or false with --dev
+  --bytecode                   Compile to Hermes bytecode. Default when --bundle-output ends with .hbc
+  --keep-js                    Keep the JavaScript next to the bytecode
   --max-workers <number>       Most threads that may run Babel at once (default: up to 4)
-  --reset-cache                Ignore persistent disk transform caches
-  --report                     Emit report.json with module sizes and timings`);
+  --reset-cache                Ignore what earlier builds cached
+  --report                     Write report.json with the size of each module`);
     return 0;
   }
 
-  const platform = assertNativePlatform(readFlagValue(args, "--platform") ?? "android", "vite-native bundle");
+  const platform = assertNativePlatform(readFlag(args, "--platform") ?? "android", "vite-native bundle");
   const dev = readBoolFlag(args, "--dev", false);
   const minify = readBoolFlag(args, "--minify", !dev);
-  const bundleOutput = readFlagValue(args, "--bundle-output");
+  const bundleOutput = readFlag(args, "--bundle-output");
   const bytecode = readBoolFlag(args, "--bytecode", bundleOutput?.endsWith(".hbc") ?? false);
-  const sourcemapOutput = readFlagValue(args, "--sourcemap-output");
-  const assetsDest = readFlagValue(args, "--assets-dest");
-  const assetCatalogDest = readFlagValue(args, "--asset-catalog-dest");
+  const sourcemapOutput = readFlag(args, "--sourcemap-output");
+  const assetsDest = readFlag(args, "--assets-dest");
+  const assetCatalogDest = readFlag(args, "--asset-catalog-dest");
   const resetCache = args.includes("--reset-cache");
   const report = args.includes("--report");
   const keepJs = args.includes("--keep-js");
 
-  const maxWorkers = readFlagValue(args, "--max-workers");
+  const maxWorkers = readFlag(args, "--max-workers");
   if (maxWorkers !== undefined && !/^[1-9]\d*$/.test(maxWorkers)) {
     throw new Error(`vite-native bundle: --max-workers must be a positive whole number, got ${maxWorkers}`);
   }
 
-  const rawEntry = readFlagValue(args, "--entry-file");
+  const rawEntry = readFlag(args, "--entry-file");
   const entryFile = !rawEntry || rawEntry.includes(".virtual-metro-entry") ? undefined : rawEntry;
 
   const result = await buildNativeBundle({

@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
-import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { hashContent } from "./dev-cache.ts";
+import { resolveFromApp } from "./installed.ts";
 import { type AstNode, isObjectPropertyNode, parseAstSync, readKeyName, readStringLiteral, walkAst } from "./oxc.ts";
 import { applyReplacements, type Replacement } from "./replacements.ts";
 
@@ -14,7 +14,7 @@ const def = (path: string): RnSymbolTarget => ({ path, exportKind: "default" });
 const ns = (path: string): RnSymbolTarget => ({ path, exportKind: "namespace" });
 const named = (path: string, exportName: string): RnSymbolTarget => ({ path, exportKind: exportName });
 
-export const RN_SYMBOL_IMPORTS: Readonly<Record<string, RnSymbolTarget>> = {
+const RN_SYMBOL_IMPORTS: Readonly<Record<string, RnSymbolTarget>> = {
   ActivityIndicator: def("react-native/Libraries/Components/ActivityIndicator/ActivityIndicator"),
   Button: def("react-native/Libraries/Components/Button"),
   EventEmitter: def("react-native/Libraries/vendor/emitter/EventEmitter"),
@@ -141,13 +141,9 @@ function getValidatedSymbolMap(projectRoot?: string): Readonly<Record<string, Rn
   const key = resolve(projectRoot);
   const cached = validatedSymbolsByRoot.get(key);
   if (cached) return cached;
-  let rnRoot: string | undefined;
-  try {
-    rnRoot = dirname(createRequire(join(key, "package.json")).resolve("react-native/package.json"));
-  } catch {
-    validatedSymbolsByRoot.set(key, RN_SYMBOL_IMPORTS);
-    return RN_SYMBOL_IMPORTS;
-  }
+  const reactNative = resolveFromApp(key, "react-native/package.json");
+  if (!reactNative) return RN_SYMBOL_IMPORTS;
+  const rnRoot = dirname(reactNative);
   const filtered: Record<string, RnSymbolTarget> = {};
   for (const [symbol, target] of Object.entries(RN_SYMBOL_IMPORTS)) {
     if (subpathExistsInRn(rnRoot, target.path)) filtered[symbol] = target;

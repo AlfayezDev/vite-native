@@ -16,7 +16,7 @@ import {
 } from "./babel.ts";
 import { transformWithBabel } from "./babel-pool.ts";
 import { analyzeClassFields } from "./class-fields.ts";
-import { loadOxc, lowerAsyncGeneratorsOxc, needsLoopBlockScoping, parseAstSync, stripTypeScriptFast } from "./oxc.ts";
+import { loadOxc, lowerAsyncGeneratorsOxc, needsLoopBlockScoping, parseAstSync, stripTypeScript } from "./oxc.ts";
 import { applyReplacements } from "./replacements.ts";
 import { findReactNativeImports, reactNativeSymbolsKey } from "./rn-imports.ts";
 
@@ -46,19 +46,11 @@ export function isFlowFile(id: string, code: string, projectRoot?: string): bool
     return /\b(?:import|export)\s+type\b|\bopaque\s+type\b|\bcomponent\s+[A-Z]\w*\s*\(/.test(code);
   }
   if (FLOW_LINE_DECL_RE.test(code)) return true;
-  // Catch third-party RN `.js` files that omit `@flow` but still contain stray Flow parameter annotations:
-  // verify with fast Rust Oxc parse so valid JS (`fn({ a: B })`) never invokes Babel.
-  if (FLOW_PARAM_ANN_RE.test(code)) {
-    const oxc = loadOxc(projectRoot);
-    if (oxc) {
-      try {
-        return oxc.parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" }).errors.length > 0;
-      } catch {
-        return true;
-      }
-    }
-  }
-  return false;
+  // Some packages leave out `@flow`. Valid code such as `fn({ a: b })` looks the same to the pattern, but parses.
+  return (
+    FLOW_PARAM_ANN_RE.test(code) &&
+    loadOxc(projectRoot).parseSync(id, code, { lang: "jsx", sourceType: "unambiguous" }).errors.length > 0
+  );
 }
 
 /** For files with `@flow`, whose parser plugin takes its options from here. The others go to Babel's own parser. */
@@ -129,12 +121,11 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
 
   const stripTsIfNeeded = (id: string, code: string): { code: string; map?: SourceMapInput } => {
     if (!/\.tsx?$/.test(id) || isAlreadyStripped(id, code)) return { code };
-    const stripped = stripTypeScriptFast(id, code, options.root);
+    const stripped = stripTypeScript(id, code, options.root);
     markStripped(id, stripped.code);
     return stripped;
   };
 
-  // 1. Selective React Native Fabric ViewConfig codegen (`codegenNativeComponent(...)`).
   const codegenPlugin: Plugin | null = rnCodegenPlugin
     ? {
         name: "vite-native:transform-codegen",
@@ -178,7 +169,6 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
       }
     : null;
 
-  // 2. Selective Flow stripping for `react-native`, `@react-native/*`, and Flow-typed RN npm packages.
   const flowPlugin: Plugin = {
     name: "vite-native:transform-flow",
     enforce: "pre",
@@ -234,7 +224,6 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
     },
   };
 
-  // 3. Class fields, before Rolldown compiles them the way `tsconfig.json` asks for.
   const filesWithClasses = new Set<string>();
   const filesWithDecorators = new Set<string>();
   const classFieldsPlugin: Plugin = {
@@ -268,7 +257,7 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
         const isTs = TYPESCRIPT_FILE_RE.test(id) && !isAlreadyStripped(id, rawCode);
         if (!filesWithDecorators.has(id)) {
           if (!isTs) return null;
-          const { code, map } = stripTypeScriptFast(id, rawCode, options.root);
+          const { code, map } = stripTypeScript(id, rawCode, options.root);
           markStripped(id, code);
           return toTransformResult(code, map ?? null, "jsx");
         }
@@ -295,10 +284,8 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
     },
   };
 
-  // 4. Framework adapter transforms (React Fast Refresh, Expo Router, Worklets/Reanimated, React Compiler, etc.).
   const adapterPlugins = options.adapter.transformPlugins?.(options) ?? [];
 
-  // 5. Optional `react-native` barrel import tree-shaker (default ON in prod, OFF in dev).
   const symbolsKey = options.treeShakeReactNativeImports ? reactNativeSymbolsKey(options.root) : "";
   const rnImportsPlugin: Plugin | null = options.treeShakeReactNativeImports
     ? {
@@ -321,7 +308,6 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
       }
     : null;
 
-  // 6. Selective Hermes compatibility pass (async generators, loop block-scoping, class static blocks).
   const hermesCompatPlugin: Plugin = {
     name: "vite-native:transform-hermes-compat",
     transform: {
@@ -353,7 +339,6 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
           return toTransformResult(hit.code, hit.map);
         }
 
-        // Fast Rust Oxc pass for files that only need ES2018 async-generator lowering.
         if (doAsyncGen && !doBlockScoping && !doStaticBlock) {
           const oxcOut = lowerAsyncGeneratorsOxc(id, rawCode, options.root);
           if (oxcOut) {
@@ -424,7 +409,6 @@ export function createNativeTransformPlugins(options: ResolvedNativeOptions): {
     },
   };
 
-  // 7. Native CSS fallback when no styling plugin handles `.css` imports.
   const cssPlugin: Plugin = {
     name: "vite-native:css-fallback",
     transform: {

@@ -66,8 +66,8 @@ export default function App() {
   return dir;
 }
 
-describe("Server: Vite 8 Native Dev Server (RN + Expo Go Manifest + Typed WS HMR + /message)", () => {
-  test("serves /status, Expo Go manifests, isolated iOS/Android bundles, assets, symbolication, typed HMR & /message", async () => {
+describe("Server: the dev server", () => {
+  test("answers what React Native and Expo ask, and sends edits, reloads and errors", async () => {
     const root = createFixtureApp();
     const deviceLogs: Array<{ platform: string; level: LogLevel; args: readonly string[] }> = [];
     const srv = await startNativeDevServer({
@@ -84,6 +84,14 @@ describe("Server: Vite 8 Native Dev Server (RN + Expo Go Manifest + Typed WS HMR
       const statusRes = await fetch(`${srv.url}/status`);
       expect(statusRes.status).toBe(200);
       expect(await statusRes.text()).toBe("packager-status:running");
+
+      process.env.REACT_EDITOR = "no-such-editor --wait";
+      await fetch(`${srv.url}/open-stack-frame`, {
+        method: "POST",
+        body: JSON.stringify({ file: "src/Greeting.tsx", lineNumber: 1 }),
+      });
+      delete process.env.REACT_EDITOR;
+      expect((await fetch(`${srv.url}/status`)).status).toBe(200);
 
       const mpRes = await fetch(`${srv.url}/`, {
         headers: { "expo-platform": "android", accept: "multipart/mixed, application/expo+json" },
@@ -162,7 +170,6 @@ describe("Server: Vite 8 Native Dev Server (RN + Expo Go Manifest + Typed WS HMR
       const symBody = (await symRes.json()) as SymbolicateResponse;
       expect(symBody.stack[0]?.file ?? "").toContain("Greeting.tsx");
 
-      // Bad /symbolicate payload returns 400 cleanly via runtime validator
       const badSymRes = await fetch(`${srv.url}/symbolicate?platform=android`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -170,7 +177,6 @@ describe("Server: Vite 8 Native Dev Server (RN + Expo Go Manifest + Typed WS HMR
       });
       expect(badSymRes.status).toBe(400);
 
-      // Typed WebSocket HMR assertions through `parseHmrServerMessage`
       const ws = new WebSocket(`ws://127.0.0.1:${srv.port}/__vite_native_hmr?platform=android`);
       const msgs: HmrServerMessage[] = [];
       const waiters: Array<(msg: HmrServerMessage) => void> = [];

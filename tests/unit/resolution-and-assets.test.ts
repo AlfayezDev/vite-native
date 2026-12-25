@@ -44,7 +44,7 @@ function callResolveId(
   return handler.call({ resolve: async () => null }, source, importer, {});
 }
 
-describe("Unit: Resolution, assets, expo-router & config patchers", () => {
+describe("Unit: resolution, assets, routes and native projects", () => {
   test("refuses React Native versions whose Hermes cannot run the output", () => {
     const dir = mkdtempSync(join(tmpdir(), "vn-rn-version-"));
     const resolveWith = (version: string) => {
@@ -155,7 +155,7 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
     }
   });
 
-  test("asset discovery, binary image dimensions, AssetRegistry source, and Android/iOS writers", () => {
+  test("assets are found, measured and written where each platform reads them", () => {
     expect(readImageDimensions(PNG_2X2, ".png")).toEqual({ width: 2, height: 2 });
     const dir = mkdtempSync(join(tmpdir(), "vn-assets-"));
     try {
@@ -186,7 +186,7 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
     }
   });
 
-  test("Platform.select constant folding in prod", () => {
+  test("`Platform.select` becomes the value for the platform", () => {
     const src = `import { Platform } from "react-native";\nconst padding = Platform.select({ ios: 20, android: 10, default: 0 });`;
     expect(foldPlatformSelect(src, "a.ts", "ios")).toBe(
       `import { Platform } from "react-native";\nconst padding = (20);`,
@@ -230,7 +230,7 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
     expect(removeServerExports("export const loaders = 1;", "/app/index.tsx", repoRoot)).toBeNull();
   });
 
-  test("expo-router env rewrite and require.context virtualizer filter platforms cleanly", () => {
+  test("`require.context` leaves out files of other platforms", () => {
     const dir = mkdtempSync(join(tmpdir(), "vn-router-"));
     try {
       const appDir = join(dir, "app");
@@ -264,7 +264,7 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
     }
   });
 
-  test("react-native barrel import rewriter handles ESM, CJS destructuring, and member require", () => {
+  test("imports of `react-native` become imports of its files", () => {
     const src = `
       import { View, Platform as RNPlatform } from "react-native";
       const { Text } = require("react-native");
@@ -289,7 +289,7 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
     }
   });
 
-  test("Expo config plugin Gradle & Xcode patchers are idempotent and cleanly reversible", () => {
+  test("the Expo plugin changes Gradle and Xcode once, and can undo it", () => {
     const gradle = `android {\n}\n\nreact {\n    autolinkLibrariesWithApp()\n}\n`;
     const once = applyGradleViteBundler(gradle, true);
     expect(once).toContain(`require.resolve('@alfayez-dev/vite-native/package.json')`);
@@ -330,7 +330,7 @@ describe("Unit: Resolution, assets, expo-router & config patchers", () => {
     }
   });
 
-  test("aliased @3x-only assets resolve cleanly without requiring a 1x file on disk", async () => {
+  test("an image that only exists as `@3x` is found through an alias", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vn-alias-asset-"));
     try {
       writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "alias-asset-test", private: true }));

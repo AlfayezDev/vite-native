@@ -5,6 +5,7 @@ import { dirname, join, resolve } from "node:path";
 import { deserialize, serialize } from "node:v8";
 import type { SourceMapInput } from "@jridgewell/remapping";
 import type { ResolvedNativeOptions } from "./adapter.ts";
+import { isFile } from "./files.ts";
 
 const DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v9";
 
@@ -60,7 +61,7 @@ export function hashContent(content: string): string {
   return createHash("sha256").update(content).digest("hex").slice(0, 24);
 }
 
-export function computeDevCacheFingerprint(params: {
+function computeDevCacheFingerprint(params: {
   options: ResolvedNativeOptions;
   define: Readonly<Record<string, string>>;
   alias: Readonly<Record<string, string>>;
@@ -117,24 +118,14 @@ export function computeDevCacheFingerprint(params: {
 
   for (const rel of new Set([...CONFIG_FILES, ...configFiles])) {
     const abs = resolve(options.root, rel);
-    if (!existsSync(abs)) continue;
-    try {
-      h.update(`\0cfg:${rel}:`);
-      h.update(readFileSync(abs));
-    } catch {
-      /* unreadable config file */
-    }
+    if (!isFile(abs)) continue;
+    h.update(`\0cfg:${rel}:`);
+    h.update(readFileSync(abs));
   }
 
   for (const rel of LOCK_FILES) {
-    const abs = join(options.root, rel);
-    if (!existsSync(abs)) continue;
-    try {
-      const st = statSync(abs);
-      h.update(`\0lock:${rel}:${st.mtimeMs}:${st.size}`);
-    } catch {
-      /* ignore */
-    }
+    const st = statSync(join(options.root, rel), { throwIfNoEntry: false });
+    if (st) h.update(`\0lock:${rel}:${st.mtimeMs}:${st.size}`);
   }
 
   return h.digest("hex").slice(0, 16);
@@ -206,18 +197,10 @@ export class DevModuleDiskCache {
         this.entries = parsed.entries;
         if (parsed.dirMtimes instanceof Map) {
           for (const [dir, savedMtime] of parsed.dirMtimes) {
-            try {
-              const cur = statSync(dir).mtimeMs;
-              if (cur === savedMtime) {
-                this.dirMtimes.set(dir, savedMtime);
-                this.validDirs.add(dir);
-              } else {
-                this.dirMtimes.set(dir, cur);
-                this.dirty = true;
-              }
-            } catch {
-              this.dirty = true;
-            }
+            const mtime = statSync(dir, { throwIfNoEntry: false })?.mtimeMs;
+            if (mtime !== undefined) this.dirMtimes.set(dir, mtime);
+            if (mtime === savedMtime) this.validDirs.add(dir);
+            else this.dirty = true;
           }
         }
       } else {
@@ -237,14 +220,11 @@ export class DevModuleDiskCache {
 
   recordDir(dir: string): void {
     if (!this.enabled || this.dirMtimes.has(dir)) return;
-    try {
-      const mtime = statSync(dir).mtimeMs;
-      this.dirMtimes.set(dir, mtime);
-      this.validDirs.add(dir);
-      this.dirty = true;
-    } catch {
-      /* ignore */
-    }
+    const stats = statSync(dir, { throwIfNoEntry: false });
+    if (!stats) return;
+    this.dirMtimes.set(dir, stats.mtimeMs);
+    this.validDirs.add(dir);
+    this.dirty = true;
   }
 
   invalidateDirs(): void {
@@ -264,17 +244,17 @@ export class DevModuleDiskCache {
         parsed.fingerprint === this.fingerprint &&
         parsed.maps instanceof Map
       ) {
-        // Merge disk maps without overwriting newer in-memory entries updated during this session.
+        // Those of files edited in this session are newer.
         for (const [id, map] of parsed.maps) {
           if (!this.maps.has(id)) this.maps.set(id, map);
         }
       }
     } catch {
-      /* ignore corrupt map sidecar */
+      // A damaged file. Its maps are made again when the files are compiled.
     }
   }
 
-  /** Lazily loads source maps sidecar only when `/index.bundle.map` or `/symbolicate` needs them. */
+  /** The maps have a file of their own, which is only read for an error or a debugger. */
   getRawMap(id: string): SourceMapInput | null {
     if (!this.enabled) return null;
     const mem = this.maps.get(id);
@@ -286,7 +266,6 @@ export class DevModuleDiskCache {
     return null;
   }
 
-  /** Fast stat-based lookup: zero `readFileSync` when `(mtimeMs, size)` match. */
   getByStat(id: string, mtimeMs: number, size: number): CachedDevModuleEntry | undefined {
     if (!this.enabled) return undefined;
     const entry = this.entries.get(id);
@@ -297,7 +276,7 @@ export class DevModuleDiskCache {
     return undefined;
   }
 
-  /** Content-hash fallback when mtime drifted (e.g. git checkout) or a custom `load` hook ran. */
+  /** For files that `getByStat` misses although they are the same, as after a `git checkout`. */
   getByHash(id: string, hash: string, mtimeMs: number, size: number): CachedDevModuleEntry | undefined {
     if (!this.enabled) return undefined;
     const entry = this.entries.get(id);
@@ -371,11 +350,10 @@ export class DevModuleDiskCache {
         }
       }
     } catch {
-      /* ignore prune errors */
+      // The cache only saves time, so a file that cannot be deleted is no reason to stop.
     }
   }
 
-  /** Non-blocking atomic persist after a bundle completes. */
   scheduleFlush(): void {
     if (!this.enabled || (!this.dirty && !this.mapsDirty)) return;
     const writeEntries = this.dirty;
@@ -411,7 +389,7 @@ export class DevModuleDiskCache {
         }
         this.pruneStaleFiles();
       } catch {
-        /* ignore write failures on read-only dirs */
+        // The next start is slower.
       } finally {
         if (gen === this.flushGen) this.writeInFlight = false;
       }
@@ -420,7 +398,7 @@ export class DevModuleDiskCache {
     this.pendingWrite = next;
   }
 
-  /** Synchronous atomic persist used on server shutdown so no cache update is lost. */
+  /** For a server that closes, which cannot wait for `scheduleFlush`. */
   flushSync(): void {
     if (!this.enabled || (!this.dirty && !this.mapsDirty && !this.writeInFlight)) return;
     const writeEntries = this.dirty || this.writeInFlight;
@@ -443,7 +421,7 @@ export class DevModuleDiskCache {
       this.pruneStaleFiles();
       this.writeInFlight = false;
     } catch {
-      /* ignore write failures */
+      // The next start is slower.
     }
   }
 }

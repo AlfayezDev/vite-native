@@ -100,8 +100,8 @@ function createFastRefreshSandbox(entryId: string) {
   };
 }
 
-describe("Runtime: React Fast Refresh boundary engine (real react-refresh/runtime + Oxc)", () => {
-  test("leaf component edit updates in-place via Fast Refresh without re-evaluating parent", () => {
+describe("Runtime: Fast Refresh", () => {
+  test("an edited component updates without running its parent again", () => {
     const entryId = "/app/index.tsx";
     const appId = "/app/App.tsx";
     const counterId = "/app/Counter.tsx";
@@ -149,7 +149,7 @@ describe("Runtime: React Fast Refresh boundary engine (real react-refresh/runtim
     );
   });
 
-  test("non-component utility edit propagates up to importing React component boundary and Fast Refreshes", () => {
+  test("an edited utility updates the components that import it", () => {
     const entryId = "/app/index.tsx";
     const appId = "/app/App.tsx";
     const utilId = "/app/label.ts";
@@ -179,7 +179,7 @@ describe("Runtime: React Fast Refresh boundary engine (real react-refresh/runtim
     expect((env.load(appId).Greeting as () => { props: { children: string } })().props.children).toBe("HELLO_V2");
   });
 
-  test("invalidated boundary (adding non-component export) bails to full reload when parent is not a boundary", () => {
+  test("a component file that starts exporting something else reloads the app", () => {
     const entryId = "/app/index.tsx";
     const appId = "/app/App.tsx";
     const env = createFastRefreshSandbox(entryId);
@@ -201,7 +201,7 @@ describe("Runtime: React Fast Refresh boundary engine (real react-refresh/runtim
     expect(accepted).toBe(false);
   });
 
-  test("cyclic non-boundary modules bail cleanly instead of recursing forever", () => {
+  test("modules that import each other reload the app instead of looping", () => {
     const aId = "/app/a.ts";
     const bId = "/app/b.ts";
     const env = createFastRefreshSandbox(aId);

@@ -2,17 +2,9 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
 import { findHermesc } from "../core/hermes.ts";
+import { hasInstalledPackage } from "../core/installed.ts";
 import { readReactNativeVersion } from "../core/options.ts";
 import { resolveAppEntry } from "../react-native/entry.ts";
-
-export function hasInstalledPackage(projectRoot: string, pkgName: string): boolean {
-  try {
-    createRequire(join(resolve(projectRoot), "package.json")).resolve(`${pkgName}/package.json`);
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export function runDoctor(projectRoot: string): number {
   const absRoot = resolve(projectRoot);
@@ -51,17 +43,14 @@ export function runDoctor(projectRoot: string): number {
   if (hasInstalledPackage(absRoot, "expo")) {
     console.log("  [ok]   expo: installed");
   } else {
-    console.log("  [info] expo: not installed (bare React Native mode)");
+    console.log("  [info] expo: not installed");
   }
 
   if (!hasInstalledPackage(absRoot, "@babel/core")) {
-    warn(
-      "@babel/core",
-      "not installed — Flow stripping, RN codegen, Worklets, and Hermes loop transforms require `@babel/core`",
-    );
+    warn("@babel/core", "not installed. React Native's own files need it, because they have Flow types");
   }
   if (!hasInstalledPackage(absRoot, "react-refresh")) {
-    warn("react-refresh", "not installed — React Fast Refresh requires `react-refresh` (bundled with Expo)");
+    warn("react-refresh", "not installed. Fast Refresh needs it. Expo brings it along");
   }
 
   for (const name of ["metro.config.js", "metro.config.cjs", "metro.config.ts"]) {
@@ -71,22 +60,19 @@ export function runDoctor(projectRoot: string): number {
     if (text.includes("react-native-svg-transformer")) {
       warn(
         name,
-        "uses `react-native-svg-transformer` -> add an SVG Vite plugin (e.g. `vite-plugin-svgr`) in `vite.config.ts`",
+        "uses `react-native-svg-transformer`. Add an SVG plugin such as `vite-plugin-svgr` to `vite.config.ts` instead",
       );
     }
     if (text.includes("withNativeWind")) {
-      warn(name, "uses `withNativeWind` -> NativeWind is not supported yet: it needs Metro");
+      warn(name, "uses `withNativeWind`. NativeWind needs Metro, so it is not supported yet");
     }
     if (text.includes("assetExts")) {
-      warn(
-        name,
-        "customizes `resolver.assetExts` -> pass custom extensions via `viteNative({ assetExtensions: [...] })`",
-      );
+      warn(name, "sets `resolver.assetExts`. Set `viteNative({ assetExtensions: [...] })` instead");
     }
     if (/unstable_conditionNames|resolverMainFields/.test(text)) {
       warn(
         name,
-        "customizes which package files are used -> set the same in `viteNative({ resolve: { conditions, mainFields } })`",
+        "chooses which files of packages are used. Set the same in `viteNative({ resolve: { conditions, mainFields } })`",
       );
     }
   }
@@ -94,21 +80,21 @@ export function runDoctor(projectRoot: string): number {
   const gradlePath = join(absRoot, "android", "app", "build.gradle");
   if (existsSync(gradlePath)) {
     const text = readFileSync(gradlePath, "utf8");
-    if (text.includes("vite-native")) console.log("  [ok]   android/app/build.gradle: wired to vite-native");
+    if (text.includes("vite-native")) console.log("  [ok]   android/app/build.gradle: uses vite-native");
     else
       warn(
         "android/app/build.gradle",
-        "not wired yet — run `vite-native init` or `npx expo prebuild` with the Expo plugin",
+        "still uses Metro. Run `vite-native init`, or `npx expo prebuild` with the Expo plugin",
       );
   }
   const xcodeEnvPath = join(absRoot, "ios", ".xcode.env.local");
   if (existsSync(join(absRoot, "ios"))) {
     const text = existsSync(xcodeEnvPath) ? readFileSync(xcodeEnvPath, "utf8") : "";
-    if (text.includes("vite-native")) console.log("  [ok]   ios/.xcode.env.local: wired to vite-native");
+    if (text.includes("vite-native")) console.log("  [ok]   ios/.xcode.env.local: uses vite-native");
     else
       warn(
         "ios/.xcode.env.local",
-        "not wired yet — run `vite-native init` or `npx expo prebuild` with the Expo plugin",
+        "still uses Metro. Run `vite-native init`, or `npx expo prebuild` with the Expo plugin",
       );
   }
 

@@ -32,11 +32,10 @@ const minimalAdapter = {
   virtualEntry: () => `require("./src/index.tsx");\n`,
 };
 
-describe("Dev CJS persistent disk cache", () => {
-  test("cold -> warm restart produces byte-identical bundle, preserves assets & lazy maps, invalidates edits & new platform siblings", async () => {
+describe("Server: the cache of the dev server", () => {
+  test("a restart gives the same bundle, and notices edits and new platform files", async () => {
     const root = createDevCacheFixture();
     try {
-      // 1. Cold server boot: builds from scratch and flushes `.v8` + `.maps.v8` on close.
       let coldBundle = "";
       let coldMisses = 0;
       let firstCachePath = "";
@@ -70,7 +69,6 @@ describe("Dev CJS persistent disk cache", () => {
       expect(existsSync(firstCachePath)).toBe(true);
       expect(existsSync(firstMapsPath)).toBe(true);
 
-      // 2. Warm server restart: 100% cache hit, byte-for-byte identical bundle, assets re-registered, lazy maps work.
       const s2 = await startNativeDevServer({
         root,
         port: 0,
@@ -105,7 +103,6 @@ describe("Dev CJS persistent disk cache", () => {
         await s2.close();
       }
 
-      // 3. Edit one file between restarts: only that file recompiles, all others hit cache.
       writeFileSync(join(root, "src/util.ts"), `export const UTIL_TAG = "UTIL_TAG_V2_UPDATED";\n`);
       const s3 = await startNativeDevServer({
         root,
@@ -126,8 +123,7 @@ describe("Dev CJS persistent disk cache", () => {
         await s3.close();
       }
 
-      // 4. Add a new platform-specific sibling `Greeting.android.tsx` while server is stopped:
-      // `dirMtimes` detects the directory change and re-resolves `./Greeting` to `Greeting.android.tsx`.
+      // `./Greeting` now means another file, although nothing that the cache holds has changed.
       await new Promise((r) => setTimeout(r, 25));
       writeFileSync(join(root, "src/Greeting.android.tsx"), `export const GREETING = "ANDROID_OVERRIDE_V1";\n`);
       const s4 = await startNativeDevServer({
@@ -147,7 +143,6 @@ describe("Dev CJS persistent disk cache", () => {
         await s4.close();
       }
 
-      // 5. Modifying package.json changes fingerprint and prunes stale cache files.
       writeFileSync(join(root, "package.json"), JSON.stringify({ name: "dev-cache-app", version: "2.0.0" }));
       const s5 = await startNativeDevServer({
         root,
@@ -167,7 +162,7 @@ describe("Dev CJS persistent disk cache", () => {
       }
 
       const remaining = readdirSync(join(root, ".vite-native/cache")).filter((f) => f.startsWith("dev-cjs-android-"));
-      expect(remaining.length).toBe(2); // new .v8 + .maps.v8 only (old fingerprint pruned)
+      expect(remaining.length).toBe(2);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

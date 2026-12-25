@@ -2,64 +2,60 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { applyGradleViteBundler, applyXcodeViteEnv, PACKAGE_NAME } from "../plugins/expo.ts";
 
+const VITE_CONFIGS = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"];
+const APP_CONFIGS = ["app.config.ts", "app.config.js", "app.config.mjs", "app.config.cjs"];
+
+const NEW_VITE_CONFIG = `import { defineConfig } from "vite";
+import { viteNative } from "${PACKAGE_NAME}/vite";
+
+export default defineConfig({
+  plugins: [viteNative()],
+});
+`;
+
 export function runInit(projectRoot: string, args: readonly string[] = []): number {
-  const absRoot = resolve(projectRoot);
+  const root = resolve(projectRoot);
   const actions: string[] = [];
 
-  const appJsonPath = join(absRoot, "app.json");
-  if (existsSync(appJsonPath)) {
-    try {
-      const json = JSON.parse(readFileSync(appJsonPath, "utf8")) as { expo?: { plugins?: unknown[] } };
-      if (json.expo) {
-        const plugins = Array.isArray(json.expo.plugins) ? json.expo.plugins : [];
-        const hasPlugin = plugins.some((p) => p === PACKAGE_NAME || (Array.isArray(p) && p[0] === PACKAGE_NAME));
-        if (!hasPlugin) {
-          json.expo.plugins = [...plugins, PACKAGE_NAME];
-          writeFileSync(appJsonPath, `${JSON.stringify(json, null, 2)}\n`);
-          actions.push(`Added "${PACKAGE_NAME}" to app.json expo.plugins`);
-        }
-      }
-    } catch {
-      /* skip non-standard app.json */
-    }
-  }
+  const patch = (file: string, action: string, edit: (text: string) => string) => {
+    const path = join(root, file);
+    const before = existsSync(path) ? readFileSync(path, "utf8") : "";
+    const after = edit(before);
+    if (after === before) return;
+    writeFileSync(path, after);
+    actions.push(action);
+  };
 
-  const gradlePath = join(absRoot, "android", "app", "build.gradle");
-  if (existsSync(gradlePath)) {
-    const before = readFileSync(gradlePath, "utf8");
-    const after = applyGradleViteBundler(before, true);
-    if (after !== before) {
-      writeFileSync(gradlePath, after);
-      actions.push("Patched android/app/build.gradle react { cliFile, bundleCommand }");
+  const appConfig = APP_CONFIGS.find((file) => existsSync(join(root, file)));
+  if (appConfig) {
+    const configs = [appConfig, "app.json"].filter((file) => existsSync(join(root, file)));
+    if (!configs.some((file) => readFileSync(join(root, file), "utf8").includes(PACKAGE_NAME))) {
+      console.log(`  ! Add "${PACKAGE_NAME}" to \`plugins\` in ${appConfig} yourself`);
     }
+  } else if (existsSync(join(root, "app.json"))) {
+    patch("app.json", `Added "${PACKAGE_NAME}" to the plugins in app.json`, (text) => {
+      const json = JSON.parse(text) as { expo?: { plugins?: unknown[] } };
+      const plugins = json.expo?.plugins ?? [];
+      if (!json.expo || plugins.some((plugin) => [plugin].flat()[0] === PACKAGE_NAME)) return text;
+      json.expo.plugins = [...plugins, PACKAGE_NAME];
+      return `${JSON.stringify(json, null, 2)}\n`;
+    });
   }
-
-  const iosDir = join(absRoot, "ios");
-  if (existsSync(iosDir)) {
-    const envPath = join(iosDir, ".xcode.env.local");
-    const before = existsSync(envPath) ? readFileSync(envPath, "utf8") : "";
-    const after = applyXcodeViteEnv(before, true);
-    if (after !== before) {
-      writeFileSync(envPath, after);
-      actions.push("Updated ios/.xcode.env.local (CLI_PATH, BUNDLE_COMMAND)");
-    }
-  }
-
-  const hasViteConfig = ["vite.config.ts", "vite.config.mts", "vite.config.js", "vite.config.mjs"].some((f) =>
-    existsSync(join(absRoot, f)),
-  );
-  if (!hasViteConfig && args.includes("--vite-config")) {
-    writeFileSync(
-      join(absRoot, "vite.config.ts"),
-      `import { defineConfig } from "vite";\nimport { viteNative } from "${PACKAGE_NAME}/vite";\n\nexport default defineConfig({\n  plugins: [viteNative()],\n});\n`,
+  if (existsSync(join(root, "android/app/build.gradle"))) {
+    patch("android/app/build.gradle", "Set cliFile and bundleCommand in android/app/build.gradle", (text) =>
+      applyGradleViteBundler(text, true),
     );
-    actions.push("Created vite.config.ts");
+  }
+  if (existsSync(join(root, "ios"))) {
+    patch("ios/.xcode.env.local", "Set CLI_PATH and BUNDLE_COMMAND in ios/.xcode.env.local", (text) =>
+      applyXcodeViteEnv(text, true),
+    );
+  }
+  if (args.includes("--vite-config") && !VITE_CONFIGS.some((file) => existsSync(join(root, file)))) {
+    patch("vite.config.ts", "Created vite.config.ts", () => NEW_VITE_CONFIG);
   }
 
-  if (actions.length === 0) {
-    console.log("vite-native init: project is already configured (nothing changed).");
-  } else {
-    for (const line of actions) console.log(`  + ${line}`);
-  }
+  for (const action of actions) console.log(`  + ${action}`);
+  if (actions.length === 0) console.log("vite-native init: nothing to change");
   return 0;
 }

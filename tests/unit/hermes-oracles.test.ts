@@ -19,8 +19,8 @@ function simulateHermesLegacyForLet(code: string): string {
   return code.replace(/for\s*\(\s*let\s+([A-Za-z_$][\w$]*)\s+of\b/g, "var $1; for ($1 of");
 }
 
-describe("Unit: Hermes mutation oracles & require scanner", () => {
-  test("Hermes single-slot for-let mutation proof: esbuild __copyProps", () => {
+describe("Unit: what Hermes cannot run", () => {
+  test("closures in a loop keep their own variable in esbuild's helpers", () => {
     const src = `export const key = "collide"; export * from "./star";`;
     const star = { alpha: () => "ALPHA", beta: () => "BETA" };
     const cjs = esbuildTransformSync(src, { format: "cjs", target: "es2022" }).code;
@@ -46,7 +46,7 @@ describe("Unit: Hermes mutation oracles & require scanner", () => {
     expect(fixed.exports.beta!()).toBe("BETA");
   });
 
-  test("Hermes single-slot for-let mutation proof: Rolldown __copyProps", async () => {
+  test("closures in a loop keep their own variable in Rolldown's helpers", async () => {
     const rolldown = loadRolldownForTest();
     const bundle = await rolldown({
       input: "\0entry",
@@ -84,7 +84,7 @@ describe("Unit: Hermes mutation oracles & require scanner", () => {
     expect(fixed.__RES).toEqual(["A", "B"]);
   });
 
-  test("needsLoopBlockScoping distinguishes captured closures from plain loops", () => {
+  test("only loops with closures need Babel", () => {
     expect(needsLoopBlockScoping(`for (let k of arr) fns.push(() => k);`)).toBe(true);
     expect(needsLoopBlockScoping(`for (let i = 0; i < 3; i++) items.push({ onPress() { return i; } });`)).toBe(true);
     expect(
@@ -94,7 +94,7 @@ describe("Unit: Hermes mutation oracles & require scanner", () => {
     expect(needsLoopBlockScoping(`for (var i = 0; i < 10; i++) arr.map(x => x + 1);`)).toBe(false);
   });
 
-  test("extractStaticRequires handles spreads, regexes with quotes, null-byte escapes, and ignores comments/strings", () => {
+  test("`require` is found in code, and not in comments, strings or patterns", () => {
     const sample = `
       const a = require("./a.ts");
       const trimmed = val.replace(/^["']|["']$/g, "");
@@ -108,7 +108,7 @@ describe("Unit: Hermes mutation oracles & require scanner", () => {
     expect(extractStaticRequires(sample)).toEqual(["./a.ts", "./b.js", "\0virtual:mod"]);
   });
 
-  test("findTryGuardedRequires marks only require() calls inside try blocks as optional", () => {
+  test("only a `require` in a `try` is optional", () => {
     const code = `
       const requiredPkg = require("always-present");
       let opt;
@@ -124,7 +124,7 @@ describe("Unit: Hermes mutation oracles & require scanner", () => {
     expect(guarded.has("always-present")).toBe(false);
   });
 
-  test("isFlowFile catches stray Flow parameter annotations in .js without @flow while skipping valid JS", () => {
+  test("Flow types are noticed without `@flow`", () => {
     const strayFlow = `export class Modal { componentDidUpdate(prevProps: ModalPropsType) { return prevProps; } }`;
     expect(isFlowFile("/app/node_modules/pkg/Modal.js", strayFlow)).toBe(true);
 
@@ -132,7 +132,7 @@ describe("Unit: Hermes mutation oracles & require scanner", () => {
     expect(isFlowFile("/app/node_modules/pkg/ok.js", validJs)).toBe(false);
   });
 
-  test("rewriteDynamicImportsForHermes lowers ES import() to Hermes-safe Promise + require()", () => {
+  test("`import()` becomes a promise with `require`", () => {
     const src = `async function load() { const { foo } = await import("./lazy"); return foo; }`;
     const out = rewriteDynamicImportsForHermes(src, "mod.js");
     expect(out).not.toContain(`import("./lazy")`);

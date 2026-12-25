@@ -6,8 +6,8 @@ import { join, resolve } from "node:path";
 import { repoRoot, symlinkWorkspacePackages } from "../support/fixtures.ts";
 import { createReleaseFixture } from "./hermes-bundle.test.ts";
 
-describe("Release: Consumer E2E Type Safety (`dist/types/`) & Plain Node Packaging (`dist/node/`)", () => {
-  test("every public subpath export passes strict `tsc --noEmit` in a simulated consumer under BOTH bundler and node16 moduleResolution", () => {
+describe("Release: the published package", () => {
+  test("every export has types that a strict project accepts, with `bundler` and `node16` resolution", () => {
     const consumerDir = mkdtempSync(join(tmpdir(), "vn-consumer-types-"));
     try {
       writeFileSync(
@@ -108,7 +108,7 @@ void [
     }
   });
 
-  test("built dist/node artifacts, app.plugin.js, react-native.config.js, and CLI load cleanly in plain Node", () => {
+  test("everything in the package loads in Node", () => {
     const check = spawnSync(
       process.execPath,
       [
@@ -150,7 +150,7 @@ void [
     expect(cliHelp.stdout).toContain("vite-native <command>");
   });
 
-  test("withViteNative composes through real expo/config-plugins and CLI init/doctor work end-to-end", () => {
+  test("the Expo plugin, `init` and `doctor` set up an app", () => {
     const root = createReleaseFixture();
     try {
       writeFileSync(join(root, "app.json"), JSON.stringify({ expo: { name: "Demo", slug: "demo" } }));
@@ -167,6 +167,16 @@ void [
       expect(readFileSync(join(root, "android/app/build.gradle"), "utf8")).toContain(`bundleCommand = "bundle"`);
       expect(readFileSync(join(root, "ios/.xcode.env.local"), "utf8")).toContain(`export BUNDLE_COMMAND="bundle"`);
 
+      expect(initRes.stdout).not.toContain("yourself");
+      writeFileSync(join(root, "app.config.ts"), "export default { name: 'Demo' };");
+      writeFileSync(join(root, "app.json"), JSON.stringify({ expo: { name: "Demo", slug: "demo" } }));
+      const withConfig = spawnSync(process.execPath, [resolve(repoRoot, "dist/node/cli.js"), "init"], {
+        cwd: root,
+        encoding: "utf8",
+      });
+      expect(withConfig.stdout).toContain('Add "@alfayez-dev/vite-native" to `plugins` in app.config.ts yourself');
+      rmSync(join(root, "app.config.ts"));
+
       const docRes = spawnSync(process.execPath, [resolve(repoRoot, "dist/node/cli.js"), "doctor"], {
         cwd: root,
         encoding: "utf8",
@@ -175,8 +185,8 @@ void [
       expect(docRes.stdout).toContain("[ok]   vite:");
       expect(docRes.stdout).toContain("[ok]   react-native:");
       expect(docRes.stdout).toContain("[ok]   hermesc:");
-      expect(docRes.stdout).toContain("[ok]   android/app/build.gradle: wired to vite-native");
-      expect(docRes.stdout).toContain("[ok]   ios/.xcode.env.local: wired to vite-native");
+      expect(docRes.stdout).toContain("[ok]   android/app/build.gradle: uses vite-native");
+      expect(docRes.stdout).toContain("[ok]   ios/.xcode.env.local: uses vite-native");
 
       const pluginCheck = spawnSync(
         process.execPath,

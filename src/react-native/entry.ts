@@ -1,17 +1,10 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
-import { createRequire } from "node:module";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import type { NativePlatform, ResolvedNativeOptions } from "../core/adapter.ts";
+import { isFile } from "../core/files.ts";
+import { hasInstalledPackage, resolveFromApp } from "../core/installed.ts";
 
 const VIRTUAL_METRO_ENTRY_RE = /(?:\.expo[\\/]\.virtual-metro-entry|index\.bundle$)/;
-
-function isFile(p: string): boolean {
-  try {
-    return statSync(p).isFile();
-  } catch {
-    return false;
-  }
-}
 
 function probeEntryBase(base: string, platform: NativePlatform): string | undefined {
   if (isFile(base)) return base;
@@ -48,22 +41,16 @@ export type ResolvedAppEntry =
 function readPackageMain(root: string): string | undefined {
   const pkgPath = join(root, "package.json");
   if (!existsSync(pkgPath)) return undefined;
-  try {
-    const pkg = JSON.parse(readFileSync(pkgPath, "utf8")) as { main?: unknown };
-    return typeof pkg.main === "string" && pkg.main.trim().length > 0 ? pkg.main.trim() : undefined;
-  } catch {
-    return undefined;
-  }
+  const { main } = JSON.parse(readFileSync(pkgPath, "utf8")) as { main?: string };
+  return main?.trim() || undefined;
 }
 
 /**
- * Resolves the React Native / Expo entry file matching `@expo/config/paths` and RN CLI order:
- * explicit `entryFile` -> `package.json` `main` -> `index.<platform>` -> `index.native` -> `index`.
- * Detects `expo/AppEntry` and maps directly to `<root>/App` so strict pnpm / monorepo layouts never break `../../App`.
+ * Looks where Expo and React Native's CLI do: `entryFile`, then `main` in `package.json`, then `index`.
+ * `expo/AppEntry` imports `../../App`, which strict pnpm puts elsewhere, so that one leads to the app's own `App`.
  */
 export function resolveAppEntry(root: string, platform: NativePlatform, explicitEntry?: string): ResolvedAppEntry {
   const absRoot = resolve(root);
-  const req = createRequire(join(absRoot, "package.json"));
 
   const trySpecifier = (spec: string): ResolvedAppEntry | undefined => {
     const normalized = spec.replaceAll("\\", "/");
@@ -85,8 +72,8 @@ export function resolveAppEntry(root: string, platform: NativePlatform, explicit
         return { kind: "file", path: hit, mainModuleName: rel || "index" };
       }
     }
-    try {
-      const resolved = req.resolve(spec);
+    const resolved = resolveFromApp(absRoot, spec);
+    if (resolved) {
       if (resolved.replaceAll("\\", "/").endsWith("/expo/AppEntry.js")) {
         const appFile = probeEntryBase(join(absRoot, "App"), platform);
         if (appFile) return { kind: "expo-app-entry", appComponentPath: appFile, mainModuleName: "index" };
@@ -97,8 +84,6 @@ export function resolveAppEntry(root: string, platform: NativePlatform, explicit
         path: resolved,
         mainModuleName: rel.startsWith("..") ? spec.replace(/\.[^.]+$/, "") : rel.replace(/\.[^.]+$/, ""),
       };
-    } catch {
-      /* fall through */
     }
     const direct = probeEntryBase(resolve(absRoot, spec), platform);
     if (direct) {
@@ -128,14 +113,8 @@ export function resolveAppEntry(root: string, platform: NativePlatform, explicit
   for (const candidate of ["index", "src/index", "App"]) {
     const hit = probeEntryBase(join(absRoot, candidate), platform);
     if (hit) {
-      if (candidate === "App") {
-        // Bare `App.tsx` with `expo` installed uses `registerRootComponent`.
-        try {
-          req.resolve("expo/package.json");
-          return { kind: "expo-app-entry", appComponentPath: hit, mainModuleName: "index" };
-        } catch {
-          /* plain file entry */
-        }
+      if (candidate === "App" && hasInstalledPackage(absRoot, "expo")) {
+        return { kind: "expo-app-entry", appComponentPath: hit, mainModuleName: "index" };
       }
       return { kind: "file", path: hit, mainModuleName: candidate };
     }
@@ -146,21 +125,7 @@ export function resolveAppEntry(root: string, platform: NativePlatform, explicit
   );
 }
 
-function tryResolveOptional(root: string, specifier: string): string | undefined {
-  try {
-    return createRequire(join(resolve(root), "package.json")).resolve(specifier);
-  } catch {
-    return undefined;
-  }
-}
-
-/**
- * Generates the virtual React Native entry module:
- * 1. `@react-native/js-polyfills` (console + error-guard)
- * 2. `react-native/Libraries/Core/InitializeCore.js` (installs timers, fetch, LogBox, AppRegistry, `global.__ReactRefresh`)
- * 3. Expo streams polyfill when installed (`expo/virtual/streams.js` for `ReadableStream`)
- * 4. User app entry (`index.js`, `expo-router/entry`, or pnpm-safe `expo/AppEntry`)
- */
+/** Metro runs these polyfills before the app's own entry. */
 export function generateReactNativeVirtualEntry(options: ResolvedNativeOptions): string {
   const entry = resolveAppEntry(options.root, options.platform, options.entryFile);
   const lines: string[] = [
@@ -169,9 +134,8 @@ export function generateReactNativeVirtualEntry(options: ResolvedNativeOptions):
     `require("react-native/Libraries/Core/InitializeCore.js");`,
   ];
 
-  // Expo 58+ injects `expo/virtual/streams.js` (ReadableStream/WritableStream) via `@expo/cli`'s
-  // Metro polyfills before user modules run; `expo/build/winter` is loaded by `expo/build/Expo.fx`.
-  if (tryResolveOptional(options.root, "expo/virtual/streams.js")) {
+  // Expo 58 and later add this one.
+  if (resolveFromApp(options.root, "expo/virtual/streams.js")) {
     lines.push(`require("expo/virtual/streams.js");`);
   }
 
@@ -193,13 +157,5 @@ export function resolveMainModuleName(root: string, platform: NativePlatform, ex
     return resolveAppEntry(root, platform, explicitEntry).mainModuleName;
   } catch {
     return "index";
-  }
-}
-
-export function resolvePackageRootSafe(projectRoot: string, pkgName: string): string | undefined {
-  try {
-    return dirname(createRequire(join(resolve(projectRoot), "package.json")).resolve(`${pkgName}/package.json`));
-  } catch {
-    return undefined;
   }
 }

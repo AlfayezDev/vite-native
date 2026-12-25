@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { type Dirent, existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, relative, resolve, sep } from "node:path";
 import type { NativePlatform, ResolvedNativeOptions } from "../core/adapter.ts";
+import { resolveFromApp } from "../core/installed.ts";
 import { type AstNode, parseAstSync, readStringLiteral, walkAst } from "../core/oxc.ts";
 import { applyReplacements, type Replacement } from "../core/replacements.ts";
 
@@ -19,32 +20,17 @@ export type ContextDescriptor = {
   platform: NativePlatform;
 };
 
-/** Detects `expo-router` app root directory (`routerRoot` option -> `app.config` plugin -> `app/` -> `src/app/`). */
+/** The folder of the routes: the `routerRoot` option, that of the `expo-router` plugin, `app` or `src/app`. */
 export function detectExpoRouterAppRoot(root: string, explicitRoot?: string): string | undefined {
   const absRoot = resolve(root);
   if (explicitRoot) {
     const dir = resolve(absRoot, explicitRoot);
     return existsSync(dir) ? dir : undefined;
   }
-  try {
-    const req = createRequire(join(absRoot, "package.json"));
-    const { getConfig } = req("expo/config") as {
-      getConfig: (r: string, opts?: Record<string, unknown>) => { exp?: { plugins?: unknown[] } };
-    };
-    const plugins = getConfig(absRoot, { skipSDKVersionRequirement: true }).exp?.plugins;
-    if (Array.isArray(plugins)) {
-      for (const entry of plugins) {
-        if (Array.isArray(entry) && entry[0] === "expo-router" && entry[1] && typeof entry[1] === "object") {
-          const configured = (entry[1] as { root?: unknown }).root;
-          if (typeof configured === "string" && configured.length > 0) {
-            const dir = resolve(absRoot, configured);
-            if (existsSync(dir)) return dir;
-          }
-        }
-      }
-    }
-  } catch {
-    /* expo/config optional */
+  const plugins = readExpoConfig(absRoot)?.plugins;
+  for (const plugin of Array.isArray(plugins) ? plugins : []) {
+    const configured = Array.isArray(plugin) && plugin[0] === "expo-router" ? plugin[1]?.root : undefined;
+    if (typeof configured === "string" && existsSync(resolve(absRoot, configured))) return resolve(absRoot, configured);
   }
 
   for (const candidate of ["app", "src/app"]) {
@@ -97,10 +83,7 @@ function isProcessEnvMember(node: AstNode | undefined): string | null {
   return null;
 }
 
-/**
- * Rewrites `process.env.EXPO_ROUTER_APP_ROOT`, `process.env.EXPO_ROUTER_IMPORT_MODE`, and static
- * `require.context(...)` calls in one AST pass without Babel.
- */
+/** Replaces `require.context(...)`, and the two variables that `expo-router` passes to it. */
 export function transformExpoRouterAndRequireContext(
   code: string,
   filename: string,
@@ -205,12 +188,7 @@ function scanContextFiles(desc: ContextDescriptor): Array<{ key: string; absPath
   const found: Array<{ key: string; absPath: string }> = [];
 
   const walk = (dir: string) => {
-    let entries: Dirent[];
-    try {
-      entries = readdirSync(dir, { withFileTypes: true });
-    } catch {
-      return;
-    }
+    const entries = readdirSync(dir, { withFileTypes: true });
     entries.sort((a, b) => a.name.localeCompare(b.name));
     for (const entry of entries) {
       if (entry.name === "node_modules" || entry.name === ".git") continue;
@@ -229,7 +207,6 @@ function scanContextFiles(desc: ContextDescriptor): Array<{ key: string; absPath
   return found;
 }
 
-/** Emits a Metro/Webpack-compatible `require.context` virtual module. */
 export function generateContextModuleSource(desc: ContextDescriptor): string {
   const entries = scanContextFiles(desc);
   const mapEntries = entries
@@ -262,23 +239,20 @@ export function generateContextModuleSource(desc: ContextDescriptor): string {
   );
 }
 
-export function readExpoAppConfigSafe(root: string): Record<string, unknown> | undefined {
+const reportedConfigErrors = new Set<string>();
+
+export function readExpoConfig(root: string): Record<string, unknown> | undefined {
+  const file = resolveFromApp(root, "expo/config");
+  if (!file) return undefined;
   try {
-    const req = createRequire(join(resolve(root), "package.json"));
-    const { getConfig } = req("expo/config") as {
-      getConfig: (r: string, opts?: Record<string, unknown>) => { exp?: Record<string, unknown> };
+    const { getConfig } = createRequire(file)(file) as {
+      getConfig: (root: string, options: Record<string, unknown>) => { exp: Record<string, unknown> };
     };
     return getConfig(resolve(root), { isPublicConfig: true, skipSDKVersionRequirement: true }).exp;
-  } catch {
-    const appJson = join(resolve(root), "app.json");
-    if (existsSync(appJson)) {
-      try {
-        const parsed = JSON.parse(readFileSync(appJson, "utf8")) as { expo?: Record<string, unknown> };
-        return parsed.expo ?? parsed;
-      } catch {
-        /* ignore */
-      }
-    }
+  } catch (error) {
+    const { message } = error as Error;
+    if (!reportedConfigErrors.has(message)) console.warn(`vite-native: could not read the Expo config: ${message}`);
+    reportedConfigErrors.add(message);
     return undefined;
   }
 }
