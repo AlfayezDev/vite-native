@@ -1,6 +1,6 @@
 import {
   runBabelTransform
-} from "./chunks/chunk-PVV2QCUA.js";
+} from "./chunks/chunk-CGFU5IVA.js";
 
 // src/core/babel-worker.ts
 import { parentPort } from "node:worker_threads";

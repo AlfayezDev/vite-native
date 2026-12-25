@@ -107,11 +107,12 @@ function createBabelPluginResolver(projectRoot) {
   ]);
   return (name) => resolveFromAny(requires, name);
 }
+var findBabelCore = (projectRoot) => resolveFromAny(requiresAlong(projectRoot, []), "@babel/core");
 var babelCache = /* @__PURE__ */ new Map();
 function loadBabelTransformSync(projectRoot) {
   const cached = babelCache.get(projectRoot);
   if (cached) return cached;
-  const file = resolveFromAny(requiresAlong(projectRoot, []), "@babel/core");
+  const file = findBabelCore(projectRoot);
   if (!file) throw new Error("vite-native: `@babel/core` is not installed. Expo and React Native's template have it.");
   const { transformSync: fn } = createRequire2(file)(file);
   babelCache.set(projectRoot, fn);
@@ -146,5 +147,6 @@ export {
   writeDiskCache,
   composeMaps,
   createBabelPluginResolver,
+  findBabelCore,
   runBabelTransform
 };

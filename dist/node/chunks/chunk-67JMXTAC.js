@@ -16,14 +16,14 @@ import {
   resolveUserPlugins,
   saveAnalysisCache,
   writeReleaseAssets
-} from "./chunk-4M3FS5S4.js";
+} from "./chunk-WCANA5ZN.js";
 import {
   hasInstalledPackage,
   resolveFromAny,
   resolveFromApp,
   resolveRolldown,
   setDefaultNodeEnv
-} from "./chunk-PVV2QCUA.js";
+} from "./chunk-CGFU5IVA.js";
 
 // src/core/hermes.ts
 import { spawnSync } from "node:child_process";

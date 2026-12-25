@@ -15,7 +15,7 @@ import {
   runBabelTransform,
   sha256Short,
   writeDiskCache
-} from "./chunk-PVV2QCUA.js";
+} from "./chunk-CGFU5IVA.js";
 
 // src/core/assets.ts
 import { createHash, randomUUID } from "node:crypto";

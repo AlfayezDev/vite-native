@@ -27,7 +27,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-4M3FS5S4.js";
+} from "./chunk-WCANA5ZN.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -39,7 +39,7 @@ import {
   requiresAlong,
   resolveFromAny,
   resolveFromApp
-} from "./chunk-PVV2QCUA.js";
+} from "./chunk-CGFU5IVA.js";
 
 // src/core/dev-server.ts
 import { spawn } from "node:child_process";

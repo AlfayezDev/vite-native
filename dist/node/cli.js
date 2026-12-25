@@ -5,33 +5,35 @@ import {
   runBundleCli,
   runDev,
   startServer
-} from "./chunks/chunk-GB35KGG2.js";
+} from "./chunks/chunk-OCZ44LQI.js";
 import {
   PACKAGE_NAME,
   applyGradleViteBundler,
   applyXcodeViteEnv,
   escapeRegExp,
   runExportCli
-} from "./chunks/chunk-N5FLS2GW.js";
+} from "./chunks/chunk-JHPM6WC3.js";
 import {
   readFlag
 } from "./chunks/chunk-BR4XIDO2.js";
-import "./chunks/chunk-WJ3LPNZF.js";
+import "./chunks/chunk-JSZURLJR.js";
 import {
   buildNativeBundle,
   findHermesc
-} from "./chunks/chunk-G4SLGEVW.js";
+} from "./chunks/chunk-67JMXTAC.js";
 import {
   readReactNativeVersion,
   resolveAppEntry,
   validatePort
-} from "./chunks/chunk-4M3FS5S4.js";
+} from "./chunks/chunk-WCANA5ZN.js";
 import {
   assertNativePlatform
 } from "./chunks/chunk-E73TPFPB.js";
 import {
+  createBabelPluginResolver,
+  findBabelCore,
   hasInstalledPackage
-} from "./chunks/chunk-PVV2QCUA.js";
+} from "./chunks/chunk-CGFU5IVA.js";
 
 // src/cli/index.ts
 import { spawn } from "node:child_process";
@@ -126,10 +128,10 @@ function runDoctor(projectRoot) {
   } else {
     console.log("  [info] expo: not installed");
   }
-  if (!hasInstalledPackage(absRoot, "@babel/core")) {
+  if (!findBabelCore(absRoot)) {
     warn("@babel/core", "not installed. React Native's own files need it, because they have Flow types");
   }
-  if (!hasInstalledPackage(absRoot, "react-refresh")) {
+  if (!createBabelPluginResolver(absRoot)("react-refresh/babel")) {
     warn("react-refresh", "not installed. Fast Refresh needs it. Expo brings it along");
   }
   for (const name of ["metro.config.js", "metro.config.cjs", "metro.config.ts"]) {

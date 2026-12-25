@@ -4,16 +4,16 @@ import {
 } from "./chunk-BR4XIDO2.js";
 import {
   startNativeDevServer
-} from "./chunk-WJ3LPNZF.js";
+} from "./chunk-JSZURLJR.js";
 import {
   buildNativeBundle
-} from "./chunk-G4SLGEVW.js";
+} from "./chunk-67JMXTAC.js";
 import {
   assertNativePlatform
 } from "./chunk-E73TPFPB.js";
 import {
   hasInstalledPackage
-} from "./chunk-PVV2QCUA.js";
+} from "./chunk-CGFU5IVA.js";
 
 // src/cli/bundle.ts
 import { resolve } from "node:path";
