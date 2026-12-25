@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { join, resolve } from "node:path";
+import { createBabelPluginResolver, findBabelCore } from "../core/babel.ts";
 import { findHermesc } from "../core/hermes.ts";
 import { hasInstalledPackage } from "../core/installed.ts";
 import { readReactNativeVersion } from "../core/options.ts";
@@ -52,10 +53,10 @@ export function runDoctor(projectRoot: string): number {
     console.log("  [info] expo: not installed");
   }
 
-  if (!hasInstalledPackage(absRoot, "@babel/core")) {
+  if (!findBabelCore(absRoot)) {
     warn("@babel/core", "not installed. React Native's own files need it, because they have Flow types");
   }
-  if (!hasInstalledPackage(absRoot, "react-refresh")) {
+  if (!createBabelPluginResolver(absRoot)("react-refresh/babel")) {
     warn("react-refresh", "not installed. Fast Refresh needs it. Expo brings it along");
   }
 

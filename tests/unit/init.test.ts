@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runDoctor } from "../../src/cli/doctor.ts";
 import { runInit } from "../../src/cli/init.ts";
 import { convertScripts, metroScripts } from "../../src/cli/scripts.ts";
 import { webOnly } from "../../src/plugins/metro.ts";
@@ -100,7 +101,7 @@ describe("Unit: `webOnly` for metro.config.js", () => {
   });
 });
 
-describe("Unit: `vite-native init`", () => {
+describe("Unit: `vite-native init` and `doctor`", () => {
   let root: string;
   let lines: string[];
   const { log } = console;
@@ -165,5 +166,18 @@ describe("Unit: `vite-native init`", () => {
     write("react-native.config.js", patched);
     const { commands } = createRequire(import.meta.url)(join(root, "react-native.config.js"));
     expect(commands.map((command: { name: string }) => command.name)).toEqual(["mine", "start", "bundle"]);
+  });
+
+  test("`doctor` finds react-refresh where Bun and pnpm put it", () => {
+    write("package.json", "{}");
+    let dir = root;
+    for (const name of ["expo", "babel-preset-expo", "react-refresh"]) {
+      dir = join(dir, "node_modules", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name, version: "1.0.0" }));
+    }
+    writeFileSync(join(dir, "babel.js"), "");
+    runDoctor(root);
+    expect(output()).not.toContain("react-refresh");
   });
 });

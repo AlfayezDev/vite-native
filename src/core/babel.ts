@@ -80,13 +80,16 @@ export function createBabelPluginResolver(projectRoot: string): (name: string) =
   return (name) => resolveFromAny(requires, name);
 }
 
+export const findBabelCore = (projectRoot: string): string | undefined =>
+  resolveFromAny(requiresAlong(projectRoot, []), "@babel/core");
+
 type BabelTransformSyncFn = (code: string, opts?: BabelTransformOptions) => BabelFileResult | null;
 const babelCache = new Map<string, BabelTransformSyncFn>();
 
 function loadBabelTransformSync(projectRoot: string): BabelTransformSyncFn {
   const cached = babelCache.get(projectRoot);
   if (cached) return cached;
-  const file = resolveFromAny(requiresAlong(projectRoot, []), "@babel/core");
+  const file = findBabelCore(projectRoot);
   if (!file) throw new Error("vite-native: `@babel/core` is not installed. Expo and React Native's template have it.");
   const { transformSync: fn } = createRequire(file)(file) as { transformSync: BabelTransformSyncFn };
   babelCache.set(projectRoot, fn);

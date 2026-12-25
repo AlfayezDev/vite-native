@@ -6,6 +6,7 @@
 - `webOnly` for `metro.config.js` stops Metro from bundling Android and iOS by accident, for example with `eas update`. `init` adds it to Expo apps.
 - In apps without Expo, `init` makes `react-native start` and `react-native bundle` use `vite-native`.
 - `react-native vite-start` has the shortcuts of `vite-native dev`, and `vite-bundle` no longer ignores `--asset-catalog-dest`.
+- `doctor` no longer says that `react-refresh` is missing in apps that Bun or pnpm installed.
 
 ## 0.1.1 (2026-12-25)
 
