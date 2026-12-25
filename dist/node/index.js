@@ -1,7 +1,7 @@
 import {
   exportNativeUpdate,
   withViteNative
-} from "./chunks/chunk-S5XLOZ5K.js";
+} from "./chunks/chunk-7TN6C6D6.js";
 import {
   viteNative
 } from "./chunks/chunk-GI2OED3C.js";

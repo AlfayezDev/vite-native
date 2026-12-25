@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 import {
+  PACKAGE_NAME,
   applyGradleViteBundler,
   applyXcodeViteEnv,
   runExportCli
-} from "./chunks/chunk-S5XLOZ5K.js";
+} from "./chunks/chunk-7TN6C6D6.js";
 import {
   hasInstalledPackage,
   runDoctor,
@@ -122,12 +123,12 @@ function runInit(projectRoot, args2 = []) {
       const json = JSON.parse(readFileSync(appJsonPath, "utf8"));
       if (json.expo) {
         const plugins = Array.isArray(json.expo.plugins) ? json.expo.plugins : [];
-        const hasPlugin = plugins.some((p) => p === "vite-native" || Array.isArray(p) && p[0] === "vite-native");
+        const hasPlugin = plugins.some((p) => p === PACKAGE_NAME || Array.isArray(p) && p[0] === PACKAGE_NAME);
         if (!hasPlugin) {
-          json.expo.plugins = [...plugins, "vite-native"];
+          json.expo.plugins = [...plugins, PACKAGE_NAME];
           writeFileSync(appJsonPath, `${JSON.stringify(json, null, 2)}
 `);
-          actions.push(`Added "vite-native" to app.json expo.plugins`);
+          actions.push(`Added "${PACKAGE_NAME}" to app.json expo.plugins`);
         }
       }
     } catch {
@@ -159,7 +160,7 @@ function runInit(projectRoot, args2 = []) {
     writeFileSync(
       join(absRoot, "vite.config.ts"),
       `import { defineConfig } from "vite";
-import { viteNative } from "vite-native/vite";
+import { viteNative } from "${PACKAGE_NAME}/vite";
 
 export default defineConfig({
   plugins: [viteNative()],

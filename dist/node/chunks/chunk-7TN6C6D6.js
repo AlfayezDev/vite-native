@@ -143,6 +143,7 @@ async function runExportCli(root, args) {
 import { readFile, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { join as join2 } from "node:path";
+var PACKAGE_NAME = "@alfayez-dev/vite-native";
 var GRADLE_BEGIN = "    // vite-native: Vite 8 / Rolldown bundler (generated, do not edit)";
 var GRADLE_END = "    // vite-native: end of Vite 8 / Rolldown bundler";
 var GRADLE_BUNDLE_MARKER = "// vite-native: disable stale Metro task caching on BundleHermesCTask.";
@@ -178,7 +179,7 @@ function findMatchingBrace(text, openIndex) {
   }
   return -1;
 }
-function applyGradleViteBundler(contents, enableVite = true, packageName = "vite-native") {
+function applyGradleViteBundler(contents, enableVite = true, packageName = PACKAGE_NAME) {
   let stripped = contents.replace(blockPattern(GRADLE_BEGIN, GRADLE_END), "");
   stripped = stripped.replace(
     new RegExp(
@@ -222,7 +223,7 @@ tasks.withType(com.facebook.react.tasks.BundleHermesCTask).configureEach {
   }
   return next;
 }
-function applyXcodeViteEnv(contents, enableVite = true, packageName = "vite-native") {
+function applyXcodeViteEnv(contents, enableVite = true, packageName = PACKAGE_NAME) {
   const stripped = contents.replace(
     new RegExp(`${escapeRegExp(XCODE_BEGIN)}[\\s\\S]*?${escapeRegExp(XCODE_END)}\\n?`),
     ""
@@ -273,7 +274,7 @@ var withViteNative = (config, options) => {
     throw new Error(`vite-native/expo: \`packageName\` must be a non-empty string`);
   }
   const enabled = options?.enabled !== false;
-  const packageName = options?.packageName ?? "vite-native";
+  const packageName = options?.packageName ?? PACKAGE_NAME;
   const configPlugins = requireExpoConfigPlugins(config._internal?.projectRoot);
   let next = configPlugins.withAppBuildGradle(config, (cfg) => {
     if (cfg.modResults.language !== "groovy") {
@@ -300,6 +301,7 @@ var withViteNative = (config, options) => {
 export {
   exportNativeUpdate,
   runExportCli,
+  PACKAGE_NAME,
   applyGradleViteBundler,
   applyXcodeViteEnv,
   withViteNative
