@@ -8,6 +8,8 @@ npm install --save-dev @alfayez-dev/vite-native vite
 
 The package called just `vite-native` is somebody else's. Install this one before you run `npx vite-native`, or npx downloads the other.
 
+pnpm stops until you allow the install script of esbuild, which this package uses. Run `pnpm approve-builds` for that.
+
 React Native's own files have Flow types, which `@babel/core` removes. Expo and React Native's template already have it installed.
 
 ## Expo
