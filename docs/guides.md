@@ -173,7 +173,16 @@ viteNative({ singletons: ["@tanstack/react-query"] });
 
 ## Debugging
 
-In the terminal of `vite-native dev`, `r` reloads the app, `d` opens the dev menu, `c` clears the screen and `q` quits. React Native DevTools open from the dev menu.
+In the terminal of `vite-native dev`:
+
+| Key | |
+|---|---|
+| `a`, `i` | Opens the app on the first Android device or iOS simulator that has it. Without Expo, it also builds the app |
+| `j` | Opens React Native DevTools, as the dev menu does |
+| `r` | Reloads the app |
+| `d` | Opens the dev menu |
+| `c` | Clears the screen |
+| `q` | Quits |
 
 If the very first load on iOS fails with a syntax error, `r` does nothing, because React Native only listens for it once a bundle has loaded. Press Reload on the error screen or ⌘R.
 

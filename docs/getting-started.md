@@ -50,7 +50,7 @@ npm start                 # only the dev server
 
 If the dev server is already running in another terminal, `npm run android` and `ios` use that one.
 
-`npm start` prints an `exp://` address for development builds. Expo Go should open it too, but that has not been tested.
+`npm start` prints a QR code, which opens the app on a phone in the same network, and `a` or `i` opens it on Android or in the iOS simulator. That needs [`expo-dev-client`](https://docs.expo.dev/develop/development-builds/introduction/). Without it, both are for Expo Go, which has not been tested.
 
 ## React Native without Expo
 

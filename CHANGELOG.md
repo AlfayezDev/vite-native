@@ -6,6 +6,7 @@
 - `webOnly` for `metro.config.js` stops Metro from bundling Android and iOS by accident, for example with `eas update`. `init` adds it to Expo apps.
 - `init` adds `.vite-native/`, the folder of the caches, to `.gitignore`.
 - In apps without Expo, `init` makes `react-native start` and `react-native bundle` use `vite-native`.
+- `vite-native dev` prints a QR code for Expo apps, and has the keys `a` and `i` to open the app on Android and iOS, and `j` for React Native DevTools.
 - `react-native vite-start` has the shortcuts of `vite-native dev`, and `vite-bundle` no longer ignores `--asset-catalog-dest`.
 - `vite-native android` and `ios` use the dev server of the app if one is already running, instead of stopping because the port is in use.
 - The dev server works in folders whose path has letters outside Latin-1, such as Arabic.
