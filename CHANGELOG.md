@@ -5,6 +5,7 @@
 - Tested with Expo Go on Android and iOS, and on Windows. CI follows the README in a new app on Windows, macOS and Linux, with npm, pnpm and Bun.
 - `vite-native android` and `ios` work on Windows, and in projects where npm refuses to run because they ask for pnpm.
 - The QR code has the address that phones reach, also with Docker or a VPN. `REACT_NATIVE_PACKAGER_HOSTNAME` replaces it.
+- `vite-native dev` finds files imported through an alias with a query, such as `@/logo.svg?react`.
 - `doctor` says that Uniwind is not supported yet.
 
 ## 0.1.2 (2026-12-25)

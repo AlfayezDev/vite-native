@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
@@ -30,7 +30,7 @@ const files: Record<string, string> = {
 };
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "vn-adapter-"));
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "vn-adapter-")));
   mkdirSync(join(root, "src"));
   for (const [name, code] of Object.entries(files)) writeFileSync(join(root, name), code);
   symlinkWorkspacePackages(root, ["vite", "react-native"]);

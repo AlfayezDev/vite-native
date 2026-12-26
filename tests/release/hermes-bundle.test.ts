@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deserialize, serialize } from "node:v8";
@@ -13,7 +13,7 @@ import type { NativeBundleManifest } from "../../src/types/protocol.ts";
 import { HERMES_MAGIC, PNG_2X2, symlinkWorkspacePackages } from "../support/fixtures.ts";
 
 export function createReleaseFixture(): string {
-  const dir = mkdtempSync(join(tmpdir(), "vn-release-hermes-"));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "vn-release-hermes-")));
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify({ name: "rn-release-fixture", private: true, main: "expo/AppEntry.js" }),

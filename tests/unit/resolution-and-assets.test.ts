@@ -350,7 +350,7 @@ describe("Unit: resolution, assets, routes and native projects", () => {
   });
 
   test("registers images where the installed React Native reads them", async () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "vn-registry-")));
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "vn-registry-")));
     try {
       const write = (file: string, content = "") => {
         mkdirSync(join(dir, file, ".."), { recursive: true });
