@@ -11,7 +11,7 @@ Bundle your Expo or React Native app with Vite instead of Metro. It replaces bot
 | Release bundle, with a cache | 700 ms | 445 ms |
 | Hermes bytecode | 1,237 KB | 1,230 KB |
 
-Bigger apps look different. In a production app with 4,600 modules and React Compiler, a first release bundle took 10.9 s instead of 22.1 s, and the bytecode was 19% smaller. But Metro was faster at bundling it a second time, 2.4 s against 3.2 s. [Performance](./docs/performance.md) has all the numbers and how to measure your own.
+In big apps, and with React Compiler, release bundles gain less, and Metro can be faster at bundling the app a second time. [Performance](./docs/performance.md) has all the numbers and how to measure your own.
 
 ## Install
 

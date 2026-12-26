@@ -1,6 +1,6 @@
 # Performance
 
-Measured with two generated Expo apps and one production app. In short: Fast Refresh and restarting the dev server are much faster than with Metro, the first release bundle takes half the time or less, and Metro is faster at bundling a large app a second time.
+Measured with two generated Expo apps. In short: Fast Refresh and restarting the dev server are much faster than with Metro, and the first release bundle takes less than half the time. In big apps the lead is smaller, and Metro can be faster at bundling them a second time.
 
 To measure on your own machine:
 
@@ -42,20 +42,6 @@ pnpm build && pnpm bench
 | Hermes bytecode | 1,237 KB | 1,230 KB | 0.6% smaller |
 | Hermes bytecode, gzipped | 482 KB | 491 KB | 1.9% larger |
 
-## A production app
-
-4,600 modules on Android, with React Compiler, which Expo's template turns on.
-
-| | Metro | vite-native | |
-|---|---:|---:|---|
-| Release bundle, without a cache | 22.1 s | 10.9 s | 2.0× faster |
-| Release bundle, with a cache | 2.4 s | 3.2 s | Metro 1.3× faster |
-| Dev server and first bundle, without a cache | 10.2 s | 11.1 s | Metro 1.1× faster |
-| Dev server and first bundle, with a cache | 2.7 s | 0.8 s | 3.5× faster |
-| Opening the app, release build | 1.35 s | 1.33 s | about the same |
-| JavaScript | 12.8 MB | 10.5 MB | 18.3% smaller |
-| Hermes bytecode | 17.1 MB | 13.8 MB | 19.2% smaller |
-
 ## Where the difference comes from
 
 Metro compiles every file with Babel. `vite-native` compiles yours with Oxc, and only uses Babel for what Oxc cannot do: Flow types, Worklets, React Compiler and a few patterns that Hermes needs rewritten. In both generated apps, that was none of their own files and 465 files of React Native, which are cached after the first build. Going from 15 files to 404 added 40 ms to a release bundle.
@@ -70,7 +56,7 @@ Release bundles leave out code that nothing uses, across all modules. Large apps
 
 **Bundling a large app again.** Metro reads finished modules from its cache. Rolldown links and minifies the whole app each time.
 
-**Apps with React Compiler.** It is a Babel plugin and runs on every file, so there is less for Oxc to save. `vite-native` spreads the work over up to four threads, which need about 1 GB more memory at their peak. With one thread, the first release bundle above took 25 s. You can set the number with `maxWorkers`.
+**Apps with React Compiler.** It is a Babel plugin and runs on every file, so there is less for Oxc to save. `vite-native` spreads the work over up to four threads, which need more memory. You can set the number with `maxWorkers`.
 
 **Bytecode of small apps.** There is little unused code in them, and `hermesc` turns one large function into slightly more bytecode than Metro's many small ones.
 
@@ -81,6 +67,5 @@ Release bundles leave out code that nothing uses, across all modules. Large apps
 - AMD Ryzen 7 7800X3D, 62 GB of memory, Linux 7.3.10, Node 26.14.0
 - React Native 0.89.0, Expo 59.0.6, Vite 8.4.5, Rolldown 1.5.1, `@expo/metro` 58.1.1
 - **Generated apps:** both bundlers get the same files, made by [`benchmarks/fixtures.ts`](../benchmarks/fixtures.ts). Each release build runs in a process of its own. Numbers with a cache are the median of five builds, those of `hermesc` of three. Fast Refresh is the median of five edits to a component, from writing the file until the server has sent the update. The raw results are in [`benchmarks/results.json`](../benchmarks/results.json).
-- **Production app:** one release build without a cache and three with one, taking turns between the bundlers, and two starts of the dev server each. Opening the app is the time from process start to the first render call on an x86_64 emulator, over 12 launches with Metro and 10 with an earlier version of `vite-native`.
 
 Timings vary from run to run, mostly those without a cache.
