@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4 (2026-12-26)
+
+- The docs only give numbers that anyone can reproduce with `pnpm bench`.
+
 ## 0.1.3 (2026-12-26)
 
 - Tested with Expo Go on Android and iOS, and on Windows. CI follows the README in a new app on Windows, macOS and Linux, with npm, pnpm and Bun.
