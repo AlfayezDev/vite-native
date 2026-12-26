@@ -3,7 +3,7 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import type { Server as HttpServer, IncomingMessage, ServerResponse } from "node:http";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
-import { extname, relative, resolve } from "node:path";
+import { extname, resolve } from "node:path";
 import type { Duplex } from "node:stream";
 import type { EnvironmentOptions, Plugin, ViteDevServer } from "vite";
 import { type WebSocket, WebSocketServer } from "ws";
@@ -24,7 +24,7 @@ import { discoverAsset } from "./assets.ts";
 import { HMR_PATH, NativeDevBundler } from "./dev-bundle.ts";
 import { codeFrameOf, describeCompileError } from "./dev-errors.ts";
 import { createDeviceLogger } from "./device-log.ts";
-import { appRoot, platformExtensions } from "./files.ts";
+import { appRoot, platformExtensions, slashed } from "./files.ts";
 import { hasInstalledPackage, requiresAlong, resolveFromAny, resolveFromApp } from "./installed.ts";
 import {
   loadVite,
@@ -330,7 +330,7 @@ export function attachNativeDevProtocol(
       const [frame] = bundler.symbolicate([
         { file, methodName, lineNumber: Number(lineNumber), column: Number(column) - 1 },
       ]);
-      const source = frame?.file?.startsWith(root) ? relative(root, frame.file) : frame?.file;
+      const source = frame?.file && slashed(frame.file).replace(`${slashed(root)}/`, "");
       return {
         line: `    at ${methodName} (${source}:${frame?.lineNumber}:${(frame?.column ?? 0) + 1})`,
         internal: frame?.collapse ?? false,

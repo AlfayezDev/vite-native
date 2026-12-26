@@ -7,28 +7,28 @@ import {
   runNativeLauncher,
   startServer,
   startsOwnServer
-} from "./chunks/chunk-VFHICFDZ.js";
+} from "./chunks/chunk-L2C7PMZ4.js";
 import {
   PACKAGE_NAME,
   applyGradleViteBundler,
   applyXcodeViteEnv,
   escapeRegExp,
   runExportCli
-} from "./chunks/chunk-MQWC22CT.js";
+} from "./chunks/chunk-LRGU7YBV.js";
 import {
   readFlag
 } from "./chunks/chunk-BR4XIDO2.js";
-import "./chunks/chunk-IIHUMZPO.js";
+import "./chunks/chunk-WPE3ZR3B.js";
 import {
   buildNativeBundle,
   findHermesc
-} from "./chunks/chunk-Q4KR4R3C.js";
+} from "./chunks/chunk-OWQ2CPX4.js";
 import {
   appRoot,
   readReactNativeVersion,
   resolveAppEntry,
   validatePort
-} from "./chunks/chunk-6AYFTPJA.js";
+} from "./chunks/chunk-S5ZX3SV4.js";
 import {
   assertNativePlatform
 } from "./chunks/chunk-E73TPFPB.js";

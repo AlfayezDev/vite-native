@@ -29,7 +29,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-6AYFTPJA.js";
+} from "./chunk-S5ZX3SV4.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -48,7 +48,7 @@ import { spawn } from "node:child_process";
 import { existsSync as existsSync2, readFileSync as readFileSync3, statSync as statSync2 } from "node:fs";
 import { createRequire } from "node:module";
 import { connect } from "node:net";
-import { extname as extname2, relative as relative2, resolve as resolve2 } from "node:path";
+import { extname as extname2, resolve as resolve2 } from "node:path";
 import { WebSocketServer } from "ws";
 
 // src/core/dev-bundle.ts
@@ -1649,7 +1649,7 @@ ${info.message}`);
       const [frame] = bundler.symbolicate([
         { file, methodName, lineNumber: Number(lineNumber), column: Number(column) - 1 }
       ]);
-      const source = frame?.file?.startsWith(root) ? relative2(root, frame.file) : frame?.file;
+      const source = frame?.file && slashed(frame.file).replace(`${slashed(root)}/`, "");
       return {
         line: `    at ${methodName} (${source}:${frame?.lineNumber}:${(frame?.column ?? 0) + 1})`,
         internal: frame?.collapse ?? false,

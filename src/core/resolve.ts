@@ -166,11 +166,15 @@ export function createNativeResolvePlugin(
 
   type ResolveAnswer = Awaited<ReturnType<ResolveIdHook>>;
 
-  const replaceFile = (answer: ResolveAnswer, importer: string | undefined): ResolveAnswer => {
-    if (!answer || !options.adapter.resolveFile || (typeof answer === "object" && answer.external)) return answer;
-    const file = (typeof answer === "string" ? answer : answer.id).split("?")[0]!;
-    if (file.startsWith("\0")) return answer;
-    return options.adapter.resolveFile(file, importer, options) ?? answer;
+  const finish = (answer: ResolveAnswer, importer: string | undefined): ResolveAnswer => {
+    if (!answer || (typeof answer === "object" && answer.external)) return answer;
+    const id = typeof answer === "string" ? answer : answer.id;
+    if (id.startsWith("\0")) return answer;
+    const replacement = options.adapter.resolveFile?.(id.split("?")[0]!, importer, options);
+    if (replacement) return replacement;
+    // Plugins for Vite expect `/` on Windows too, where Rolldown writes `\`.
+    const unified = slashed(id);
+    return unified === id ? answer : typeof answer === "string" ? unified : { ...answer, id: unified };
   };
 
   const plugin: Plugin = {
@@ -180,19 +184,19 @@ export function createNativeResolvePlugin(
     resolveId(source, importer, resolveOpts) {
       const request = { isRenamed: false };
       const resolveIt = () => resolveModule.call(this, source, importer, resolveOpts, request);
-      const resolveAlone = () => resolveIt().then((result) => replaceFile(result, importer));
+      const resolveAlone = () => resolveIt().then((result) => finish(result, importer));
       if (!shared || !importer) return resolveAlone();
       const { kind, attributes = {} } = resolveOpts as { kind?: string; attributes?: Record<string, string> };
       const isPlain = !resolveOpts.isEntry && !resolveOpts.custom && Object.keys(attributes).length === 0;
       const key = isPlain ? shared.key(source, importer, kind) : undefined;
       if (!key) return resolveAlone();
       const answer = shared.get(key, importer);
-      if (answer && !options.adapter.resolveId?.(source, importer, options)) return replaceFile(answer, importer);
+      if (answer && !options.adapter.resolveId?.(source, importer, options)) return finish(answer, importer);
       return resolveIt().then((result) => {
         // An earlier plugin has only seen the original name.
         if (result && !(request.isRenamed && otherResolvers.before))
           shared.set(key, importer, result as { id: string });
-        return replaceFile(result, importer);
+        return finish(result, importer);
       });
     },
 
