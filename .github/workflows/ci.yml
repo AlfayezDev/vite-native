@@ -23,3 +23,32 @@ jobs:
       - run: pnpm check
       - name: Committed dist matches the source
         run: git diff --exit-code -- dist
+
+  first-run:
+    name: First run (${{ matrix.manager }}, ${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, manager: npm, args: --gradle }
+          - { os: windows-latest, manager: pnpm }
+          - { os: macos-latest, manager: npm }
+          - { os: ubuntu-latest, manager: bun, args: --gradle }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+        if: matrix.manager == 'bun'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: pnpm install --frozen-lockfile
+      - run: node scripts/first-run.ts ${{ matrix.manager }} ${{ matrix.args }}

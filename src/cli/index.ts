@@ -85,7 +85,7 @@ if (command === "android" || command === "ios") {
     viteServer = srv;
     console.log(`vite-native: dev server listening on ${srv.url}`);
   }
-  const child = runNativeLauncher(root, command, args);
+  const child = await runNativeLauncher(root, command, args);
   const stop = () => {
     child.kill("SIGINT");
     void viteServer?.close();

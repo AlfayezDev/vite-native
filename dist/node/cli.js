@@ -7,7 +7,7 @@ import {
   runNativeLauncher,
   startServer,
   startsOwnServer
-} from "./chunks/chunk-43H6RM2R.js";
+} from "./chunks/chunk-5QI6GPGU.js";
 import {
   PACKAGE_NAME,
   applyGradleViteBundler,
@@ -392,7 +392,7 @@ if (command === "android" || command === "ios") {
     viteServer = srv;
     console.log(`vite-native: dev server listening on ${srv.url}`);
   }
-  const child = runNativeLauncher(root, command, args);
+  const child = await runNativeLauncher(root, command, args);
   const stop = () => {
     child.kill("SIGINT");
     void viteServer?.close();

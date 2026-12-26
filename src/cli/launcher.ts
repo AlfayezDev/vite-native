@@ -1,10 +1,11 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir, networkInterfaces } from "node:os";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import type { NativePlatform } from "../core/adapter.ts";
-import { hasInstalledPackage } from "../core/installed.ts";
+import { hasInstalledPackage, resolveFromApp } from "../core/installed.ts";
 import { readExpoConfig } from "../react-native/expo-router.ts";
 import { readFlag } from "./flags.ts";
 
@@ -32,20 +33,39 @@ export function launcherArgs(args: readonly string[], isExpo: boolean): string[]
   return hasPort ? passed : [...passed, "--no-bundler"];
 }
 
-export function detectLanIp(): string | undefined {
-  return Object.values(networkInterfaces())
-    .flatMap((list) => list ?? [])
-    .find(({ family, internal }) => family === "IPv4" && !internal)?.address;
+/** The address that a phone in the same network reaches. Expo's CLI finds it the same way, so Docker or a VPN does not get in between. */
+export async function detectLanIp(): Promise<string | undefined> {
+  const override = process.env.REACT_NATIVE_PACKAGER_HOSTNAME?.trim();
+  if (override) return override;
+  // It has no export for `import`.
+  const { lanNetwork } = createRequire(import.meta.url)("lan-network") as typeof import("lan-network");
+  const { address, internal } = await lanNetwork();
+  return internal ? undefined : address;
+}
+
+/** The app's own CLI, without npx: Windows cannot spawn that, and npm refuses to run in a project that asks for pnpm. */
+export function nativeCli(root: string, isExpo: boolean): string {
+  const [name, bin] = isExpo ? ["expo", "bin/cli"] : ["react-native", "cli.js"];
+  const manifest = resolveFromApp(root, `${name}/package.json`);
+  if (!manifest) throw new Error(`vite-native: ${name} is not installed`);
+  return join(dirname(manifest), bin!);
 }
 
 /** Builds the app with Expo's CLI or React Native's, and opens it. */
-export function runNativeLauncher(root: string, platform: NativePlatform, args: readonly string[]): ChildProcess {
+export async function runNativeLauncher(
+  root: string,
+  platform: NativePlatform,
+  args: readonly string[],
+): Promise<ChildProcess> {
   const isExpo = hasInstalledPackage(root, "expo");
-  const cliArgs = isExpo ? ["expo", `run:${platform}`] : ["react-native", `run-${platform}`];
+  const command = isExpo ? `run:${platform}` : `run-${platform}`;
   const env = { ...process.env };
   const port = readFlag(args, "--port") ?? readFlag(args, "-p");
-  if (port && port !== "8081") Object.assign(env, { VITE_NATIVE_PORT: port, VITE_NATIVE_LAN_IP: detectLanIp() ?? "" });
-  return spawn("npx", [...cliArgs, ...launcherArgs(args, isExpo)], { cwd: root, stdio: "inherit", env });
+  if (port && port !== "8081") {
+    Object.assign(env, { VITE_NATIVE_PORT: port, VITE_NATIVE_LAN_IP: (await detectLanIp()) ?? "" });
+  }
+  const cliArgs = [nativeCli(root, isExpo), command, ...launcherArgs(args, isExpo)];
+  return spawn(process.execPath, cliArgs, { cwd: root, stdio: "inherit", env });
 }
 
 /** The link that opens an Expo app with this dev server: in its development build, or else in Expo Go. */
@@ -59,8 +79,14 @@ export function expoLink(root: string, host: string): string | undefined {
 
 function findAdb(): string {
   const home = homedir();
-  const sdks = [process.env.ANDROID_HOME, join(home, "Library/Android/sdk"), join(home, "Android/Sdk")];
-  return sdks.map((sdk) => join(sdk ?? "", "platform-tools/adb")).find(existsSync) ?? "adb";
+  const sdks = [
+    process.env.ANDROID_HOME,
+    join(home, "Library/Android/sdk"),
+    join(home, "Android/Sdk"),
+    join(home, "AppData/Local/Android/Sdk"),
+  ];
+  const adb = process.platform === "win32" ? "adb.exe" : "adb";
+  return sdks.map((sdk) => join(sdk ?? "", "platform-tools", adb)).find(existsSync) ?? adb;
 }
 
 async function androidDevices(link: string, port: number): Promise<OpenOnDevice[]> {
@@ -93,7 +119,7 @@ async function iosSimulators(root: string, link: string): Promise<OpenOnDevice[]
 export async function openApp(root: string, platform: NativePlatform, port: number): Promise<void> {
   const link = expoLink(root, `localhost:${port}`);
   if (!link) {
-    runNativeLauncher(root, platform, ["--port", String(port)]);
+    await runNativeLauncher(root, platform, ["--port", String(port)]);
     return;
   }
   const fail = (reason: string) =>

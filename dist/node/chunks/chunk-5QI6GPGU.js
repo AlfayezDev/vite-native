@@ -15,7 +15,8 @@ import {
   assertNativePlatform
 } from "./chunk-E73TPFPB.js";
 import {
-  hasInstalledPackage
+  hasInstalledPackage,
+  resolveFromApp
 } from "./chunk-CGFU5IVA.js";
 
 // src/cli/bundle.ts
@@ -84,8 +85,9 @@ async function runBundleCli(root, args) {
 // src/cli/launcher.ts
 import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
-import { homedir, networkInterfaces } from "node:os";
-import { join } from "node:path";
+import { createRequire } from "node:module";
+import { homedir } from "node:os";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 var run = promisify(execFile);
 var OWN_FLAGS_WITH_VALUE = ["--host", "--entry-file"];
@@ -99,16 +101,29 @@ function launcherArgs(args, isExpo) {
   const hasPort = passed.some((arg) => arg === "-p" || arg === "--port" || arg.startsWith("--port="));
   return hasPort ? passed : [...passed, "--no-bundler"];
 }
-function detectLanIp() {
-  return Object.values(networkInterfaces()).flatMap((list) => list ?? []).find(({ family, internal }) => family === "IPv4" && !internal)?.address;
+async function detectLanIp() {
+  const override = process.env.REACT_NATIVE_PACKAGER_HOSTNAME?.trim();
+  if (override) return override;
+  const { lanNetwork } = createRequire(import.meta.url)("lan-network");
+  const { address, internal } = await lanNetwork();
+  return internal ? void 0 : address;
 }
-function runNativeLauncher(root, platform, args) {
+function nativeCli(root, isExpo) {
+  const [name, bin] = isExpo ? ["expo", "bin/cli"] : ["react-native", "cli.js"];
+  const manifest = resolveFromApp(root, `${name}/package.json`);
+  if (!manifest) throw new Error(`vite-native: ${name} is not installed`);
+  return join(dirname(manifest), bin);
+}
+async function runNativeLauncher(root, platform, args) {
   const isExpo = hasInstalledPackage(root, "expo");
-  const cliArgs = isExpo ? ["expo", `run:${platform}`] : ["react-native", `run-${platform}`];
+  const command = isExpo ? `run:${platform}` : `run-${platform}`;
   const env = { ...process.env };
   const port = readFlag(args, "--port") ?? readFlag(args, "-p");
-  if (port && port !== "8081") Object.assign(env, { VITE_NATIVE_PORT: port, VITE_NATIVE_LAN_IP: detectLanIp() ?? "" });
-  return spawn("npx", [...cliArgs, ...launcherArgs(args, isExpo)], { cwd: root, stdio: "inherit", env });
+  if (port && port !== "8081") {
+    Object.assign(env, { VITE_NATIVE_PORT: port, VITE_NATIVE_LAN_IP: await detectLanIp() ?? "" });
+  }
+  const cliArgs = [nativeCli(root, isExpo), command, ...launcherArgs(args, isExpo)];
+  return spawn(process.execPath, cliArgs, { cwd: root, stdio: "inherit", env });
 }
 function expoLink(root, host) {
   if (!hasInstalledPackage(root, "expo")) return void 0;
@@ -118,8 +133,14 @@ function expoLink(root, host) {
 }
 function findAdb() {
   const home = homedir();
-  const sdks = [process.env.ANDROID_HOME, join(home, "Library/Android/sdk"), join(home, "Android/Sdk")];
-  return sdks.map((sdk) => join(sdk ?? "", "platform-tools/adb")).find(existsSync) ?? "adb";
+  const sdks = [
+    process.env.ANDROID_HOME,
+    join(home, "Library/Android/sdk"),
+    join(home, "Android/Sdk"),
+    join(home, "AppData/Local/Android/Sdk")
+  ];
+  const adb = process.platform === "win32" ? "adb.exe" : "adb";
+  return sdks.map((sdk) => join(sdk ?? "", "platform-tools", adb)).find(existsSync) ?? adb;
 }
 async function androidDevices(link, port) {
   const adb = findAdb();
@@ -147,7 +168,7 @@ async function iosSimulators(root, link) {
 async function openApp(root, platform, port) {
   const link = expoLink(root, `localhost:${port}`);
   if (!link) {
-    runNativeLauncher(root, platform, ["--port", String(port)]);
+    await runNativeLauncher(root, platform, ["--port", String(port)]);
     return;
   }
   const fail = (reason) => console.log(`  [vite-native] ${reason}. \`vite-native ${platform}\` builds the app and opens it`);
@@ -202,7 +223,7 @@ async function runDev(options) {
   const { root } = options;
   const srv = await startServer(options);
   const { port } = srv;
-  const lanIp = isLocalHost(options.host) ? void 0 : detectLanIp();
+  const lanIp = isLocalHost(options.host) ? void 0 : await detectLanIp();
   const link = lanIp && expoLink(root, `${lanIp}:${port}`);
   const printIntro = () => {
     console.log("\n  vite-native\n");
