@@ -392,10 +392,11 @@ export function createNativeResolvePlugin(
       resolved = await resolveFrom(importer);
     }
     if (!resolved) {
-      const aliasedPath = applyFileAliasPrefix(moduleName, alias, options.root);
+      const file = moduleName.split("?")[0]!;
+      const aliasedPath = applyFileAliasPrefix(file, alias, options.root);
       if (aliasedPath) {
         const platHit = resolveWithPlatformExtensions(aliasedPath, extensions, importer, dirEntriesCache, cachedRealOr);
-        if (platHit) resolved = { id: platHit, external: false };
+        if (platHit) resolved = { id: platHit + moduleName.slice(file.length), external: false };
       } else if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute(moduleName)) {
         const base = isAbsolute(moduleName)
           ? moduleName
@@ -416,7 +417,9 @@ export function createNativeResolvePlugin(
 
     let cleanPath = resolved.id.split("?")[0] ?? resolved.id;
     if (cleanPath.startsWith("\0")) return resolved;
-    if (stripScriptQuery(resolved.id) !== cleanPath && !isAssetPath(resolved.id, assetExts)) return resolved;
+    if (stripScriptQuery(resolved.id) !== cleanPath && !isAssetPath(resolved.id, assetExts)) {
+      return { ...resolved, id: cachedRealOr(cleanPath) + resolved.id.slice(cleanPath.length) };
+    }
 
     if (!isFileExactCase(cleanPath, dirEntriesCache)) {
       const ext = extname(cleanPath);

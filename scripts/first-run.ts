@@ -9,6 +9,8 @@ const packageRoot = resolve(import.meta.dirname, "..");
 const work = realpathSync.native(mkdtempSync(join(tmpdir(), "vn-first-run-")));
 const app = join(work, "app");
 const windows = process.platform === "win32";
+/** Windows opens the folder with any capitals, and gives programs the name that was typed. */
+const typedApp = windows ? join(work, "APP") : app;
 const env = { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1" };
 const runner = { npm: "npx", pnpm: "pnpm exec", bun: "bunx" }[manager]!;
 const add = { npm: "npm install --save-dev", pnpm: "pnpm add -D", bun: "bun add -d" }[manager]!;
@@ -55,7 +57,7 @@ check(scripts.start === "vite-native dev" && scripts.android === "vite-native an
 
 const port = 8099;
 const server = spawn(`${runner} vite-native dev --port ${port}`, {
-  cwd: app,
+  cwd: typedApp,
   env,
   shell: true,
   stdio: "inherit",
@@ -80,6 +82,9 @@ try {
       sources.some((source) => /src[\\/]app[\\/]index\.tsx$/.test(source)),
       "its source map has the app's files",
     );
+    const spellings = new Map([...new Set(sources)].map((source) => [source.toLowerCase(), source]));
+    const twice = [...new Set(sources)].filter((source) => spellings.get(source.toLowerCase()) !== source);
+    check(twice.length === 0, `no file is loaded twice ${twice.slice(0, 5)}`);
   }
   const messages: string[] = [];
   const socket = new WebSocket(`ws://127.0.0.1:${port}/__vite_native_hmr?platform=android`);
@@ -109,7 +114,7 @@ for (const platform of ["android", "ios"]) {
   const file = join(work, `${platform}.hbc`);
   run(
     `${runner} vite-native bundle --platform ${platform} --dev false --entry-file node_modules/expo-router/entry.js --bundle-output "${file}"`,
-    app,
+    typedApp,
   );
   check(
     readFileSync(file).readUInt32LE(0) === 0x03bc1fc6,

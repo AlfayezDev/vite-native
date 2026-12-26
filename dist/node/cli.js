@@ -7,27 +7,28 @@ import {
   runNativeLauncher,
   startServer,
   startsOwnServer
-} from "./chunks/chunk-DQJ6LPP2.js";
+} from "./chunks/chunk-VFHICFDZ.js";
 import {
   PACKAGE_NAME,
   applyGradleViteBundler,
   applyXcodeViteEnv,
   escapeRegExp,
   runExportCli
-} from "./chunks/chunk-DFTD75LK.js";
+} from "./chunks/chunk-MQWC22CT.js";
 import {
   readFlag
 } from "./chunks/chunk-BR4XIDO2.js";
-import "./chunks/chunk-B45RRPGM.js";
+import "./chunks/chunk-IIHUMZPO.js";
 import {
   buildNativeBundle,
   findHermesc
-} from "./chunks/chunk-DYVBJJWD.js";
+} from "./chunks/chunk-Q4KR4R3C.js";
 import {
+  appRoot,
   readReactNativeVersion,
   resolveAppEntry,
   validatePort
-} from "./chunks/chunk-PRVO6ST7.js";
+} from "./chunks/chunk-6AYFTPJA.js";
 import {
   assertNativePlatform
 } from "./chunks/chunk-E73TPFPB.js";
@@ -329,7 +330,7 @@ function runInit(projectRoot, args2 = []) {
 
 // src/cli/index.ts
 var [command = "dev", ...args] = process.argv.slice(2);
-var root = process.cwd();
+var root = appRoot();
 function devOptions(rawArgs) {
   const port = readFlag(rawArgs, "--port") ?? readFlag(rawArgs, "-p");
   return {

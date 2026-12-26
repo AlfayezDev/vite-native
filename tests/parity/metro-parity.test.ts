@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -19,6 +20,7 @@ import { AnyMap } from "@jridgewell/trace-mapping";
 import { createServer } from "vite";
 import { createBenchmarkFixture } from "../../benchmarks/fixtures.ts";
 import { exportNativeUpdate } from "../../src/cli/export.ts";
+import { slashed } from "../../src/core/files.ts";
 import { buildNativeBundle } from "../../src/core/hermes.ts";
 import { viteNative } from "../../src/plugins/vite.ts";
 import { foldPlatformSelect } from "../../src/react-native/babel-compat.ts";
@@ -543,8 +545,9 @@ export const out = { RN, HELPER, Logo, Mark };
         const reimport = parseHmrServerMessage(await nextMsg());
         expect(reimport?.type).toBe("update");
         if (reimport?.type === "update") {
-          const helperId = join(dir, "src/helper.ts");
-          expect(reimport.changedIds).toEqual([join(dir, "src/entry.tsx"), helperId]);
+          const src = slashed(realpathSync.native(join(dir, "src")));
+          const helperId = `${src}/helper.ts`;
+          expect(reimport.changedIds).toEqual([`${src}/entry.tsx`, helperId]);
           expect(reimport.modules.find((m) => m.id === helperId)?.code).toContain("HELPER_V2");
         }
         ws.close();

@@ -4,6 +4,7 @@ import {
   VIRTUAL_ASSET_PREFIX,
   VIRTUAL_EMPTY,
   VIRTUAL_ENTRY,
+  appRoot,
   applyMetroExports,
   buildNativeDefines,
   createNativeResolvePlugin,
@@ -28,7 +29,7 @@ import {
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-PRVO6ST7.js";
+} from "./chunk-6AYFTPJA.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -1493,7 +1494,7 @@ function openFileInEditor(file, lineNumber) {
   child.unref();
 }
 function createNativeEnvironmentSetup(input, platforms, userConfig) {
-  const root = resolve2(input.root ?? process.cwd());
+  const root = appRoot(input.root);
   const hasUserAlias = Object.keys(userConfig.alias).length > 0;
   const optsByPlatform = /* @__PURE__ */ new Map();
   const ctxByPlatform = /* @__PURE__ */ new Map();
@@ -1547,7 +1548,8 @@ function createNativeEnvironmentSetup(input, platforms, userConfig) {
   };
 }
 function attachNativeDevProtocol(viteServer, setup, options) {
-  const { root, port, platforms } = options;
+  const { port, platforms } = options;
+  const root = appRoot(options.root);
   const bundlers = /* @__PURE__ */ new Map();
   const hmrClients = /* @__PURE__ */ new Map([
     ["android", /* @__PURE__ */ new Set()],
@@ -1879,7 +1881,7 @@ async function assertPortFree(port) {
   }
 }
 async function startNativeDevServer(input = {}) {
-  const root = resolve2(input.root ?? process.cwd());
+  const root = appRoot(input.root);
   const port = validatePort(input.port ?? 8081, "startNativeDevServer({ port })");
   await assertPortFree(port);
   const host = input.host === "localhost" ? "127.0.0.1" : input.host ?? true;

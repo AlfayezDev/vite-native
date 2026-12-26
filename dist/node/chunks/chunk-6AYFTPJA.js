@@ -415,14 +415,16 @@ function createExpoUpdatesEmbeddedManifest(assets, platform) {
 
 // src/core/files.ts
 import { readdirSync as readdirSync2, realpathSync, statSync } from "node:fs";
-import { basename as basename2, dirname as dirname2, join as join2, sep as sep2 } from "node:path";
+import { basename as basename2, dirname as dirname2, join as join2, resolve as resolve2, sep as sep2 } from "node:path";
 var realOr = (path) => {
   try {
-    return typeof realpathSync.native === "function" ? realpathSync.native(path) : realpathSync(path);
+    const real = typeof realpathSync.native === "function" ? realpathSync.native(path) : realpathSync(path);
+    return real.startsWith("\\\\") ? path : real;
   } catch {
     return path;
   }
 };
+var appRoot = (root = process.cwd()) => realOr(resolve2(root));
 var slashed = (path) => sep2 === "\\" ? path.replaceAll("\\", "/") : path;
 var isFile = (p) => {
   try {
@@ -1032,7 +1034,7 @@ import { deserialize as deserialize2, serialize as serialize2 } from "node:v8";
 import { createHash as createHash2 } from "node:crypto";
 import { existsSync as existsSync2, mkdirSync as mkdirSync2, readdirSync as readdirSync3, readFileSync as readFileSync2, renameSync, rmSync as rmSync2, statSync as statSync2, writeFileSync as writeFileSync2 } from "node:fs";
 import { writeFile } from "node:fs/promises";
-import { dirname as dirname3, join as join3, resolve as resolve2 } from "node:path";
+import { dirname as dirname3, join as join3, resolve as resolve3 } from "node:path";
 import { deserialize, serialize } from "node:v8";
 var DEV_CACHE_SCHEMA_VERSION = "dev-cjs-v9";
 var CONFIG_FILES = [
@@ -1098,7 +1100,7 @@ function computeDevCacheFingerprint(params) {
     })
   );
   for (const rel of /* @__PURE__ */ new Set([...CONFIG_FILES, ...configFiles])) {
-    const abs = resolve2(options.root, rel);
+    const abs = resolve3(options.root, rel);
     if (!isFile(abs)) continue;
     h.update(`\0cfg:${rel}:`);
     h.update(readFileSync2(abs));
@@ -1627,7 +1629,7 @@ function toLoadResult(code, moduleType) {
 
 // src/react-native/entry.ts
 import { existsSync as existsSync3, readFileSync as readFileSync4 } from "node:fs";
-import { isAbsolute as isAbsolute2, join as join5, relative as relative2, resolve as resolve3 } from "node:path";
+import { isAbsolute as isAbsolute2, join as join5, relative as relative2, resolve as resolve4 } from "node:path";
 var VIRTUAL_METRO_ENTRY_RE = /(?:\.expo[\\/]\.virtual-metro-entry|index\.bundle$)/;
 function probeEntryBase(base, platform) {
   if (isFile(base)) return base;
@@ -1663,7 +1665,7 @@ function readPackageMain(root) {
   return main?.trim() || void 0;
 }
 function resolveAppEntry(root, platform, explicitEntry) {
-  const absRoot = resolve3(root);
+  const absRoot = resolve4(root);
   const trySpecifier = (spec) => {
     const normalized = spec.replaceAll("\\", "/");
     if (normalized === "expo/AppEntry" || normalized === "expo/AppEntry.js" || normalized === "node_modules/expo/AppEntry.js" || normalized.endsWith("/expo/AppEntry.js")) {
@@ -1671,7 +1673,7 @@ function resolveAppEntry(root, platform, explicitEntry) {
       if (appFile) return { kind: "expo-app-entry", appComponentPath: appFile, mainModuleName: "index" };
     }
     if (spec.startsWith(".") || isAbsolute2(spec) || spec.startsWith("src/") || spec.startsWith("app/")) {
-      const hit = probeEntryBase(resolve3(absRoot, spec), platform);
+      const hit = probeEntryBase(resolve4(absRoot, spec), platform);
       if (hit) {
         const rel = relative2(absRoot, hit).replaceAll("\\", "/").replace(/\.[^.]+$/, "");
         return { kind: "file", path: hit, mainModuleName: rel || "index" };
@@ -1690,7 +1692,7 @@ function resolveAppEntry(root, platform, explicitEntry) {
         mainModuleName: rel.startsWith("..") ? spec.replace(/\.[^.]+$/, "") : rel.replace(/\.[^.]+$/, "")
       };
     }
-    const direct = probeEntryBase(resolve3(absRoot, spec), platform);
+    const direct = probeEntryBase(resolve4(absRoot, spec), platform);
     if (direct) {
       return {
         kind: "file",
@@ -1769,9 +1771,9 @@ var FILES_WORTH_A_WORKER = 6;
 var IDLE_MS = 2e3;
 var defaultMaxWorkers = () => Math.min(4, Math.max(1, availableParallelism() - 1));
 var workerUrl = () => import.meta.url.endsWith(".ts") ? new URL("./babel-worker.ts", import.meta.url) : pathToFileURL(packageFile("dist/node/babel-worker.js"));
-function runHere({ request, resolve: resolve10, reject }) {
+function runHere({ request, resolve: resolve11, reject }) {
   try {
-    resolve10(runBabelTransform(request.projectRoot, request.code, request.options));
+    resolve11(runBabelTransform(request.projectRoot, request.code, request.options));
   } catch (error) {
     reject(error);
   }
@@ -1783,8 +1785,8 @@ var BabelPool = class {
   isScheduled = false;
   canUseWorkers = true;
   run(request, maxWorkers) {
-    return new Promise((resolve10, reject) => {
-      this.queue.push({ request, resolve: resolve10, reject });
+    return new Promise((resolve11, reject) => {
+      this.queue.push({ request, resolve: resolve11, reject });
       if (this.lanes.length > 0) this.assign(maxWorkers);
       else this.schedule(maxWorkers);
     });
@@ -1897,19 +1899,19 @@ function applyReplacements(code, replacements) {
 import { createHash as createHash3 } from "node:crypto";
 import { existsSync as existsSync4, readdirSync as readdirSync4 } from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
-import { dirname as dirname4, join as join6, relative as relative3, resolve as resolve4, sep as sep3 } from "node:path";
+import { dirname as dirname4, join as join6, relative as relative3, resolve as resolve5, sep as sep3 } from "node:path";
 var VIRTUAL_CONTEXT_PREFIX = "\0vite-native:context:";
 var VIRTUAL_CONTEXT_SPEC_PREFIX = "virtual:vite-native/context/";
 function detectExpoRouterAppRoot(root, explicitRoot) {
-  const absRoot = resolve4(root);
+  const absRoot = resolve5(root);
   if (explicitRoot) {
-    const dir = resolve4(absRoot, explicitRoot);
+    const dir = resolve5(absRoot, explicitRoot);
     return existsSync4(dir) ? dir : void 0;
   }
   const plugins = readExpoConfig(absRoot)?.plugins;
   for (const plugin of Array.isArray(plugins) ? plugins : []) {
     const configured = Array.isArray(plugin) && plugin[0] === "expo-router" ? plugin[1]?.root : void 0;
-    if (typeof configured === "string" && existsSync4(resolve4(absRoot, configured))) return resolve4(absRoot, configured);
+    if (typeof configured === "string" && existsSync4(resolve5(absRoot, configured))) return resolve5(absRoot, configured);
   }
   for (const candidate of ["app", "src/app"]) {
     const dir = join6(absRoot, candidate);
@@ -1984,7 +1986,7 @@ function transformExpoRouterAndRequireContext(code, filename, options, routerApp
           const regex = readRegexArg(args[2]) ?? { source: "^\\./.*$", flags: "" };
           const rawMode = evalStringArg(args[3]);
           const mode = rawMode === "lazy" ? "lazy" : "sync";
-          const absDir = resolve4(dirname4(filename), rawDir);
+          const absDir = resolve5(dirname4(filename), rawDir);
           const hash = createHash3("sha256").update(`${absDir}\0${recursive}\0${regex.source}\0${regex.flags}\0${mode}\0${options.platform}`).digest("hex").slice(0, 16);
           const id = `${VIRTUAL_CONTEXT_PREFIX}${hash}`;
           const spec = `${VIRTUAL_CONTEXT_SPEC_PREFIX}${hash}`;
@@ -2079,7 +2081,7 @@ function readExpoConfig(root) {
   if (!file) return void 0;
   try {
     const { getConfig } = createRequire2(file)(file);
-    return getConfig(resolve4(root), { isPublicConfig: true, skipSDKVersionRequirement: true }).exp;
+    return getConfig(resolve5(root), { isPublicConfig: true, skipSDKVersionRequirement: true }).exp;
   } catch (error) {
     const { message } = error;
     if (!reportedConfigErrors.has(message)) console.warn(`vite-native: could not read the Expo config: ${message}`);
@@ -2744,7 +2746,7 @@ import { transform as esbuildTransform2 } from "esbuild";
 
 // src/core/options.ts
 import { existsSync as existsSync6, readFileSync as readFileSync6 } from "node:fs";
-import { dirname as dirname6, join as join8, resolve as resolve5 } from "node:path";
+import { dirname as dirname6, join as join8, resolve as resolve6 } from "node:path";
 import { pathToFileURL as pathToFileURL2 } from "node:url";
 var USER_VITE_CONFIG_FILES = [
   "vite.config.ts",
@@ -2875,7 +2877,7 @@ async function readUserConfig(loadViteConfig, root, command) {
 }
 async function loadUserViteNativeConfig(root, command) {
   const empty = { alias: {}, define: {} };
-  const absRoot = resolve5(root);
+  const absRoot = resolve6(root);
   if (!USER_VITE_CONFIG_FILES.some((file) => existsSync6(join8(absRoot, file)))) return empty;
   try {
     return await withViteSafeErrorCapture(async () => {
@@ -2994,7 +2996,7 @@ function metroDefaults(root, dev, reactNative) {
 }
 function resolveNativeOptions(options) {
   validateViteNativeOptions(options);
-  const root = resolve5(options.root ?? process.cwd());
+  const root = appRoot(options.root);
   const dev = options.dev ?? false;
   const defaults = metroDefaults(root, dev, readReactNativeVersion(root));
   const singletons = options.singletons ? [.../* @__PURE__ */ new Set([...DEFAULT_SINGLETONS, ...options.singletons])] : [...DEFAULT_SINGLETONS];
@@ -3104,7 +3106,7 @@ async function createUserBuildPlugins(config, platform) {
 
 // src/core/packages.ts
 import { existsSync as existsSync7, readFileSync as readFileSync7 } from "node:fs";
-import { basename as basename3, dirname as dirname7, extname as extname2, isAbsolute as isAbsolute3, join as join9, relative as relative4, resolve as resolve6 } from "node:path";
+import { basename as basename3, dirname as dirname7, extname as extname2, isAbsolute as isAbsolute3, join as join9, relative as relative4, resolve as resolve7 } from "node:path";
 function aliasFields(options) {
   return options.resolve.mainFields.filter((field) => field !== "main" && field !== "module").map((field) => [field]);
 }
@@ -3150,7 +3152,7 @@ function lookupPackageAliasField(spec, importer, extensions, mainFields, cache) 
   const { dir: pkgDir, map } = resolvedEntry;
   let mapped;
   if (spec.startsWith("./") || spec.startsWith("../")) {
-    const absTarget = resolve6(dirname7(importer), spec);
+    const absTarget = resolve7(dirname7(importer), spec);
     const rel = relative4(pkgDir, absTarget).replaceAll("\\", "/");
     if (!rel.startsWith("..")) {
       const normalized = `./${rel}`;
@@ -3173,7 +3175,7 @@ function lookupPackageAliasField(spec, importer, extensions, mainFields, cache) 
   if (mapped === void 0) return void 0;
   if (mapped === false) return { kind: "empty" };
   if (mapped.startsWith("./") || mapped.startsWith("../")) {
-    const targetFile = resolveWithPlatformExtensions(resolve6(pkgDir, mapped), extensions);
+    const targetFile = resolveWithPlatformExtensions(resolve7(pkgDir, mapped), extensions);
     if (!targetFile || realOr(targetFile) === realOr(importer)) return void 0;
     return { kind: "file", path: targetFile };
   }
@@ -3294,11 +3296,11 @@ var PackageResolver = class {
 // src/core/resolve.ts
 import { readFileSync as readFileSync9 } from "node:fs";
 import { createRequire as createRequire3 } from "node:module";
-import { dirname as dirname9, extname as extname3, isAbsolute as isAbsolute4, join as join11, relative as relative5, resolve as resolve8, sep as sep5 } from "node:path";
+import { dirname as dirname9, extname as extname3, isAbsolute as isAbsolute4, join as join11, relative as relative5, resolve as resolve9, sep as sep5 } from "node:path";
 
 // src/core/shared-resolutions.ts
 import { existsSync as existsSync8, readFileSync as readFileSync8 } from "node:fs";
-import { basename as basename4, dirname as dirname8, join as join10, resolve as resolve7 } from "node:path";
+import { basename as basename4, dirname as dirname8, join as join10, resolve as resolve8 } from "node:path";
 var SCOPE_MARKERS = ["package.json", "node_modules", "tsconfig.json", "jsconfig.json"];
 var SharedResolutions = class {
   answers = /* @__PURE__ */ new Map();
@@ -3311,7 +3313,7 @@ var SharedResolutions = class {
     if (scope === null) return void 0;
     let target = source;
     if (/^\.\.?(?:\/|$)/.test(source)) {
-      target = resolve7(dir, source) + (/(?:^|\/)\.{0,2}$/.test(source) ? "/" : "");
+      target = resolve8(dir, source) + (/(?:^|\/)\.{0,2}$/.test(source) ? "/" : "");
     }
     return `${kind}\0${scope}\0${target}`;
   }
@@ -3375,7 +3377,7 @@ function stripScriptQuery(id) {
 function applyFileAliasPrefix(spec, alias, root) {
   for (const [find, replacement] of Object.entries(alias)) {
     if (!isAbsolute4(replacement) && !replacement.startsWith(".")) continue;
-    const base = isAbsolute4(replacement) ? replacement : resolve8(root, replacement);
+    const base = isAbsolute4(replacement) ? replacement : resolve9(root, replacement);
     if (spec === find) return base;
     const prefix = find.endsWith("/") ? find : `${find}/`;
     if (spec.startsWith(prefix)) return join11(base, spec.slice(prefix.length));
@@ -3406,10 +3408,10 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
   const withoutExt = (p) => p.replace(/\.[cm]?[jt]sx?$/, "");
   const stubbedFiles = /* @__PURE__ */ new Map();
   for (const file of options.stubbedFiles)
-    stubbedFiles.set(withoutExt(resolve8(file)), relative5(options.root, withoutExt(resolve8(file))));
+    stubbedFiles.set(withoutExt(resolve9(file)), relative5(options.root, withoutExt(resolve9(file))));
   const stubbedDirs = options.stubbedDirectories.map((dir) => ({
-    prefix: resolve8(dir).replace(/[\\/]+$/, "") + sep5,
-    label: `${relative5(options.root, resolve8(dir))}/`
+    prefix: resolve9(dir).replace(/[\\/]+$/, "") + sep5,
+    label: `${relative5(options.root, resolve9(dir))}/`
   }));
   const assets = /* @__PURE__ */ new Map();
   const stubContents = /* @__PURE__ */ new Map();
@@ -3510,7 +3512,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       const params = new URLSearchParams(source.slice(qIdx + 1));
       if (params.has("raw")) {
         const bareSource = source.slice(0, qIdx);
-        const candidate = isAbsolute4(bareSource) ? bareSource : importer && !importer.startsWith("\0") && (bareSource.startsWith("./") || bareSource.startsWith("../")) ? resolve8(dirname9(importer), bareSource) : void 0;
+        const candidate = isAbsolute4(bareSource) ? bareSource : importer && !importer.startsWith("\0") && (bareSource.startsWith("./") || bareSource.startsWith("../")) ? resolve9(dirname9(importer), bareSource) : void 0;
         if (candidate && isFile(candidate)) return `${VIRTUAL_RAW_PREFIX}${candidate}`;
         const viaResolve = await this.resolve(bareSource, importer, { ...resolveOpts, skipSelf: true });
         const clean = viaResolve?.id.split("?")[0];
@@ -3536,7 +3538,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
     const stubbedPkg = options.stubbedPackages.find((name) => isInPackage(moduleName, name));
     if (stubbedPkg !== void 0) return registerStub(stubbedPkg);
     if (stubbedFiles.size > 0 && importer && (moduleName.startsWith("./") || moduleName.startsWith("../"))) {
-      const key = withoutExt(resolve8(dirname9(importer), moduleName));
+      const key = withoutExt(resolve9(dirname9(importer), moduleName));
       const label = stubbedFiles.get(key);
       if (label !== void 0) return registerStub(label);
     }
@@ -3586,7 +3588,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       }
     }
     if (isAssetPath(moduleName, assetExts)) {
-      const candidatePath = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../")) ? resolve8(dirname9(importer), moduleName) : applyFileAliasPrefix(moduleName, alias, options.root);
+      const candidatePath = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") && (moduleName.startsWith("./") || moduleName.startsWith("../")) ? resolve9(dirname9(importer), moduleName) : applyFileAliasPrefix(moduleName, alias, options.root);
       if (candidatePath) {
         const discovered = discoverAsset(candidatePath, options.root, options.platform);
         if (discovered) {
@@ -3626,12 +3628,13 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
       resolved = await resolveFrom(importer);
     }
     if (!resolved) {
-      const aliasedPath = applyFileAliasPrefix(moduleName, alias, options.root);
+      const file2 = moduleName.split("?")[0];
+      const aliasedPath = applyFileAliasPrefix(file2, alias, options.root);
       if (aliasedPath) {
         const platHit = resolveWithPlatformExtensions(aliasedPath, extensions, importer, dirEntriesCache, cachedRealOr);
-        if (platHit) resolved = { id: platHit, external: false };
+        if (platHit) resolved = { id: platHit + moduleName.slice(file2.length), external: false };
       } else if (moduleName.startsWith("./") || moduleName.startsWith("../") || isAbsolute4(moduleName)) {
-        const base = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") ? resolve8(dirname9(importer), moduleName) : void 0;
+        const base = isAbsolute4(moduleName) ? moduleName : importer && !importer.startsWith("\0") ? resolve9(dirname9(importer), moduleName) : void 0;
         const platHit = base ? resolveWithPlatformExtensions(base, extensions, importer, dirEntriesCache, cachedRealOr) : void 0;
         if (platHit) resolved = { id: platHit, external: false };
       }
@@ -3642,7 +3645,9 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
     if (!resolved || resolved.external) return resolved;
     let cleanPath = resolved.id.split("?")[0] ?? resolved.id;
     if (cleanPath.startsWith("\0")) return resolved;
-    if (stripScriptQuery(resolved.id) !== cleanPath && !isAssetPath(resolved.id, assetExts)) return resolved;
+    if (stripScriptQuery(resolved.id) !== cleanPath && !isAssetPath(resolved.id, assetExts)) {
+      return { ...resolved, id: cachedRealOr(cleanPath) + resolved.id.slice(cleanPath.length) };
+    }
     if (!isFileExactCase(cleanPath, dirEntriesCache)) {
       const ext = extname3(cleanPath);
       const stem = ext ? cleanPath.slice(0, -ext.length) : cleanPath;
@@ -3656,7 +3661,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
         return `${VIRTUAL_ASSET_PREFIX}${discovered.canonicalPath}`;
       }
     }
-    const file = resolve8(cleanPath);
+    const file = resolve9(cleanPath);
     const fileLabel = stubbedFiles.get(withoutExt(file));
     if (fileLabel !== void 0) return registerStub(fileLabel);
     for (const dir of stubbedDirs) {
@@ -3747,7 +3752,7 @@ function analyzeClassFields(code, id, projectRoot) {
 
 // src/core/rn-imports.ts
 import { existsSync as existsSync9 } from "node:fs";
-import { dirname as dirname10, join as join12, resolve as resolve9 } from "node:path";
+import { dirname as dirname10, join as join12, resolve as resolve10 } from "node:path";
 var def = (path) => ({ path, exportKind: "default" });
 var ns = (path) => ({ path, exportKind: "namespace" });
 var named = (path, exportName) => ({ path, exportKind: exportName });
@@ -3864,7 +3869,7 @@ function subpathExistsInRn(rnRoot, spec) {
 }
 function getValidatedSymbolMap(projectRoot) {
   if (!projectRoot) return RN_SYMBOL_IMPORTS;
-  const key = resolve9(projectRoot);
+  const key = resolve10(projectRoot);
   const cached = validatedSymbolsByRoot.get(key);
   if (cached) return cached;
   const reactNative = resolveFromApp(key, "react-native/package.json");
@@ -4370,6 +4375,7 @@ export {
   createAndroidKeepXml,
   writeReleaseAssets,
   createExpoUpdatesEmbeddedManifest,
+  appRoot,
   slashed,
   platformExtensions,
   hashContent,

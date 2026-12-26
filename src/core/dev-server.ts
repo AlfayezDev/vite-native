@@ -24,7 +24,7 @@ import { discoverAsset } from "./assets.ts";
 import { HMR_PATH, NativeDevBundler } from "./dev-bundle.ts";
 import { codeFrameOf, describeCompileError } from "./dev-errors.ts";
 import { createDeviceLogger } from "./device-log.ts";
-import { platformExtensions } from "./files.ts";
+import { appRoot, platformExtensions } from "./files.ts";
 import { hasInstalledPackage, requiresAlong, resolveFromAny, resolveFromApp } from "./installed.ts";
 import {
   loadVite,
@@ -134,7 +134,7 @@ export function createNativeEnvironmentSetup(
   platforms: readonly NativePlatform[],
   userConfig: { alias: Record<string, string>; define: Record<string, string>; configFiles?: readonly string[] },
 ): PlatformBundleSetup {
-  const root = resolve(input.root ?? process.cwd());
+  const root = appRoot(input.root);
   const hasUserAlias = Object.keys(userConfig.alias).length > 0;
   const optsByPlatform = new Map<NativePlatform, ResolvedNativeOptions>();
   const ctxByPlatform = new Map<NativePlatform, NativeResolverContext>();
@@ -214,7 +214,8 @@ export function attachNativeDevProtocol(
     entryFile?: string;
   },
 ): AttachedNativeProtocol {
-  const { root, port, platforms } = options;
+  const { port, platforms } = options;
+  const root = appRoot(options.root);
   const bundlers = new Map<NativePlatform, NativeDevBundler>();
   const hmrClients = new Map<NativePlatform, Set<WebSocket>>([
     ["android", new Set()],
@@ -599,7 +600,7 @@ export async function assertPortFree(port: number): Promise<void> {
 }
 
 export async function startNativeDevServer(input: NativeDevServerOptions = {}): Promise<NativeDevServerHandle> {
-  const root = resolve(input.root ?? process.cwd());
+  const root = appRoot(input.root);
   const port = validatePort(input.port ?? 8081, "startNativeDevServer({ port })");
   await assertPortFree(port);
   // Node may bind `localhost` to `::1` only, where Expo's CLI doesn't look, so it would start Metro on the same port.

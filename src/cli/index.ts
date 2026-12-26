@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { appRoot } from "../core/files.ts";
 import { buildNativeBundle } from "../core/hermes.ts";
 import { validatePort } from "../types/config.ts";
 import { assertNativePlatform } from "../types/protocol.ts";
@@ -11,7 +12,7 @@ import { runInit } from "./init.ts";
 import { runNativeLauncher, startsOwnServer } from "./launcher.ts";
 
 const [command = "dev", ...args] = process.argv.slice(2);
-const root = process.cwd();
+const root = appRoot();
 
 function devOptions(rawArgs: readonly string[]): DevOptions {
   const port = readFlag(rawArgs, "--port") ?? readFlag(rawArgs, "-p");
