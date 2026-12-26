@@ -18,4 +18,6 @@ fi
 case $version in *-*) tag=next ;; *) tag=latest ;; esac
 # npm reads the variable itself, so the token is not written to a file.
 npm config set '//registry.npmjs.org/:_authToken=${NPM_TOKEN}'
+# For a bad token, `npm publish` only says that the package was not found.
+npm whoami >/dev/null 2>&1 || echo "npm does not know NPM_TOKEN: it is wrong, expired or revoked" >&2
 npm publish --access public --tag "$tag" "$@"
