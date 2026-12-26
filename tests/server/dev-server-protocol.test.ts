@@ -272,8 +272,9 @@ export function Greeting() {
       if (broken.type === "error") {
         // The format React Native's LogBox recognizes as a syntax error (`parseLogBoxLog.js`).
         const logBoxFormat = /^(?:SyntaxError: |ReferenceError: )(.*): (.*) \((\d+):(\d+)\)\n\n([\s\S]+)/;
-        const [, brokenFile, , brokenLine, , frame] = logBoxFormat.exec(stripVTControlCharacters(broken.message)) ?? [];
-        expect([brokenFile, brokenLine]).toEqual([greetingId, "6"]);
+        const [, brokenFile = "", , brokenLine, , frame] =
+          logBoxFormat.exec(stripVTControlCharacters(broken.message)) ?? [];
+        expect([slashed(brokenFile), brokenLine]).toEqual([greetingId, "6"]);
         expect(frame).toContain("> 6 |   return <span>");
       }
       // A reload must report the error, not serve the last version that compiled.
@@ -283,7 +284,7 @@ export function Greeting() {
       const body = (await brokenBundle.json()) as Record<string, unknown> & { errors: { lineNumber: number }[] };
       expect(body.errors[0]?.lineNumber).toBe(6);
       // Without all three, Android shows the raw JSON.
-      expect([body.filename, body.lineNumber, typeof body.column]).toEqual([greetingId, 6, "number"]);
+      expect([slashed(String(body.filename)), body.lineNumber, typeof body.column]).toEqual([greetingId, 6, "number"]);
       await new Promise((r) => setTimeout(r, 150));
       writeFileSync(greetingId, valid);
       expect((await nextMsg()).type).toBe("update");

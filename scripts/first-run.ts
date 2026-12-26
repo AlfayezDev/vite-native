@@ -126,7 +126,7 @@ check(statSync(join(app, "dist/metadata.json")).isFile(), "export writes an upda
 
 run(`${runner} expo prebuild --platform android --no-install`, app);
 if (process.argv.includes("--gradle")) {
-  // CI has no device, which Expo's CLI says after it has started.
+  // CI has no device, which Expo's CLI says after it has started, or it gives up on a slow `adb`.
   const { stdout, stderr } = spawnSync(`${runner} vite-native android --no-bundler`, {
     cwd: app,
     env,
@@ -134,7 +134,10 @@ if (process.argv.includes("--gradle")) {
     encoding: "utf8",
   });
   console.log(stdout + stderr);
-  check(/no (android )?(connected )?(device|emulator)/i.test(stdout + stderr), "vite-native android starts Expo's CLI");
+  check(
+    /no (android )?(connected )?(device|emulator)|ADB device discovery/i.test(stdout + stderr),
+    "vite-native android starts Expo's CLI",
+  );
   const gradlew = windows ? ".\\gradlew.bat" : "./gradlew";
   const output = run(`${gradlew} :app:createBundleReleaseJsAndAssets --console=plain`, join(app, "android"));
   check(/vite-native bundle \(android/.test(output), "Gradle bundles with vite-native");

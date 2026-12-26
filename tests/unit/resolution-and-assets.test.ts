@@ -365,9 +365,9 @@ describe("Unit: resolution, assets, routes and native projects", () => {
         return callResolveId(plugin, "react-native/asset-registry", join(dir, "logo.png"));
       };
 
-      expect(await resolveRegistry()).toBe(separate);
+      expect(await resolveRegistry()).toBe(slashed(separate));
       const builtIn = write("node_modules/react-native/src/asset-registry.js");
-      expect(await resolveRegistry()).toBe(builtIn);
+      expect(await resolveRegistry()).toBe(slashed(builtIn));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
