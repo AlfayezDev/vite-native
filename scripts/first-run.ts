@@ -81,6 +81,26 @@ try {
       "its source map has the app's files",
     );
   }
+  const messages: string[] = [];
+  const socket = new WebSocket(`ws://127.0.0.1:${port}/__vite_native_hmr?platform=android`);
+  socket.addEventListener("message", ({ data }) => messages.push(String(data)));
+  const received = (text: string) =>
+    until(text, async () => messages.find((message) => message.includes('"type":"update"') && message.includes(text)));
+  await until("the connection for updates", async () => messages[0]);
+  const home = join(app, "src/app/index.tsx");
+  writeFileSync(
+    home,
+    readFileSync(home, "utf8").replace("export default", 'export const EDIT = "edited";\nexport default'),
+  );
+  await received("edited");
+  check(!messages.some((message) => message.includes('"type":"reload"')), "an edit reaches the app without a reload");
+  writeFileSync(join(app, "src/app/added.tsx"), 'export default function Added() {\n  return "new route";\n}\n');
+  await received("new route");
+  check(
+    messages.some((message) => message.includes("./added.tsx")),
+    "a new route reaches the app",
+  );
+  socket.close();
 } finally {
   stop(server);
 }

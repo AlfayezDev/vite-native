@@ -30,7 +30,7 @@
 | `server.enhanceMiddleware` | A Vite plugin with `configureServer` |
 | `watchFolders` | Not needed |
 | `maxWorkers` | `maxWorkers: 2`, or `--max-workers 2` |
-| `withNativeWind(config)` | Not supported yet |
+| `withNativeWind(config)`, `withUniwindConfig(config)` | Not supported yet |
 
 | `babel.config.js` | With `vite-native` |
 |---|---|
@@ -157,7 +157,7 @@ export default defineConfig({
 
 Native code ignores `.css` imports, so components can be shared with a web app. With `css: "error"` they stop the build instead. A Vite plugin with `enforce: "pre"` can turn CSS into JavaScript before either happens.
 
-NativeWind does not work yet, because its compiler only exists as a Metro transformer.
+NativeWind and Uniwind do not work yet, because their compilers only exist as Metro transformers.
 
 ## Monorepos and pnpm
 

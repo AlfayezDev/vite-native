@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expoLink, openApp } from "../../src/cli/launcher.ts";
+import { detectLanIp, expoLink, nativeCli, openApp } from "../../src/cli/launcher.ts";
 import { symlinkWorkspacePackages } from "../support/fixtures.ts";
 
 const LINK = "exp+myapp2://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8090";
@@ -49,6 +49,14 @@ describe("Unit: opening the app from the dev server", () => {
     expect(expoLink(other, "10.0.0.2:8081")).toBe("exp://10.0.0.2:8081");
     rmSync(other, { recursive: true });
     expect(expoLink(tmpdir(), "10.0.0.2:8081")).toBe(undefined);
+  });
+
+  test("the app's own CLI starts it, and the address can be set", async () => {
+    expect(readFileSync(nativeCli(root, true), "utf8")).toContain("@expo/cli");
+    expect(() => nativeCli(root, false)).toThrow("react-native is not installed");
+    process.env.REACT_NATIVE_PACKAGER_HOSTNAME = "10.0.0.7";
+    expect(await detectLanIp()).toBe("10.0.0.7");
+    delete process.env.REACT_NATIVE_PACKAGER_HOSTNAME;
   });
 
   test("Android: the first device that has the app opens it, and reaches the server through its own port", async () => {

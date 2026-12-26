@@ -25,13 +25,21 @@ The package called just `vite-native` is somebody else's. Install this one first
 
 ### Expo
 
+With [Expo Go](https://expo.dev/go) on your phone, you need neither Android Studio nor Xcode:
+
 ```bash
 npx vite-native init
+npm start                 # scan the QR code
+```
+
+The phone has to be in the same network as the computer. For an app with native code that Expo Go does not have, build it yourself:
+
+```bash
 npx expo prebuild
 npm run android           # or ios
 ```
 
-`init` adds the plugin to `app.json` and changes your scripts from `expo` to `vite-native`. `npm start` starts only the dev server, for an app that is already installed. Expo's own commands still use Metro, which is [left for web](./docs/guides.md#keeping-metro-for-web).
+`init` adds the plugin to `app.json` and changes your scripts from `expo` to `vite-native`. `npm start` starts only the dev server, for Expo Go or an app that is already installed. Expo's own commands still use Metro, which is [left for web](./docs/guides.md#keeping-metro-for-web).
 
 ### React Native without Expo
 
@@ -60,7 +68,7 @@ export default defineConfig({
 
 Expo Router, Reanimated and Worklets, React Compiler, React Native DevTools, source maps, Vite plugins and `expo-updates`. If something behaves differently than with Metro, that is a bug, unless it is one of the [known differences](./docs/guides.md#differences-from-metro). The tests bundle the same code with both and compare what it does.
 
-NativeWind, DOM components (`"use dom"`) and `expo-widgets` do not work yet. `eas update` needs [one more command](./docs/guides.md#publishing-updates). EAS, Expo Go and physical iPhones have not been tested. If you try one, please [open an issue](https://github.com/AlfayezDev/vite-native/issues) with what you find.
+NativeWind, Uniwind, DOM components (`"use dom"`) and `expo-widgets` do not work yet. `eas update` needs [one more command](./docs/guides.md#publishing-updates). EAS and physical iPhones have not been tested. If you try one, please [open an issue](https://github.com/AlfayezDev/vite-native/issues) with what you find.
 
 ## Documentation
 

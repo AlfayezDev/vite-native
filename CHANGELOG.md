@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.3 (2026-12-26)
+
+- Tested with Expo Go on Android and iOS, and on Windows. CI follows the README in a new app on Windows, macOS and Linux, with npm, pnpm and Bun.
+- `vite-native android` and `ios` work on Windows, and in projects where npm refuses to run because they ask for pnpm.
+- The QR code has the address that phones reach, also with Docker or a VPN. `REACT_NATIVE_PACKAGER_HOSTNAME` replaces it.
+- `doctor` says that Uniwind is not supported yet.
+
 ## 0.1.2 (2026-12-25)
 
 - `init` changes `expo start` and `expo run:*` in the scripts of `package.json` to `vite-native`, and lists the scripts that still use Metro. `doctor` lists them too.
