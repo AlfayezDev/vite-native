@@ -6,7 +6,7 @@ import { reactNativeAdapter } from "../react-native/adapter.ts";
 import { validateViteNativeOptions } from "../types/config.ts";
 import type { ResolvedNativeOptions, ViteNativeOptions } from "./adapter.ts";
 import { defaultMaxWorkers } from "./babel-pool.ts";
-import { isFile } from "./files.ts";
+import { appRoot, isFile } from "./files.ts";
 import { resolveFromApp } from "./installed.ts";
 import { isUserNativePlugin } from "./user-plugins.ts";
 
@@ -348,7 +348,7 @@ function metroDefaults(root: string, dev: boolean, reactNative: string | undefin
 
 export function resolveNativeOptions(options: ViteNativeOptions): ResolvedNativeOptions {
   validateViteNativeOptions(options);
-  const root = resolve(options.root ?? process.cwd());
+  const root = appRoot(options.root);
   const dev = options.dev ?? false;
   const defaults = metroDefaults(root, dev, readReactNativeVersion(root));
   const singletons = options.singletons

@@ -12,7 +12,7 @@ import type { NativePlatform, ViteNativeOptions } from "./adapter.ts";
 import { saveAnalysisCache } from "./analysis-cache.ts";
 import { type DiscoveredAsset, writeReleaseAssets } from "./assets.ts";
 import { setDefaultNodeEnv } from "./babel.ts";
-import { platformExtensions } from "./files.ts";
+import { appRoot, platformExtensions } from "./files.ts";
 import { hasInstalledPackage, resolveFromAny, resolveFromApp, resolveRolldown } from "./installed.ts";
 import {
   applyMetroExportsToBundle,
@@ -187,7 +187,7 @@ function runsLikeMetro(id: string): true | undefined {
 export async function buildNativeBundle(input: NativeBuildOptions): Promise<NativeBuildResult> {
   const tStart = performance.now();
   setDefaultNodeEnv(Boolean(input.dev));
-  const rootDir = resolve(input.root ?? process.cwd());
+  const rootDir = appRoot(input.root);
   const userConfig = await readUserConfig(input.loadViteConfig, rootDir, input.dev ? "serve" : "build");
   const options = resolveNativeOptions(mergeUserViteConfig({ ...input, root: rootDir }, userConfig));
   const outDir = resolve(input.outDir ?? join(options.root, ".vite-native/dist", options.platform));

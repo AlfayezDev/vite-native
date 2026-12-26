@@ -4,7 +4,8 @@ declare module "bun:test" {
   export function beforeEach(fn: () => void | Promise<void>): void;
   export function afterEach(fn: () => void | Promise<void>): void;
   export function describe(label: string, fn: () => void): void;
-  export function test(label: string, fn: () => void | Promise<void>, timeoutMs?: number): void;
+  type Test = (label: string, fn: () => void | Promise<void>, timeoutMs?: number) => void;
+  export const test: Test & { skipIf(condition: boolean): Test };
   export interface Matchers<T> {
     toBe(expected: unknown): void;
     toEqual(expected: unknown): void;

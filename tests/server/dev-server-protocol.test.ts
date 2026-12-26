@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
 import { isServing } from "../../src/cli/dev.ts";
 import { startNativeDevServer } from "../../src/core/dev-server.ts";
+import { slashed } from "../../src/core/files.ts";
 import {
   type ExpoUpdatesManifest,
   type HmrServerMessage,
@@ -17,7 +18,7 @@ import {
 import { PNG_2X2, symlinkWorkspacePackages } from "../support/fixtures.ts";
 
 function createFixtureApp(): string {
-  const dir = mkdtempSync(join(tmpdir(), "vn-dev-مشروع-"));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "vn-dev-مشروع-")));
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify({ name: "rn-expo-fixture", private: true, main: "expo/AppEntry.js" }),
@@ -205,7 +206,7 @@ describe("Server: the dev server", () => {
       await new Promise((r) => setTimeout(r, 80));
       expect(deviceLogs).toEqual([{ platform: "android", level: "info", args: ["hello-rn"] }]);
 
-      const greetingId = resolve(root, "src/Greeting.tsx");
+      const greetingId = slashed(resolve(root, "src/Greeting.tsx"));
       writeFileSync(
         greetingId,
         `import { PLATFORM_TAG } from "./platform-tag";
@@ -271,8 +272,9 @@ export function Greeting() {
       if (broken.type === "error") {
         // The format React Native's LogBox recognizes as a syntax error (`parseLogBoxLog.js`).
         const logBoxFormat = /^(?:SyntaxError: |ReferenceError: )(.*): (.*) \((\d+):(\d+)\)\n\n([\s\S]+)/;
-        const [, brokenFile, , brokenLine, , frame] = logBoxFormat.exec(stripVTControlCharacters(broken.message)) ?? [];
-        expect([brokenFile, brokenLine]).toEqual([greetingId, "6"]);
+        const [, brokenFile = "", , brokenLine, , frame] =
+          logBoxFormat.exec(stripVTControlCharacters(broken.message)) ?? [];
+        expect([slashed(brokenFile), brokenLine]).toEqual([greetingId, "6"]);
         expect(frame).toContain("> 6 |   return <span>");
       }
       // A reload must report the error, not serve the last version that compiled.
@@ -282,15 +284,15 @@ export function Greeting() {
       const body = (await brokenBundle.json()) as Record<string, unknown> & { errors: { lineNumber: number }[] };
       expect(body.errors[0]?.lineNumber).toBe(6);
       // Without all three, Android shows the raw JSON.
-      expect([body.filename, body.lineNumber, typeof body.column]).toEqual([greetingId, 6, "number"]);
+      expect([slashed(String(body.filename)), body.lineNumber, typeof body.column]).toEqual([greetingId, 6, "number"]);
       await new Promise((r) => setTimeout(r, 150));
       writeFileSync(greetingId, valid);
       expect((await nextMsg()).type).toBe("update");
       expect((await fetch(bundleUrl)).status).toBe(200);
 
       // An update after an error brings every file that the app does not have yet.
-      const panelId = join(root, "src/Panel.tsx");
-      const partId = join(root, "src/part.ts");
+      const panelId = slashed(join(root, "src/Panel.tsx"));
+      const partId = slashed(join(root, "src/part.ts"));
       writeFileSync(partId, "export const PART = ;\n");
       writeFileSync(panelId, `import { PART } from "./part";\nexport const PANEL = PART;\n`);
       await new Promise((r) => setTimeout(r, 150));
@@ -307,7 +309,7 @@ export function Greeting() {
       expect((await nextMsg()).type).toBe("update");
 
       // Deleting an imported file is an error in its importer, and creating it again recovers.
-      const tagId = join(root, "src/platform-tag.android.ts");
+      const tagId = slashed(join(root, "src/platform-tag.android.ts"));
       const tagSource = readFileSync(tagId, "utf8");
       await new Promise((r) => setTimeout(r, 50));
       rmSync(tagId);

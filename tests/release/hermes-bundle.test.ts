@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { deserialize, serialize } from "node:v8";
@@ -7,12 +7,13 @@ import vm from "node:vm";
 import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
 import { runBundleCli } from "../../src/cli/bundle.ts";
 import { startNativeDevServer } from "../../src/core/dev-server.ts";
+import { slashed } from "../../src/core/files.ts";
 import { buildNativeBundle } from "../../src/core/hermes.ts";
 import type { NativeBundleManifest } from "../../src/types/protocol.ts";
 import { HERMES_MAGIC, PNG_2X2, symlinkWorkspacePackages } from "../support/fixtures.ts";
 
 export function createReleaseFixture(): string {
-  const dir = mkdtempSync(join(tmpdir(), "vn-release-hermes-"));
+  const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "vn-release-hermes-")));
   writeFileSync(
     join(dir, "package.json"),
     JSON.stringify({ name: "rn-release-fixture", private: true, main: "expo/AppEntry.js" }),
@@ -196,7 +197,7 @@ export class Picker extends React.PureComponent {
       writeFileSync(join(dir, "modal-shim.ts"), `export default "MODAL_SHIM";\n`);
       writeFileSync(
         join(dir, "App.tsx"),
-        `import { Modal } from "react-native";\nimport Mark from "./mark.svg?react";\nexport const label: string = "BEFORE";\nexport default () => [Mark, label, Modal];\n`,
+        `import { Modal } from "react-native";\nimport Mark from "./mark.svg?react";\nimport Aliased from "@/mark.svg?react";\nexport const label: string = "BEFORE";\nexport default () => [Mark, Aliased, label, Modal];\n`,
       );
       writeFileSync(
         join(dir, "plugins.ts"),
@@ -233,11 +234,12 @@ export const output = { name: "output", generateBundle() { throw new Error("web 
       );
       writeFileSync(
         join(dir, "vite.config.ts"),
-        `import { buildOnly, normal, output, redirect, svg, webOnly } from "./plugins";\nexport default { plugins: [normal, redirect, [Promise.resolve(svg)], webOnly, buildOnly, output] };\n`,
+        `import { buildOnly, normal, output, redirect, svg, webOnly } from "./plugins";\nexport default { resolve: { alias: { "@": import.meta.dirname } }, plugins: [normal, redirect, [Promise.resolve(svg)], webOnly, buildOnly, output] };\n`,
       );
       const build = () => buildNativeBundle({ root: dir, platform: "ios", dev: false, bytecode: false, minify: false });
       const release = readFileSync((await build()).bundlePath, "utf8");
-      expect(release).toContain(`SVG in ${dir}<svg id=`);
+      const countSvg = (code: string) => code.split(`SVG in ${slashed(dir)}<svg id=`).length - 1;
+      expect(countSvg(release)).toBe(1);
       expect(release).toContain("UNTYPED_ios");
       expect(release).toContain("MODAL_SHIM");
       expect(release).toContain("BUILD_ONLY");
@@ -253,7 +255,7 @@ export const output = { name: "output", generateBundle() { throw new Error("web 
       });
       try {
         const dev = await (await fetch(`${server.url}/index.bundle?platform=android&dev=true`)).text();
-        expect(dev).toContain(`SVG in ${dir}<svg id=`);
+        expect(countSvg(dev)).toBe(1);
         expect(dev).toContain("UNTYPED_android");
         expect(dev).toContain("MODAL_SHIM");
         expect(dev).not.toContain("BUILD_ONLY");
@@ -597,7 +599,7 @@ export default { dep, user, a, b, file, folder, first, useFirst, useLast, last }
         write(
           "vite.config.mjs",
           `export default { plugins: [{ name: "by-importer", enforce: "${enforce}", resolveId(source, importer) {
-  if (source === "plugin-value") return "\\0" + importer.split("/").at(-2);
+  if (source === "plugin-value") return "\\0" + importer.split(/[\\\\/]/).at(-2);
 }, load(id) { if (/^\\0[ab]$/.test(id)) return "export default 'PLUGIN_" + id.slice(1) + "'"; } }] };\n`,
         );
         for (const name of ["plugin-value", "renamed"]) {

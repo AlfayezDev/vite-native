@@ -70,8 +70,11 @@ export function runDoctor(projectRoot: string): number {
         "uses `react-native-svg-transformer`. Add an SVG plugin such as `vite-plugin-svgr` to `vite.config.ts` instead",
       );
     }
-    if (text.includes("withNativeWind")) {
-      warn(name, "uses `withNativeWind`. NativeWind needs Metro, so it is not supported yet");
+    for (const [call, library] of [
+      ["withNativeWind", "NativeWind"],
+      ["withUniwindConfig", "Uniwind"],
+    ]) {
+      if (text.includes(call!)) warn(name, `uses \`${call}\`. ${library} needs Metro, so it is not supported yet`);
     }
     if (text.includes("assetExts")) {
       warn(name, "sets `resolver.assetExts`. Set `viteNative({ assetExtensions: [...] })` instead");

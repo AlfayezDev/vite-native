@@ -50,7 +50,13 @@ npm start                 # only the dev server
 
 If the dev server is already running in another terminal, `npm run android` and `ios` use that one.
 
-`npm start` prints a QR code, which opens the app on a phone in the same network, and `a` or `i` opens it on Android or in the iOS simulator. That needs [`expo-dev-client`](https://docs.expo.dev/develop/development-builds/introduction/). Without it, both are for Expo Go, which has not been tested.
+`npm start` prints a QR code, which opens the app on a phone in the same network, and `a` or `i` opens it on Android or in the iOS simulator. That needs [`expo-dev-client`](https://docs.expo.dev/develop/development-builds/introduction/). Without it, both are for Expo Go.
+
+If the phone cannot connect:
+
+- It has to be in the same network. There is no `--tunnel`.
+- A firewall may block port 8081. Windows asks about it when the server starts for the first time, and on Linux with `ufw` you can run `sudo ufw allow 8081/tcp`.
+- If the address under the QR code is the wrong one, for example that of a VPN, set `REACT_NATIVE_PACKAGER_HOSTNAME` to the right one.
 
 ## React Native without Expo
 

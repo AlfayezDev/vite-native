@@ -4,6 +4,9 @@ import { createServer as createNetServer } from "node:net";
 import { join, resolve } from "node:path";
 import type { RolldownFn } from "../../src/types/rolldown.ts";
 
+/** Metro cannot follow the links of these fixtures there, and there is no `sh` for made-up tools. */
+export const onWindows = process.platform === "win32";
+
 export const repoRoot = resolve(import.meta.dirname, "../..");
 
 export const PNG_2X2 = Buffer.from(

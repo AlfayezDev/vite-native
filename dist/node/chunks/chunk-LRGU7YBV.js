@@ -3,10 +3,10 @@ import {
 } from "./chunk-BR4XIDO2.js";
 import {
   buildNativeBundle
-} from "./chunk-QT7C6A6F.js";
+} from "./chunk-OWQ2CPX4.js";
 import {
   createExpoUpdatesEmbeddedManifest
-} from "./chunk-CJ45IPMY.js";
+} from "./chunk-S5ZX3SV4.js";
 import {
   assertNativePlatform
 } from "./chunk-E73TPFPB.js";

@@ -1,14 +1,22 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import type { ResolvedNativeOptions } from "./adapter.ts";
 
 export const realOr = (path: string): string => {
   try {
-    return typeof realpathSync.native === "function" ? realpathSync.native(path) : realpathSync(path);
+    const real = typeof realpathSync.native === "function" ? realpathSync.native(path) : realpathSync(path);
+    // Windows gives the network address of a drive such as `Z:`, which many tools cannot open.
+    return real.startsWith("\\\\") ? path : real;
   } catch {
     return path;
   }
 };
+
+/** The app's folder as the disk spells it: on Windows, `cd myapp` opens `MyApp`, and two spellings load a file twice. */
+export const appRoot = (root = process.cwd()): string => realOr(resolve(root));
+
+/** Vite writes `C:/app/a.ts` on Windows, and Node `C:\\app\\a.ts`. */
+export const slashed = (path: string): string => (sep === "\\" ? path.replaceAll("\\", "/") : path);
 
 export const isFile = (p: string): boolean => {
   try {

@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expoLink, openApp } from "../../src/cli/launcher.ts";
-import { symlinkWorkspacePackages } from "../support/fixtures.ts";
+import { detectLanIp, expoLink, nativeCli, openApp } from "../../src/cli/launcher.ts";
+import { onWindows, symlinkWorkspacePackages } from "../support/fixtures.ts";
 
 const LINK = "exp+myapp2://expo-development-client/?url=http%3A%2F%2Flocalhost%3A8090";
 
@@ -51,26 +51,37 @@ describe("Unit: opening the app from the dev server", () => {
     expect(expoLink(tmpdir(), "10.0.0.2:8081")).toBe(undefined);
   });
 
-  test("Android: the first device that has the app opens it, and reaches the server through its own port", async () => {
-    tool(
-      "sdk/platform-tools/adb",
-      `case "$*" in
+  test("the app's own CLI starts it, and the address can be set", async () => {
+    expect(readFileSync(nativeCli(root, true), "utf8")).toContain("@expo/cli");
+    expect(() => nativeCli(root, false)).toThrow("react-native is not installed");
+    process.env.REACT_NATIVE_PACKAGER_HOSTNAME = "10.0.0.7";
+    expect(await detectLanIp()).toBe("10.0.0.7");
+    delete process.env.REACT_NATIVE_PACKAGER_HOSTNAME;
+  });
+
+  test.skipIf(onWindows)(
+    "Android: the first device that has the app opens it, and reaches the server through its own port",
+    async () => {
+      tool(
+        "sdk/platform-tools/adb",
+        `case "$*" in
         devices) printf 'List of devices attached\\nphone\\tdevice\\nlocked\\tunauthorized\\nemulator-5554\\tdevice\\nother\\tdevice\\n' ;;
         *phone*am*) echo "Error: Activity not started, unable to resolve Intent" ;;
       esac`,
-    );
-    await openApp(root, "android", 8090);
-    expect(calls()).toEqual([
-      "devices",
-      "-s phone reverse tcp:8090 tcp:8090",
-      `-s phone shell am start -a android.intent.action.VIEW -d '${LINK}'`,
-      "-s emulator-5554 reverse tcp:8090 tcp:8090",
-      `-s emulator-5554 shell am start -a android.intent.action.VIEW -d '${LINK}'`,
-    ]);
-    expect(lines).toEqual([]);
-  });
+      );
+      await openApp(root, "android", 8090);
+      expect(calls()).toEqual([
+        "devices",
+        "-s phone reverse tcp:8090 tcp:8090",
+        `-s phone shell am start -a android.intent.action.VIEW -d '${LINK}'`,
+        "-s emulator-5554 reverse tcp:8090 tcp:8090",
+        `-s emulator-5554 shell am start -a android.intent.action.VIEW -d '${LINK}'`,
+      ]);
+      expect(lines).toEqual([]);
+    },
+  );
 
-  test("iOS: the first simulator that has the app opens it, without asking", async () => {
+  test.skipIf(onWindows)("iOS: the first simulator that has the app opens it, without asking", async () => {
     const [ipad, iphone] = ["1", "2"].map((digit) => `${digit.repeat(8)}-AAAA-BBBB-CCCC-${digit.repeat(12)}`);
     tool(
       "bin/xcrun",
@@ -90,7 +101,7 @@ describe("Unit: opening the app from the dev server", () => {
     expect(lines).toEqual([]);
   });
 
-  test("it says why nothing opened", async () => {
+  test.skipIf(onWindows)("it says why nothing opened", async () => {
     tool("sdk/platform-tools/adb", "echo List of devices attached");
     await openApp(root, "android", 8090);
     expect(lines.pop()).toContain("no Android device is running. `vite-native android` builds the app");

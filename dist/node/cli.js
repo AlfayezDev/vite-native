@@ -7,27 +7,28 @@ import {
   runNativeLauncher,
   startServer,
   startsOwnServer
-} from "./chunks/chunk-43H6RM2R.js";
+} from "./chunks/chunk-L2C7PMZ4.js";
 import {
   PACKAGE_NAME,
   applyGradleViteBundler,
   applyXcodeViteEnv,
   escapeRegExp,
   runExportCli
-} from "./chunks/chunk-YTLXFH7W.js";
+} from "./chunks/chunk-LRGU7YBV.js";
 import {
   readFlag
 } from "./chunks/chunk-BR4XIDO2.js";
-import "./chunks/chunk-252R2BH2.js";
+import "./chunks/chunk-WPE3ZR3B.js";
 import {
   buildNativeBundle,
   findHermesc
-} from "./chunks/chunk-QT7C6A6F.js";
+} from "./chunks/chunk-OWQ2CPX4.js";
 import {
+  appRoot,
   readReactNativeVersion,
   resolveAppEntry,
   validatePort
-} from "./chunks/chunk-CJ45IPMY.js";
+} from "./chunks/chunk-S5ZX3SV4.js";
 import {
   assertNativePlatform
 } from "./chunks/chunk-E73TPFPB.js";
@@ -143,8 +144,11 @@ function runDoctor(projectRoot) {
         "uses `react-native-svg-transformer`. Add an SVG plugin such as `vite-plugin-svgr` to `vite.config.ts` instead"
       );
     }
-    if (text.includes("withNativeWind")) {
-      warn(name, "uses `withNativeWind`. NativeWind needs Metro, so it is not supported yet");
+    for (const [call, library] of [
+      ["withNativeWind", "NativeWind"],
+      ["withUniwindConfig", "Uniwind"]
+    ]) {
+      if (text.includes(call)) warn(name, `uses \`${call}\`. ${library} needs Metro, so it is not supported yet`);
     }
     if (text.includes("assetExts")) {
       warn(name, "sets `resolver.assetExts`. Set `viteNative({ assetExtensions: [...] })` instead");
@@ -326,7 +330,7 @@ function runInit(projectRoot, args2 = []) {
 
 // src/cli/index.ts
 var [command = "dev", ...args] = process.argv.slice(2);
-var root = process.cwd();
+var root = appRoot();
 function devOptions(rawArgs) {
   const port = readFlag(rawArgs, "--port") ?? readFlag(rawArgs, "-p");
   return {
@@ -392,7 +396,7 @@ if (command === "android" || command === "ios") {
     viteServer = srv;
     console.log(`vite-native: dev server listening on ${srv.url}`);
   }
-  const child = runNativeLauncher(root, command, args);
+  const child = await runNativeLauncher(root, command, args);
   const stop = () => {
     child.kill("SIGINT");
     void viteServer?.close();

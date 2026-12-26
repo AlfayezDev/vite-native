@@ -15,7 +15,7 @@ import {
   readImageDimensions,
   writeReleaseAssets,
 } from "../../src/core/assets.ts";
-import { platformExtensions, resolveWithPlatformExtensions } from "../../src/core/files.ts";
+import { platformExtensions, resolveWithPlatformExtensions, slashed } from "../../src/core/files.ts";
 import { resolveNativeOptions } from "../../src/core/options.ts";
 import { createNativeResolvePlugin } from "../../src/core/resolve.ts";
 import { rewriteReactNativeImports } from "../../src/core/rn-imports.ts";
@@ -173,14 +173,14 @@ describe("Unit: resolution, assets, routes and native projects", () => {
       expect(assetModuleSource(androidAsset)).toContain("AssetRegistry.registerAsset");
 
       const writtenAndroid = writeReleaseAssets([androidAsset], join(dir, "out-android"), "android");
-      expect(writtenAndroid.some((p) => p.endsWith("drawable-xhdpi/assets_logo.png"))).toBe(true);
-      expect(writtenAndroid.some((p) => p.endsWith("raw/keep.xml"))).toBe(true);
+      expect(writtenAndroid.some((p) => slashed(p).endsWith("drawable-xhdpi/assets_logo.png"))).toBe(true);
+      expect(writtenAndroid.some((p) => slashed(p).endsWith("raw/keep.xml"))).toBe(true);
       const other = { ...androidAsset, name: "banner" };
       expect(createAndroidKeepXml([androidAsset, other])).toBe(createAndroidKeepXml([other, androidAsset]));
 
       const iosAsset = discoverAsset(join(assetsDir, "logo.png"), dir, "ios")!;
       const writtenIos = writeReleaseAssets([iosAsset], join(dir, "out-ios"), "ios");
-      expect(writtenIos[0]!).toEndWith("assets/assets/logo@2x.png");
+      expect(slashed(writtenIos[0]!)).toEndWith("assets/assets/logo@2x.png");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -350,7 +350,7 @@ describe("Unit: resolution, assets, routes and native projects", () => {
   });
 
   test("registers images where the installed React Native reads them", async () => {
-    const dir = realpathSync(mkdtempSync(join(tmpdir(), "vn-registry-")));
+    const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "vn-registry-")));
     try {
       const write = (file: string, content = "") => {
         mkdirSync(join(dir, file, ".."), { recursive: true });
@@ -365,9 +365,9 @@ describe("Unit: resolution, assets, routes and native projects", () => {
         return callResolveId(plugin, "react-native/asset-registry", join(dir, "logo.png"));
       };
 
-      expect(await resolveRegistry()).toBe(separate);
+      expect(await resolveRegistry()).toBe(slashed(separate));
       const builtIn = write("node_modules/react-native/src/asset-registry.js");
-      expect(await resolveRegistry()).toBe(builtIn);
+      expect(await resolveRegistry()).toBe(slashed(builtIn));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

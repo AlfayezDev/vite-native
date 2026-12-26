@@ -1,11 +1,12 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import vm from "node:vm";
 import type { NativeFrameworkAdapter, ViteNativeOptions } from "../../src/core/adapter.ts";
 import { describeCompileError } from "../../src/core/dev-errors.ts";
 import { startNativeDevServer } from "../../src/core/dev-server.ts";
+import { slashed } from "../../src/core/files.ts";
 import { buildNativeBundle } from "../../src/core/hermes.ts";
 import { symlinkWorkspacePackages } from "../support/fixtures.ts";
 
@@ -29,7 +30,7 @@ const files: Record<string, string> = {
 };
 
 beforeAll(() => {
-  root = mkdtempSync(join(tmpdir(), "vn-adapter-"));
+  root = realpathSync.native(mkdtempSync(join(tmpdir(), "vn-adapter-")));
   mkdirSync(join(root, "src"));
   for (const [name, code] of Object.entries(files)) writeFileSync(join(root, name), code);
   symlinkWorkspacePackages(root, ["vite", "react-native"]);
@@ -106,7 +107,7 @@ for (const [mode, bundle] of Object.entries({ release, development })) {
     const config = { alias: { "@files": join(root, "src") }, define: {}, plugins };
     const outcome = await bundle(adapter("one", "configured"), config).catch(String);
     expect(outcome).toContain("the plugin gave up");
-    expect(outcome).toContain(join(root, "src/value.js"));
+    expect(slashed(outcome)).toContain(slashed(join(root, "src/value.js")));
   });
 
   test(`${mode}: the Vite config can be given instead of loaded`, async () => {
@@ -173,7 +174,7 @@ test("a file change runs the modules above it again, also with a cycle, and leav
       const patch = await bundler.handleFileEvent("change", text);
       const apply = sandbox.__vn_apply as (...args: unknown[]) => boolean;
       if (patch) expect(apply(patch.modules, patch.changedIds, patch.inverseDeps)).toBe(true);
-      return patch?.changedIds.map((id) => id.replace(`${root}/`, "")).sort();
+      return patch?.changedIds.map((id) => id.replace(`${slashed(root)}/`, "")).sort();
     };
 
     expect(await save("two")).toEqual(["src/text.custom"]);

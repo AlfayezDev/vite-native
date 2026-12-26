@@ -1,6 +1,7 @@
 import {
   VIRTUAL_ENTRY,
   aliasFields,
+  appRoot,
   applyMetroExportsToBundle,
   buildNativeDefines,
   createMixedModulesPlugin,
@@ -16,7 +17,7 @@ import {
   resolveUserPlugins,
   saveAnalysisCache,
   writeReleaseAssets
-} from "./chunk-CJ45IPMY.js";
+} from "./chunk-S5ZX3SV4.js";
 import {
   hasInstalledPackage,
   resolveFromAny,
@@ -281,7 +282,7 @@ function runsLikeMetro(id) {
 async function buildNativeBundle(input) {
   const tStart = performance.now();
   setDefaultNodeEnv(Boolean(input.dev));
-  const rootDir = resolve(input.root ?? process.cwd());
+  const rootDir = appRoot(input.root);
   const userConfig = await readUserConfig(input.loadViteConfig, rootDir, input.dev ? "serve" : "build");
   const options = resolveNativeOptions(mergeUserViteConfig({ ...input, root: rootDir }, userConfig));
   const outDir = resolve(input.outDir ?? join(options.root, ".vite-native/dist", options.platform));

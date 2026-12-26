@@ -9,6 +9,7 @@ import type { ResolvedNativeOptions } from "./adapter.ts";
 import { type DiscoveredAsset, discoverAsset } from "./assets.ts";
 import { composeMaps } from "./babel.ts";
 import { type CachedDevModuleEntry, DevModuleDiskCache, hashContent } from "./dev-cache.ts";
+import { slashed } from "./files.ts";
 import { matchesHookFilter } from "./hook-filter.ts";
 import { applyMetroExports, METRO_EXPORTS_RUNTIME, readModuleSyntax } from "./module-interop.ts";
 import { buildNativeDefines } from "./options.ts";
@@ -725,7 +726,7 @@ export class NativeDevBundler {
                 typeof (direct as { id: unknown }).id === "string"
               ? (direct as { id: string }).id
               : null;
-        if (directId) return stripScriptQuery(directId);
+        if (directId) return slashed(stripScriptQuery(directId));
       }
     }
     const resolved = await this.env.pluginContainer.resolveId(spec, importer, request);
@@ -761,7 +762,7 @@ export class NativeDevBundler {
       meta: { ...pluginContainer.minimalContext.meta, watchMode: true },
       resolve: (spec: string, importer?: string) => pluginContainer.resolveId(spec, importer ?? currentId),
       addWatchFile: (file: string) => {
-        const abs = resolve(this.options.root, file);
+        const abs = slashed(resolve(this.options.root, file));
         this.watchedBy.set(abs, (this.watchedBy.get(abs) ?? new Set()).add(currentId));
         this.watchers.add(currentId);
       },
@@ -1215,7 +1216,7 @@ export class NativeDevBundler {
 
   async buildBundle(entryOverride?: string): Promise<DevBundleOutput> {
     const t0 = performance.now();
-    const entryId = entryOverride ? resolve(this.options.root, entryOverride) : VIRTUAL_ENTRY;
+    const entryId = entryOverride ? slashed(resolve(this.options.root, entryOverride)) : VIRTUAL_ENTRY;
     if (!this.bundleDirty && this.lastBundle && this.lastEntryId === entryId) {
       const cached = this.lastBundle;
       return {
@@ -1300,14 +1301,15 @@ export class NativeDevBundler {
 
   async handleFileEvent(event: "change" | "add" | "unlink", changedFile: string): Promise<HmrPatchResult | null> {
     const t0 = performance.now();
-    const abs = resolve(changedFile);
+    const file = resolve(changedFile);
+    const abs = slashed(file);
     const targets = new Set<string>();
 
     if (event === "change" && this.modules.has(abs)) targets.add(abs);
     if (event !== "unlink" && !this.isSourceFile(abs)) {
       for (const id of this.modules.keys()) if (id.startsWith(`${abs}?`)) targets.add(id);
     }
-    if (!this.isSourceFile(abs)) for (const id of this.refreshAssets(abs)) targets.add(id);
+    if (!this.isSourceFile(abs)) for (const id of this.refreshAssets(file)) targets.add(id);
     for (const id of this.watchedBy.get(abs) ?? []) if (this.modules.has(id)) targets.add(id);
     if (event === "add" || event === "unlink") {
       this.resolveCtx.invalidateCaches();
@@ -1325,7 +1327,7 @@ export class NativeDevBundler {
       }
     }
 
-    this.options.adapter.onFileEvent?.(event, abs, this.options, {
+    this.options.adapter.onFileEvent?.(event, file, this.options, {
       hasModule: (id) => this.modules.has(id),
       invalidate: (id) => {
         targets.add(id);

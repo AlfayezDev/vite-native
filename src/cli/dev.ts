@@ -50,7 +50,7 @@ export async function runDev(options: DevOptions): Promise<never> {
   const { root } = options;
   const srv = await startServer(options);
   const { port } = srv;
-  const lanIp = isLocalHost(options.host) ? undefined : detectLanIp();
+  const lanIp = isLocalHost(options.host) ? undefined : await detectLanIp();
   const link = lanIp && expoLink(root, `${lanIp}:${port}`);
 
   const printIntro = () => {
