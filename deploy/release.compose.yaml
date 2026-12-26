@@ -1,0 +1,16 @@
+services:
+  release:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile
+    restart: "no"
+    env_file: .env
+
+  # Dokploy only reports a failed release when another service waits for it.
+  gate:
+    image: alpine:3.21
+    command: ["true"]
+    restart: "no"
+    depends_on:
+      release:
+        condition: service_completed_successfully

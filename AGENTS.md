@@ -17,6 +17,10 @@ A dev server and release bundler for Expo and React Native, built on Vite 8. Met
 - `dist/` is committed, and CI fails when it does not match `src/`. Run `pnpm build` after every change.
 - `expo-svelte` builds on `NativeFrameworkAdapter` and the exports in `package.json`. Changing them breaks it.
 
+## Releases
+
+Change `version` in `package.json`, add an entry to `CHANGELOG.md`, and push the tag `v<version>` once CI has passed on `master`. Dokploy then runs `deploy/release.sh`, which publishes to npm.
+
 <!-- trail:start -->
 ## Trail — repo context graph
 

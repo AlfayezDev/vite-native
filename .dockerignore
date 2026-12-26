@@ -1,0 +1,5 @@
+.git/
+.trail/
+.vite-native/
+**/node_modules/
+**/.env*
