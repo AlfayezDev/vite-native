@@ -24,6 +24,21 @@ jobs:
       - name: Committed dist matches the source
         run: git diff --exit-code -- dist
 
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: oven-sh/setup-bun@v2
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+
   first-run:
     name: First run (${{ matrix.manager }}, ${{ matrix.os }})
     runs-on: ${{ matrix.os }}
