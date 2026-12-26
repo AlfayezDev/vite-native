@@ -7,6 +7,7 @@ import vm from "node:vm";
 import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
 import { runBundleCli } from "../../src/cli/bundle.ts";
 import { startNativeDevServer } from "../../src/core/dev-server.ts";
+import { slashed } from "../../src/core/files.ts";
 import { buildNativeBundle } from "../../src/core/hermes.ts";
 import type { NativeBundleManifest } from "../../src/types/protocol.ts";
 import { HERMES_MAGIC, PNG_2X2, symlinkWorkspacePackages } from "../support/fixtures.ts";
@@ -237,7 +238,7 @@ export const output = { name: "output", generateBundle() { throw new Error("web 
       );
       const build = () => buildNativeBundle({ root: dir, platform: "ios", dev: false, bytecode: false, minify: false });
       const release = readFileSync((await build()).bundlePath, "utf8");
-      expect(release).toContain(`SVG in ${dir}<svg id=`);
+      expect(release).toContain(`SVG in ${slashed(dir)}<svg id=`);
       expect(release).toContain("UNTYPED_ios");
       expect(release).toContain("MODAL_SHIM");
       expect(release).toContain("BUILD_ONLY");
@@ -253,7 +254,7 @@ export const output = { name: "output", generateBundle() { throw new Error("web 
       });
       try {
         const dev = await (await fetch(`${server.url}/index.bundle?platform=android&dev=true`)).text();
-        expect(dev).toContain(`SVG in ${dir}<svg id=`);
+        expect(dev).toContain(`SVG in ${slashed(dir)}<svg id=`);
         expect(dev).toContain("UNTYPED_android");
         expect(dev).toContain("MODAL_SHIM");
         expect(dev).not.toContain("BUILD_ONLY");
@@ -597,7 +598,7 @@ export default { dep, user, a, b, file, folder, first, useFirst, useLast, last }
         write(
           "vite.config.mjs",
           `export default { plugins: [{ name: "by-importer", enforce: "${enforce}", resolveId(source, importer) {
-  if (source === "plugin-value") return "\\0" + importer.split("/").at(-2);
+  if (source === "plugin-value") return "\\0" + importer.split(/[\\\\/]/).at(-2);
 }, load(id) { if (/^\\0[ab]$/.test(id)) return "export default 'PLUGIN_" + id.slice(1) + "'"; } }] };\n`,
         );
         for (const name of ["plugin-value", "renamed"]) {

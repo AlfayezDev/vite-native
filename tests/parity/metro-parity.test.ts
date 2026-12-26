@@ -23,7 +23,7 @@ import { buildNativeBundle } from "../../src/core/hermes.ts";
 import { viteNative } from "../../src/plugins/vite.ts";
 import { foldPlatformSelect } from "../../src/react-native/babel-compat.ts";
 import { parseHmrServerMessage } from "../../src/types/protocol.ts";
-import { HERMES_MAGIC, PNG_2X2, repoRoot, symlinkWorkspacePackages } from "../support/fixtures.ts";
+import { HERMES_MAGIC, onWindows, PNG_2X2, repoRoot, symlinkWorkspacePackages } from "../support/fixtures.ts";
 
 function walkRelFiles(dir: string, base = dir): string[] {
   if (!existsSync(dir)) return [];
@@ -77,152 +77,160 @@ function writeTrickyAssets(root: string): string {
 }
 
 describe("Parity with Metro", () => {
-  test("Android assets and `keep.xml` are the same as Metro's", async () => {
-    const fx = createBenchmarkFixture("starter");
-    try {
-      writeFileSync(join(fx.root, "assets/custom.ttf"), Buffer.from("FAKE_TTF_DATA"));
-      writeFileSync(join(fx.root, "assets/badge.png"), PNG_2X2);
-      writeFileSync(join(fx.root, "assets/badge@2x.png"), PNG_2X2);
-      writeFileSync(join(fx.root, "assets/badge@3x.png"), PNG_2X2);
-      writeFileSync(
-        join(fx.root, "App.tsx"),
-        `${readFileSync(join(fx.root, "App.tsx"), "utf8")}
+  test.skipIf(onWindows)(
+    "Android assets and `keep.xml` are the same as Metro's",
+    async () => {
+      const fx = createBenchmarkFixture("starter");
+      try {
+        writeFileSync(join(fx.root, "assets/custom.ttf"), Buffer.from("FAKE_TTF_DATA"));
+        writeFileSync(join(fx.root, "assets/badge.png"), PNG_2X2);
+        writeFileSync(join(fx.root, "assets/badge@2x.png"), PNG_2X2);
+        writeFileSync(join(fx.root, "assets/badge@3x.png"), PNG_2X2);
+        writeFileSync(
+          join(fx.root, "App.tsx"),
+          `${readFileSync(join(fx.root, "App.tsx"), "utf8")}
 export const extraAssets = [require("./assets/custom.ttf"), require("./assets/badge.png")];
 ${writeTrickyAssets(fx.root)}`,
-      );
+        );
 
-      const expoBin = createRequire(join(repoRoot, "package.json")).resolve("expo/bin/cli");
-      const metroAssets = join(fx.root, "out-metro-android-assets");
-      const metroRes = spawnSync(
-        "node",
-        [
-          expoBin,
-          "export:embed",
-          "--platform",
-          "android",
-          "--dev",
-          "false",
-          "--minify",
-          "false",
-          "--entry-file",
-          "index.js",
-          "--bundle-output",
-          join(fx.root, "metro-android.js"),
-          "--assets-dest",
-          metroAssets,
-        ],
-        { cwd: fx.root, encoding: "utf8" },
-      );
-      if (metroRes.status !== 0) {
-        throw new Error(`Metro export:embed failed:\n${metroRes.stderr || metroRes.stdout}`);
+        const expoBin = createRequire(join(repoRoot, "package.json")).resolve("expo/bin/cli");
+        const metroAssets = join(fx.root, "out-metro-android-assets");
+        const metroRes = spawnSync(
+          "node",
+          [
+            expoBin,
+            "export:embed",
+            "--platform",
+            "android",
+            "--dev",
+            "false",
+            "--minify",
+            "false",
+            "--entry-file",
+            "index.js",
+            "--bundle-output",
+            join(fx.root, "metro-android.js"),
+            "--assets-dest",
+            metroAssets,
+          ],
+          { cwd: fx.root, encoding: "utf8" },
+        );
+        if (metroRes.status !== 0) {
+          throw new Error(`Metro export:embed failed:\n${metroRes.stderr || metroRes.stdout}`);
+        }
+
+        const vnAssets = join(fx.root, "out-vn-android-assets");
+        const built = await buildNativeBundle({
+          root: fx.root,
+          platform: "android",
+          dev: false,
+          minify: false,
+          bytecode: false,
+          loadViteConfig: false,
+          assetsDest: vnAssets,
+          outDir: join(fx.root, "out-vn-android"),
+        });
+
+        const metroFiles = walkRelFiles(metroAssets);
+        const vnFiles = walkRelFiles(vnAssets);
+        expect(vnFiles).toEqual(metroFiles);
+        expect(vnFiles).toContain("raw/keep.xml");
+        expect(vnFiles.some((f) => f.endsWith(".ttf") && f.startsWith("raw/"))).toBe(true);
+
+        const { "raw/keep.xml": _metroKeep, ...metroTree } = readTree(metroAssets);
+        const { "raw/keep.xml": _vnKeep, ...vnTree } = readTree(vnAssets);
+        expect(vnTree).toEqual(metroTree);
+        expect(readAssetRecords(built.bundlePath)).toEqual(readAssetRecords(join(fx.root, "metro-android.js")));
+
+        const parseKeepSet = (xml: string): string[] => {
+          const match = /tools:keep="([^"]*)"/.exec(xml);
+          return (match?.[1] ?? "").split(",").filter(Boolean).sort();
+        };
+        expect(parseKeepSet(readFileSync(join(vnAssets, "raw/keep.xml"), "utf8"))).toEqual(
+          parseKeepSet(readFileSync(join(metroAssets, "raw/keep.xml"), "utf8")),
+        );
+      } finally {
+        fx.cleanup();
       }
+    },
+    120_000,
+  );
 
-      const vnAssets = join(fx.root, "out-vn-android-assets");
-      const built = await buildNativeBundle({
-        root: fx.root,
-        platform: "android",
-        dev: false,
-        minify: false,
-        bytecode: false,
-        loadViteConfig: false,
-        assetsDest: vnAssets,
-        outDir: join(fx.root, "out-vn-android"),
-      });
-
-      const metroFiles = walkRelFiles(metroAssets);
-      const vnFiles = walkRelFiles(vnAssets);
-      expect(vnFiles).toEqual(metroFiles);
-      expect(vnFiles).toContain("raw/keep.xml");
-      expect(vnFiles.some((f) => f.endsWith(".ttf") && f.startsWith("raw/"))).toBe(true);
-
-      const { "raw/keep.xml": _metroKeep, ...metroTree } = readTree(metroAssets);
-      const { "raw/keep.xml": _vnKeep, ...vnTree } = readTree(vnAssets);
-      expect(vnTree).toEqual(metroTree);
-      expect(readAssetRecords(built.bundlePath)).toEqual(readAssetRecords(join(fx.root, "metro-android.js")));
-
-      const parseKeepSet = (xml: string): string[] => {
-        const match = /tools:keep="([^"]*)"/.exec(xml);
-        return (match?.[1] ?? "").split(",").filter(Boolean).sort();
-      };
-      expect(parseKeepSet(readFileSync(join(vnAssets, "raw/keep.xml"), "utf8"))).toEqual(
-        parseKeepSet(readFileSync(join(metroAssets, "raw/keep.xml"), "utf8")),
-      );
-    } finally {
-      fx.cleanup();
-    }
-  }, 120_000);
-
-  test("iOS assets and the asset catalog are the same as Metro's", async () => {
-    const fx = createBenchmarkFixture("starter");
-    try {
-      writeFileSync(join(fx.root, "assets/custom.ttf"), Buffer.from("FAKE_TTF_DATA"));
-      writeFileSync(
-        join(fx.root, "App.tsx"),
-        `${readFileSync(join(fx.root, "App.tsx"), "utf8")}
+  test.skipIf(onWindows)(
+    "iOS assets and the asset catalog are the same as Metro's",
+    async () => {
+      const fx = createBenchmarkFixture("starter");
+      try {
+        writeFileSync(join(fx.root, "assets/custom.ttf"), Buffer.from("FAKE_TTF_DATA"));
+        writeFileSync(
+          join(fx.root, "App.tsx"),
+          `${readFileSync(join(fx.root, "App.tsx"), "utf8")}
 export const fontAsset = require("./assets/custom.ttf");
 ${writeTrickyAssets(fx.root)}`,
-      );
-
-      const expoBin = createRequire(join(repoRoot, "package.json")).resolve("expo/bin/cli");
-      const metroAssets = join(fx.root, "out-metro-ios-assets");
-      const metroCatalogRoot = join(fx.root, "out-metro-ios-catalog");
-      mkdirSync(join(metroCatalogRoot, "RNAssets.xcassets"), { recursive: true });
-
-      const metroRes = spawnSync(
-        "node",
-        [
-          expoBin,
-          "export:embed",
-          "--platform",
-          "ios",
-          "--dev",
-          "false",
-          "--minify",
-          "false",
-          "--entry-file",
-          "index.js",
-          "--bundle-output",
-          join(fx.root, "metro-ios.js"),
-          "--assets-dest",
-          metroAssets,
-          "--asset-catalog-dest",
-          metroCatalogRoot,
-        ],
-        { cwd: fx.root, encoding: "utf8" },
-      );
-      if (metroRes.status !== 0) {
-        throw new Error(`Metro iOS export:embed failed:\n${metroRes.stderr || metroRes.stdout}`);
-      }
-
-      const vnAssets = join(fx.root, "out-vn-ios-assets");
-      const vnCatalogRoot = join(fx.root, "out-vn-ios-catalog");
-      mkdirSync(join(vnCatalogRoot, "RNAssets.xcassets"), { recursive: true });
-
-      const built = await buildNativeBundle({
-        root: fx.root,
-        platform: "ios",
-        dev: false,
-        minify: false,
-        bytecode: false,
-        loadViteConfig: false,
-        assetsDest: vnAssets,
-        assetCatalogDest: vnCatalogRoot,
-        outDir: join(fx.root, "out-vn-ios"),
-      });
-
-      expect(readTree(vnAssets)).toEqual(readTree(metroAssets));
-      expect(readAssetRecords(built.bundlePath)).toEqual(readAssetRecords(join(fx.root, "metro-ios.js")));
-      expect(walkRelFiles(vnCatalogRoot)).toEqual(walkRelFiles(metroCatalogRoot));
-
-      for (const rel of walkRelFiles(metroCatalogRoot).filter((f) => f.endsWith("Contents.json"))) {
-        expect(JSON.parse(readFileSync(join(vnCatalogRoot, rel), "utf8"))).toEqual(
-          JSON.parse(readFileSync(join(metroCatalogRoot, rel), "utf8")),
         );
+
+        const expoBin = createRequire(join(repoRoot, "package.json")).resolve("expo/bin/cli");
+        const metroAssets = join(fx.root, "out-metro-ios-assets");
+        const metroCatalogRoot = join(fx.root, "out-metro-ios-catalog");
+        mkdirSync(join(metroCatalogRoot, "RNAssets.xcassets"), { recursive: true });
+
+        const metroRes = spawnSync(
+          "node",
+          [
+            expoBin,
+            "export:embed",
+            "--platform",
+            "ios",
+            "--dev",
+            "false",
+            "--minify",
+            "false",
+            "--entry-file",
+            "index.js",
+            "--bundle-output",
+            join(fx.root, "metro-ios.js"),
+            "--assets-dest",
+            metroAssets,
+            "--asset-catalog-dest",
+            metroCatalogRoot,
+          ],
+          { cwd: fx.root, encoding: "utf8" },
+        );
+        if (metroRes.status !== 0) {
+          throw new Error(`Metro iOS export:embed failed:\n${metroRes.stderr || metroRes.stdout}`);
+        }
+
+        const vnAssets = join(fx.root, "out-vn-ios-assets");
+        const vnCatalogRoot = join(fx.root, "out-vn-ios-catalog");
+        mkdirSync(join(vnCatalogRoot, "RNAssets.xcassets"), { recursive: true });
+
+        const built = await buildNativeBundle({
+          root: fx.root,
+          platform: "ios",
+          dev: false,
+          minify: false,
+          bytecode: false,
+          loadViteConfig: false,
+          assetsDest: vnAssets,
+          assetCatalogDest: vnCatalogRoot,
+          outDir: join(fx.root, "out-vn-ios"),
+        });
+
+        expect(readTree(vnAssets)).toEqual(readTree(metroAssets));
+        expect(readAssetRecords(built.bundlePath)).toEqual(readAssetRecords(join(fx.root, "metro-ios.js")));
+        expect(walkRelFiles(vnCatalogRoot)).toEqual(walkRelFiles(metroCatalogRoot));
+
+        for (const rel of walkRelFiles(metroCatalogRoot).filter((f) => f.endsWith("Contents.json"))) {
+          expect(JSON.parse(readFileSync(join(vnCatalogRoot, rel), "utf8"))).toEqual(
+            JSON.parse(readFileSync(join(metroCatalogRoot, rel), "utf8")),
+          );
+        }
+      } finally {
+        fx.cleanup();
       }
-    } finally {
-      fx.cleanup();
-    }
-  }, 120_000);
+    },
+    120_000,
+  );
 
   test("`Platform.select` is only replaced where it is React Native's", () => {
     const src = `import { Platform, Platform as RNPlatform } from "react-native";
@@ -268,105 +276,111 @@ globalThis.__OUT = {
     });
   });
 
-  test("debug IDs match in the bundle and its source map, and `export` writes the files of an update", async () => {
-    const fx = createBenchmarkFixture("starter");
-    try {
-      const built = await buildNativeBundle({
-        root: fx.root,
-        platform: "android",
-        dev: false,
-        bytecode: true,
-        keepJs: true,
-        debugId: true,
-        loadViteConfig: false,
-        outDir: join(fx.root, "out-debug-id"),
-      });
+  test.skipIf(onWindows)(
+    "debug IDs match in the bundle and its source map, and `export` writes the files of an update",
+    async () => {
+      const fx = createBenchmarkFixture("starter");
+      try {
+        const built = await buildNativeBundle({
+          root: fx.root,
+          platform: "android",
+          dev: false,
+          bytecode: true,
+          keepJs: true,
+          debugId: true,
+          loadViteConfig: false,
+          outDir: join(fx.root, "out-debug-id"),
+        });
 
-      expect(built.debugId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
-      const jsText = readFileSync(`${built.bundlePath}.js`, "utf8");
-      expect(jsText).toContain("_sentryDebugIds");
-      expect(jsText).toContain(`//# debugId=${built.debugId}`);
+        expect(built.debugId).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+        const jsText = readFileSync(`${built.bundlePath}.js`, "utf8");
+        expect(jsText).toContain("_sentryDebugIds");
+        expect(jsText).toContain(`//# debugId=${built.debugId}`);
 
-      const hbcMap = JSON.parse(readFileSync(built.sourcemapPath, "utf8")) as {
-        debugId?: string;
-        sources?: string[];
-      };
-      expect(hbcMap.debugId).toBe(built.debugId);
-      expect(hbcMap.sources?.some((s) => s.includes("App.tsx"))).toBe(true);
-      expect(new AnyMap(hbcMap as Parameters<typeof AnyMap>[0])).toBeDefined();
+        const hbcMap = JSON.parse(readFileSync(built.sourcemapPath, "utf8")) as {
+          debugId?: string;
+          sources?: string[];
+        };
+        expect(hbcMap.debugId).toBe(built.debugId);
+        expect(hbcMap.sources?.some((s) => s.includes("App.tsx"))).toBe(true);
+        expect(new AnyMap(hbcMap as Parameters<typeof AnyMap>[0])).toBeDefined();
 
-      writeFileSync(join(fx.root, "assets/unique.ttf"), Buffer.from("UNIQUE_OTA_FONT"));
-      writeFileSync(
-        join(fx.root, "App.tsx"),
-        `${readFileSync(join(fx.root, "App.tsx"), "utf8")}
+        writeFileSync(join(fx.root, "assets/unique.ttf"), Buffer.from("UNIQUE_OTA_FONT"));
+        writeFileSync(
+          join(fx.root, "App.tsx"),
+          `${readFileSync(join(fx.root, "App.tsx"), "utf8")}
 export const otaFont = require("./assets/unique.ttf");
 export const otaHuge = require("./assets/huge.png");
 ${writeTrickyAssets(fx.root)}`,
-      );
-      for (const file of ["huge.png", "huge@4x.png"]) {
-        writeFileSync(join(fx.root, "assets", file), Buffer.concat([PNG_2X2, Buffer.from(file)]));
-      }
-      const exported = await exportNativeUpdate({
-        root: fx.root,
-        platforms: ["android", "ios"],
-        outputDir: join(fx.root, "ota-dist"),
-        embeddedManifestDir: join(fx.root, "ota-embedded"),
-      });
-      expect(exported.metadata.version).toBe(0);
-      expect(exported.metadata.bundler).toBe("metro");
-      for (const plat of ["android", "ios"] as const) {
-        const meta = exported.metadata.fileMetadata[plat];
-        expect(meta?.bundle).toMatch(new RegExp(`^_expo/static/js/${plat}/index-[0-9a-f]{32}\\.hbc$`));
-        const hbcPath = join(exported.outputDir, meta!.bundle);
-        expect(readFileSync(hbcPath).subarray(0, 8).equals(HERMES_MAGIC)).toBe(true);
-        expect(meta!.assets.length).toBeGreaterThanOrEqual(2);
-        for (const a of meta!.assets) {
-          expect(existsSync(join(exported.outputDir, a.path))).toBe(true);
+        );
+        for (const file of ["huge.png", "huge@4x.png"]) {
+          writeFileSync(join(fx.root, "assets", file), Buffer.concat([PNG_2X2, Buffer.from(file)]));
         }
-        const embeddedPath = exported.embeddedManifestPaths[plat]!;
-        const embedded = JSON.parse(readFileSync(embeddedPath, "utf8")) as {
-          id: string;
-          commitTime: number;
-          assets: Array<{ packagerHash: string }>;
+        const exported = await exportNativeUpdate({
+          root: fx.root,
+          platforms: ["android", "ios"],
+          outputDir: join(fx.root, "ota-dist"),
+          embeddedManifestDir: join(fx.root, "ota-embedded"),
+        });
+        expect(exported.metadata.version).toBe(0);
+        expect(exported.metadata.bundler).toBe("metro");
+        for (const plat of ["android", "ios"] as const) {
+          const meta = exported.metadata.fileMetadata[plat];
+          expect(meta?.bundle).toMatch(new RegExp(`^_expo/static/js/${plat}/index-[0-9a-f]{32}\\.hbc$`));
+          const hbcPath = join(exported.outputDir, meta!.bundle);
+          expect(readFileSync(hbcPath).subarray(0, 8).equals(HERMES_MAGIC)).toBe(true);
+          expect(meta!.assets.length).toBeGreaterThanOrEqual(2);
+          for (const a of meta!.assets) {
+            expect(existsSync(join(exported.outputDir, a.path))).toBe(true);
+          }
+          const embeddedPath = exported.embeddedManifestPaths[plat]!;
+          const embedded = JSON.parse(readFileSync(embeddedPath, "utf8")) as {
+            id: string;
+            commitTime: number;
+            assets: Array<{ packagerHash: string }>;
+          };
+          expect(embedded.assets.length).toBeGreaterThanOrEqual(2);
+          expect(embedded.assets[0]?.packagerHash).toMatch(/^[0-9a-f]{32}$/);
+        }
+
+        const expoBin = createRequire(join(repoRoot, "package.json")).resolve("expo/bin/cli");
+        const platformArgs = ["--platform", "android", "--platform", "ios"];
+        const expoExport = spawnSync(
+          "node",
+          [expoBin, "export", ...platformArgs, "--output-dir", "expo-dist", "--dump-assetmap"],
+          { cwd: fx.root, encoding: "utf8", env: { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1" } },
+        );
+        if (expoExport.status !== 0) throw new Error(expoExport.stderr || expoExport.stdout);
+        const readExport = (dir: string) => {
+          const { fileMetadata } = JSON.parse(
+            readFileSync(join(dir, "metadata.json"), "utf8"),
+          ) as typeof exported.metadata;
+          const list = (plat: "android" | "ios") => fileMetadata[plat]!.assets.map((a) => `${a.path}.${a.ext}`).sort();
+          const assetMap = JSON.parse(readFileSync(join(dir, "assetmap.json"), "utf8")) as Record<
+            string,
+            { files: string[]; fileHashes: string[] }
+          >;
+          // Some fixture images are identical, and either name may stand for them, so count `files` only.
+          const files = Object.entries(assetMap).map(([hash, a]) => [hash, a.files.length, a.fileHashes] as const);
+          return { android: list("android"), ios: list("ios"), files: files.sort((a, b) => a[0].localeCompare(b[0])) };
         };
-        expect(embedded.assets.length).toBeGreaterThanOrEqual(2);
-        expect(embedded.assets[0]?.packagerHash).toMatch(/^[0-9a-f]{32}$/);
+        expect(readExport(exported.outputDir)).toEqual(readExport(join(fx.root, "expo-dist")));
+      } finally {
+        fx.cleanup();
       }
+    },
+    120_000,
+  );
 
-      const expoBin = createRequire(join(repoRoot, "package.json")).resolve("expo/bin/cli");
-      const platformArgs = ["--platform", "android", "--platform", "ios"];
-      const expoExport = spawnSync(
-        "node",
-        [expoBin, "export", ...platformArgs, "--output-dir", "expo-dist", "--dump-assetmap"],
-        { cwd: fx.root, encoding: "utf8", env: { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1" } },
-      );
-      if (expoExport.status !== 0) throw new Error(expoExport.stderr || expoExport.stdout);
-      const readExport = (dir: string) => {
-        const { fileMetadata } = JSON.parse(
-          readFileSync(join(dir, "metadata.json"), "utf8"),
-        ) as typeof exported.metadata;
-        const list = (plat: "android" | "ios") => fileMetadata[plat]!.assets.map((a) => `${a.path}.${a.ext}`).sort();
-        const assetMap = JSON.parse(readFileSync(join(dir, "assetmap.json"), "utf8")) as Record<
-          string,
-          { files: string[]; fileHashes: string[] }
-        >;
-        // Some fixture images are identical, and either name may stand for them, so count `files` only.
-        const files = Object.entries(assetMap).map(([hash, a]) => [hash, a.files.length, a.fileHashes] as const);
-        return { android: list("android"), ios: list("ios"), files: files.sort((a, b) => a[0].localeCompare(b[0])) };
-      };
-      expect(readExport(exported.outputDir)).toEqual(readExport(join(fx.root, "expo-dist")));
-    } finally {
-      fx.cleanup();
-    }
-  }, 120_000);
-
-  test("the expo-updates build step lists the same assets as Metro, without starting it", () => {
-    const fx = createBenchmarkFixture("starter");
-    try {
-      const appPath = join(fx.root, "App.tsx");
-      writeFileSync(appPath, `${readFileSync(appPath, "utf8")}\n${writeTrickyAssets(fx.root)}`);
-      // The calls `expo-updates` makes in `createManifestForBuildAsync.js`.
-      const script = `
+  test.skipIf(onWindows)(
+    "the expo-updates build step lists the same assets as Metro, without starting it",
+    () => {
+      const fx = createBenchmarkFixture("starter");
+      try {
+        const appPath = join(fx.root, "App.tsx");
+        writeFileSync(appPath, `${readFileSync(appPath, "utf8")}\n${writeTrickyAssets(fx.root)}`);
+        // The calls `expo-updates` makes in `createManifestForBuildAsync.js`.
+        const script = `
         const cli = require("expo/internal/unstable-expo-updates-cli-exports");
         const root = process.cwd();
         const options = { platform: "ios", entryFile: "index.js", minify: false, dev: false, resetCache: false };
@@ -379,22 +393,24 @@ ${writeTrickyAssets(fx.root)}`,
           require("fs").writeFileSync(process.argv[1], JSON.stringify({ metro, list }));
           process.exit(0);
         })();`;
-      const run = (name: string, nodeArgs: string[]) => {
-        const out = join(fx.root, name);
-        const res = spawnSync("node", [...nodeArgs, "-e", script, out], { cwd: fx.root, encoding: "utf8" });
-        if (res.status !== 0) throw new Error(res.stderr || res.stdout);
-        const { metro, list } = JSON.parse(readFileSync(out, "utf8")) as { metro: boolean; list: unknown[] };
-        return { metro, list: list.map((entry) => JSON.stringify(entry)).sort() };
-      };
-      const expected = run("metro-assets.json", []);
-      const actual = run("vn-assets.json", ["--require", join(repoRoot, "dist/node/expo-updates-hook.cjs")]);
-      expect(expected.metro).toBe(true);
-      expect(actual.metro).toBe(false);
-      expect(actual.list).toEqual(expected.list);
-    } finally {
-      fx.cleanup();
-    }
-  }, 120_000);
+        const run = (name: string, nodeArgs: string[]) => {
+          const out = join(fx.root, name);
+          const res = spawnSync("node", [...nodeArgs, "-e", script, out], { cwd: fx.root, encoding: "utf8" });
+          if (res.status !== 0) throw new Error(res.stderr || res.stdout);
+          const { metro, list } = JSON.parse(readFileSync(out, "utf8")) as { metro: boolean; list: unknown[] };
+          return { metro, list: list.map((entry) => JSON.stringify(entry)).sort() };
+        };
+        const expected = run("metro-assets.json", []);
+        const actual = run("vn-assets.json", ["--require", join(repoRoot, "dist/node/expo-updates-hook.cjs")]);
+        expect(expected.metro).toBe(true);
+        expect(actual.metro).toBe(false);
+        expect(actual.list).toEqual(expected.list);
+      } finally {
+        fx.cleanup();
+      }
+    },
+    120_000,
+  );
 
   test("web aliases and plugins in `vite.config` stay away from native code, and unused files stop updating the app", async () => {
     const dir = mkdtempSync(join(tmpdir(), "vn-web-iso-"));

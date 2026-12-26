@@ -18,6 +18,7 @@ import {
   platformExtensions,
   realOr,
   resolveWithPlatformExtensions,
+  slashed,
 } from "./files.ts";
 import { resolveFromAny, resolveFromApp } from "./installed.ts";
 import { packageRoot } from "./package-root.ts";
@@ -249,7 +250,7 @@ export function createNativeResolvePlugin(
 
     let moduleName = source;
     const aliasedPkg = applyPackageAlias(moduleName, alias);
-    if (aliasedPkg && (!importer || !importer.includes(`/node_modules/${aliasedPkg}/`))) {
+    if (aliasedPkg && (!importer || !slashed(importer).includes(`/node_modules/${aliasedPkg}/`))) {
       moduleName = aliasedPkg;
     }
     const pkgAlias = lookupPackageAliasField(
@@ -432,10 +433,11 @@ export function createNativeResolvePlugin(
       }
     }
 
-    const fileLabel = stubbedFiles.get(withoutExt(cleanPath));
+    const file = resolve(cleanPath);
+    const fileLabel = stubbedFiles.get(withoutExt(file));
     if (fileLabel !== undefined) return registerStub(fileLabel);
     for (const dir of stubbedDirs) {
-      if (cleanPath.startsWith(dir.prefix)) return registerStub(dir.label);
+      if (file.startsWith(dir.prefix)) return registerStub(dir.label);
     }
 
     const hmrClient = replacedHmrClient(cleanPath);

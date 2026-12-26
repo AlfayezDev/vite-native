@@ -415,7 +415,7 @@ function createExpoUpdatesEmbeddedManifest(assets, platform) {
 
 // src/core/files.ts
 import { readdirSync as readdirSync2, realpathSync, statSync } from "node:fs";
-import { basename as basename2, dirname as dirname2, join as join2 } from "node:path";
+import { basename as basename2, dirname as dirname2, join as join2, sep as sep2 } from "node:path";
 var realOr = (path) => {
   try {
     return typeof realpathSync.native === "function" ? realpathSync.native(path) : realpathSync(path);
@@ -423,6 +423,7 @@ var realOr = (path) => {
     return path;
   }
 };
+var slashed = (path) => sep2 === "\\" ? path.replaceAll("\\", "/") : path;
 var isFile = (p) => {
   try {
     return statSync(p).isFile();
@@ -1753,7 +1754,7 @@ function resolveMainModuleName(root, platform, explicitEntry) {
 }
 
 // src/react-native/adapter.ts
-import { sep as sep3 } from "node:path";
+import { sep as sep4 } from "node:path";
 
 // src/react-native/babel-compat.ts
 import { existsSync as existsSync5 } from "node:fs";
@@ -1896,7 +1897,7 @@ function applyReplacements(code, replacements) {
 import { createHash as createHash3 } from "node:crypto";
 import { existsSync as existsSync4, readdirSync as readdirSync4 } from "node:fs";
 import { createRequire as createRequire2 } from "node:module";
-import { dirname as dirname4, join as join6, relative as relative3, resolve as resolve4, sep as sep2 } from "node:path";
+import { dirname as dirname4, join as join6, relative as relative3, resolve as resolve4, sep as sep3 } from "node:path";
 var VIRTUAL_CONTEXT_PREFIX = "\0vite-native:context:";
 var VIRTUAL_CONTEXT_SPEC_PREFIX = "virtual:vite-native/context/";
 function detectExpoRouterAppRoot(root, explicitRoot) {
@@ -1964,7 +1965,7 @@ function transformExpoRouterAndRequireContext(code, filename, options, routerApp
     if (lit !== null) return lit;
     const envKey = isProcessEnvMember(node);
     if (envKey === "EXPO_ROUTER_APP_ROOT" && routerAppRoot) {
-      return relative3(dirname4(filename), routerAppRoot).split(sep2).join("/") || ".";
+      return relative3(dirname4(filename), routerAppRoot).split(sep3).join("/") || ".";
     }
     if (envKey === "EXPO_ROUTER_IMPORT_MODE") {
       return options.routerImportMode;
@@ -2004,7 +2005,7 @@ function transformExpoRouterAndRequireContext(code, filename, options, routerApp
     if (node.type === "MemberExpression" && node.start != null && node.end != null) {
       const envKey = isProcessEnvMember(node);
       if (envKey === "EXPO_ROUTER_APP_ROOT" && routerAppRoot) {
-        const rel = relative3(dirname4(filename), routerAppRoot).split(sep2).join("/") || ".";
+        const rel = relative3(dirname4(filename), routerAppRoot).split(sep3).join("/") || ".";
         replacements.push({ start: node.start, end: node.end, text: JSON.stringify(rel) });
         return false;
       }
@@ -2036,7 +2037,7 @@ function scanContextFiles(desc) {
       if (entry.isDirectory()) {
         if (desc.recursive) walk(full);
       } else if (entry.isFile()) {
-        const rel = `./${relative3(desc.dir, full).split(sep2).join("/")}`;
+        const rel = `./${relative3(desc.dir, full).split(sep3).join("/")}`;
         if (excludePlatform.test(rel)) continue;
         if (!regex.test(rel)) continue;
         found.push({ key: rel, absPath: full });
@@ -2672,7 +2673,7 @@ function reactNativeAdapter() {
               throw new Error(`vite-native: DOM components ("use dom") are not supported yet: ${id}`);
             }
             const routes = getRouterRoot(options);
-            if (!routes || !id.startsWith(`${routes.replaceAll("\\", "/")}/`)) return null;
+            if (!routes || !slashed(id).startsWith(`${slashed(routes)}/`)) return null;
             const code = removeServerExports(rawCode, id, options.root);
             return code === null ? null : { code, map: null };
           }
@@ -2693,7 +2694,7 @@ function reactNativeAdapter() {
     onFileEvent(event, absFilePath, _options, ctx) {
       if (event !== "add" && event !== "unlink") return;
       for (const [id, desc] of contexts) {
-        const prefix = desc.dir.endsWith(sep3) ? desc.dir : `${desc.dir}${sep3}`;
+        const prefix = desc.dir.endsWith(sep4) ? desc.dir : `${desc.dir}${sep4}`;
         if (absFilePath.startsWith(prefix) && ctx.hasModule(id)) {
           ctx.invalidate(id);
         }
@@ -3211,7 +3212,8 @@ var PackageResolver = class {
   correct(answer, specifier, importer, kind) {
     const { ordinary, exact, withoutMaps } = this.resolvers;
     const directory = dirname7(realOr(importer));
-    const isOrdinary = !answer || ordinary[kind].sync(directory, specifier).path === answer.id;
+    const isAnswer = (path2) => path2 !== void 0 && slashed(path2) === slashed(answer.id);
+    const isOrdinary = !answer || isAnswer(ordinary[kind].sync(directory, specifier).path);
     if (!isOrdinary) return answer;
     const found = specifier.startsWith("#") ? void 0 : this.findPackage(specifier, directory);
     const hasExports = found?.manifest.exports != null;
@@ -3222,7 +3224,7 @@ var PackageResolver = class {
       path = found.subpath && this.mapFile(`./${found.subpath}`, found.directory) || withoutMaps[kind].sync(directory, specifier).path;
     }
     path ??= found && this.findPlainFile(join9(found.directory, found.subpath));
-    return !path || path === answer?.id ? answer : { id: path };
+    return !path || answer && isAnswer(path) ? answer : { id: path };
   }
   /** What `resolve.extraNodeModules` has for a package that is not installed. */
   resolveExtra(specifier, kind) {
@@ -3292,7 +3294,7 @@ var PackageResolver = class {
 // src/core/resolve.ts
 import { readFileSync as readFileSync9 } from "node:fs";
 import { createRequire as createRequire3 } from "node:module";
-import { dirname as dirname9, extname as extname3, isAbsolute as isAbsolute4, join as join11, relative as relative5, resolve as resolve8, sep as sep4 } from "node:path";
+import { dirname as dirname9, extname as extname3, isAbsolute as isAbsolute4, join as join11, relative as relative5, resolve as resolve8, sep as sep5 } from "node:path";
 
 // src/core/shared-resolutions.ts
 import { existsSync as existsSync8, readFileSync as readFileSync8 } from "node:fs";
@@ -3406,7 +3408,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
   for (const file of options.stubbedFiles)
     stubbedFiles.set(withoutExt(resolve8(file)), relative5(options.root, withoutExt(resolve8(file))));
   const stubbedDirs = options.stubbedDirectories.map((dir) => ({
-    prefix: resolve8(dir).replace(/[\\/]+$/, "") + sep4,
+    prefix: resolve8(dir).replace(/[\\/]+$/, "") + sep5,
     label: `${relative5(options.root, resolve8(dir))}/`
   }));
   const assets = /* @__PURE__ */ new Map();
@@ -3517,7 +3519,7 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
     }
     let moduleName = source;
     const aliasedPkg = applyPackageAlias(moduleName, alias);
-    if (aliasedPkg && (!importer || !importer.includes(`/node_modules/${aliasedPkg}/`))) {
+    if (aliasedPkg && (!importer || !slashed(importer).includes(`/node_modules/${aliasedPkg}/`))) {
       moduleName = aliasedPkg;
     }
     const pkgAlias = lookupPackageAliasField(
@@ -3654,10 +3656,11 @@ function createNativeResolvePlugin(options, alias = {}, otherResolvers = { befor
         return `${VIRTUAL_ASSET_PREFIX}${discovered.canonicalPath}`;
       }
     }
-    const fileLabel = stubbedFiles.get(withoutExt(cleanPath));
+    const file = resolve8(cleanPath);
+    const fileLabel = stubbedFiles.get(withoutExt(file));
     if (fileLabel !== void 0) return registerStub(fileLabel);
     for (const dir of stubbedDirs) {
-      if (cleanPath.startsWith(dir.prefix)) return registerStub(dir.label);
+      if (file.startsWith(dir.prefix)) return registerStub(dir.label);
     }
     const hmrClient = replacedHmrClient(cleanPath);
     if (hmrClient) return hmrClient;
@@ -4367,6 +4370,7 @@ export {
   createAndroidKeepXml,
   writeReleaseAssets,
   createExpoUpdatesEmbeddedManifest,
+  slashed,
   platformExtensions,
   hashContent,
   DevModuleDiskCache,

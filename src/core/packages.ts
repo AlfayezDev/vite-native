@@ -1,7 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import type { ResolvedNativeOptions } from "./adapter.ts";
-import { isFile, platformExtensions, realOr, resolveWithPlatformExtensions } from "./files.ts";
+import { isFile, platformExtensions, realOr, resolveWithPlatformExtensions, slashed } from "./files.ts";
 import { loadOxc, type OxcResolver } from "./oxc.ts";
 
 /** The main fields that may also hold a map from files to their replacements. */
@@ -143,7 +143,8 @@ export class PackageResolver {
   ): T | { id: string } | null {
     const { ordinary, exact, withoutMaps } = this.resolvers;
     const directory = dirname(realOr(importer));
-    const isOrdinary = !answer || ordinary[kind].sync(directory, specifier).path === answer.id;
+    const isAnswer = (path: string | undefined) => path !== undefined && slashed(path) === slashed(answer!.id);
+    const isOrdinary = !answer || isAnswer(ordinary[kind].sync(directory, specifier).path);
     if (!isOrdinary) return answer;
 
     const found = specifier.startsWith("#") ? undefined : this.findPackage(specifier, directory);
@@ -157,7 +158,7 @@ export class PackageResolver {
         withoutMaps[kind].sync(directory, specifier).path;
     }
     path ??= found && this.findPlainFile(join(found.directory, found.subpath));
-    return !path || path === answer?.id ? answer : { id: path };
+    return !path || (answer && isAnswer(path)) ? answer : { id: path };
   }
 
   /** What `resolve.extraNodeModules` has for a package that is not installed. */

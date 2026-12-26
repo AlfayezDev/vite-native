@@ -6,6 +6,7 @@ import { stripVTControlCharacters } from "node:util";
 import { AnyMap, originalPositionFor } from "@jridgewell/trace-mapping";
 import { isServing } from "../../src/cli/dev.ts";
 import { startNativeDevServer } from "../../src/core/dev-server.ts";
+import { slashed } from "../../src/core/files.ts";
 import {
   type ExpoUpdatesManifest,
   type HmrServerMessage,
@@ -205,7 +206,7 @@ describe("Server: the dev server", () => {
       await new Promise((r) => setTimeout(r, 80));
       expect(deviceLogs).toEqual([{ platform: "android", level: "info", args: ["hello-rn"] }]);
 
-      const greetingId = resolve(root, "src/Greeting.tsx");
+      const greetingId = slashed(resolve(root, "src/Greeting.tsx"));
       writeFileSync(
         greetingId,
         `import { PLATFORM_TAG } from "./platform-tag";
@@ -289,8 +290,8 @@ export function Greeting() {
       expect((await fetch(bundleUrl)).status).toBe(200);
 
       // An update after an error brings every file that the app does not have yet.
-      const panelId = join(root, "src/Panel.tsx");
-      const partId = join(root, "src/part.ts");
+      const panelId = slashed(join(root, "src/Panel.tsx"));
+      const partId = slashed(join(root, "src/part.ts"));
       writeFileSync(partId, "export const PART = ;\n");
       writeFileSync(panelId, `import { PART } from "./part";\nexport const PANEL = PART;\n`);
       await new Promise((r) => setTimeout(r, 150));
@@ -307,7 +308,7 @@ export function Greeting() {
       expect((await nextMsg()).type).toBe("update");
 
       // Deleting an imported file is an error in its importer, and creating it again recovers.
-      const tagId = join(root, "src/platform-tag.android.ts");
+      const tagId = slashed(join(root, "src/platform-tag.android.ts"));
       const tagSource = readFileSync(tagId, "utf8");
       await new Promise((r) => setTimeout(r, 50));
       rmSync(tagId);

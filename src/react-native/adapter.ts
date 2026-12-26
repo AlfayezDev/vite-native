@@ -1,6 +1,7 @@
 import { sep } from "node:path";
 import type { Plugin } from "vite";
 import type { NativeFrameworkAdapter, ResolvedNativeOptions } from "../core/adapter.ts";
+import { slashed } from "../core/files.ts";
 import { packageFile } from "../core/package-root.ts";
 import { toLoadResult } from "../types/rolldown.ts";
 import { createReactBabelCompatPlugins } from "./babel-compat.ts";
@@ -98,7 +99,7 @@ export function reactNativeAdapter(): NativeFrameworkAdapter {
               throw new Error(`vite-native: DOM components ("use dom") are not supported yet: ${id}`);
             }
             const routes = getRouterRoot(options);
-            if (!routes || !id.startsWith(`${routes.replaceAll("\\", "/")}/`)) return null;
+            if (!routes || !slashed(id).startsWith(`${slashed(routes)}/`)) return null;
             const code = removeServerExports(rawCode, id, options.root);
             return code === null ? null : { code, map: null };
           },

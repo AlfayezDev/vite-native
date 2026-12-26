@@ -22,12 +22,13 @@ import {
   readUserConfig,
   resolveMainModuleName,
   resolveNativeOptions,
+  slashed,
   stripScriptQuery,
   toJavaScript,
   validatePort,
   walkAst,
   withViteSafeErrorCapture
-} from "./chunk-CJ45IPMY.js";
+} from "./chunk-PRVO6ST7.js";
 import {
   parseHmrClientMessage,
   parseOpenStackFrameRequest,
@@ -685,7 +686,7 @@ var NativeDevBundler = class {
           importer
         );
         const directId = typeof direct === "string" ? direct : direct && typeof direct === "object" && "id" in direct && typeof direct.id === "string" ? direct.id : null;
-        if (directId) return stripScriptQuery(directId);
+        if (directId) return slashed(stripScriptQuery(directId));
       }
     }
     const resolved = await this.env.pluginContainer.resolveId(spec, importer, request);
@@ -719,7 +720,7 @@ var NativeDevBundler = class {
       meta: { ...pluginContainer.minimalContext.meta, watchMode: true },
       resolve: (spec, importer) => pluginContainer.resolveId(spec, importer ?? currentId),
       addWatchFile: (file) => {
-        const abs = resolve(this.options.root, file);
+        const abs = slashed(resolve(this.options.root, file));
         this.watchedBy.set(abs, (this.watchedBy.get(abs) ?? /* @__PURE__ */ new Set()).add(currentId));
         this.watchers.add(currentId);
       },
@@ -1125,7 +1126,7 @@ ${compiled}` : compiled;
   }
   async buildBundle(entryOverride) {
     const t0 = performance.now();
-    const entryId = entryOverride ? resolve(this.options.root, entryOverride) : VIRTUAL_ENTRY;
+    const entryId = entryOverride ? slashed(resolve(this.options.root, entryOverride)) : VIRTUAL_ENTRY;
     if (!this.bundleDirty && this.lastBundle && this.lastEntryId === entryId) {
       const cached = this.lastBundle;
       return {
@@ -1207,13 +1208,14 @@ ${compiled}` : compiled;
   }
   async handleFileEvent(event, changedFile) {
     const t0 = performance.now();
-    const abs = resolve(changedFile);
+    const file = resolve(changedFile);
+    const abs = slashed(file);
     const targets = /* @__PURE__ */ new Set();
     if (event === "change" && this.modules.has(abs)) targets.add(abs);
     if (event !== "unlink" && !this.isSourceFile(abs)) {
       for (const id of this.modules.keys()) if (id.startsWith(`${abs}?`)) targets.add(id);
     }
-    if (!this.isSourceFile(abs)) for (const id of this.refreshAssets(abs)) targets.add(id);
+    if (!this.isSourceFile(abs)) for (const id of this.refreshAssets(file)) targets.add(id);
     for (const id of this.watchedBy.get(abs) ?? []) if (this.modules.has(id)) targets.add(id);
     if (event === "add" || event === "unlink") {
       this.resolveCtx.invalidateCaches();
@@ -1230,7 +1232,7 @@ ${compiled}` : compiled;
         this.modules.delete(abs);
       }
     }
-    this.options.adapter.onFileEvent?.(event, abs, this.options, {
+    this.options.adapter.onFileEvent?.(event, file, this.options, {
       hasModule: (id) => this.modules.has(id),
       invalidate: (id) => {
         targets.add(id);

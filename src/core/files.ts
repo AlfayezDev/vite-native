@@ -1,5 +1,5 @@
 import { readdirSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, join } from "node:path";
+import { basename, dirname, join, sep } from "node:path";
 import type { ResolvedNativeOptions } from "./adapter.ts";
 
 export const realOr = (path: string): string => {
@@ -9,6 +9,9 @@ export const realOr = (path: string): string => {
     return path;
   }
 };
+
+/** Vite writes `C:/app/a.ts` on Windows, and Node `C:\\app\\a.ts`. */
+export const slashed = (path: string): string => (sep === "\\" ? path.replaceAll("\\", "/") : path);
 
 export const isFile = (p: string): boolean => {
   try {
